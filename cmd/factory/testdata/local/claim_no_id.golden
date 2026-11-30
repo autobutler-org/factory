@@ -1,0 +1,6 @@
+$ factory work claim
+exit 2
+--- stdout
+--- stderr
+factory work claim: missing <id>
+Run 'factory work claim --help' for usage.

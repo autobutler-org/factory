@@ -1,0 +1,5 @@
+$ factory work logs pending
+exit 0
+--- stdout
+--- stderr
+Sandbox worker-p has not started: ImagePullBackOff pulling image

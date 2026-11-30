@@ -1,0 +1,5 @@
+$ factory work steal 0b8c1f9e-0000-4000-8000-000000000001
+exit 1
+--- stdout
+--- stderr
+factory work steal: POST /api/v1/work/x/steal needs the admin scope, which token:dev does not hold. Ask an admin for a token that does ('factory tokens create --scopes admin', or a role that includes it).

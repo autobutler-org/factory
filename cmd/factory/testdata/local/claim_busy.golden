@@ -1,0 +1,5 @@
+$ factory work claim 0b8c1f9e-0000-4000-8000-000000000001
+exit 1
+--- stdout
+--- stderr
+factory work claim: 0b8c1f9e-0000-4000-8000-000000000001 is already being worked. Run 'factory work show 0b8c1f9e-0000-4000-8000-000000000001' to see who holds it; an admin can take it with 'factory work steal 0b8c1f9e-0000-4000-8000-000000000001'.

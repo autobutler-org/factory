@@ -1,0 +1,24 @@
+$ factory work claim -h
+exit 0
+--- stdout
+usage: factory work claim [flags] <id>
+
+Claim a ready work item for your own machine. The item moves to in_progress,
+held by your local worker (named after your API token), and the cluster stops
+working on it. The claim has a lease, as every claim does: unless your worker
+heartbeats, the item goes back to ready when the lease ends. Give it back with
+'factory work release'.
+
+Flags:
+  --output FORMAT
+      output format: table or json (default table)
+  --server URL
+      the factory server's URL, such as http://127.0.0.1:8080 (default
+      $FACTORY_SERVER)
+
+Environment:
+  FACTORY_SERVER       the server's URL when --server is not given
+  FACTORY_API_TOKEN    an API token from 'factory tokens create', or the
+                       token the server was started with. When unset, the
+                       sign-in 'factory login' stored for the server is used
+--- stderr

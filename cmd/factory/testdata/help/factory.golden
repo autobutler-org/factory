@@ -22,10 +22,15 @@ Commands:
   tokens list      List the API tokens, revoked and expired ones included (admin).
   tokens revoke    Revoke an API token at once (admin).
   version          Print the version stamped into this binary.
+  work checkout    Print the setup to work a claimed item locally.
+  work claim       Claim a ready work item for your own machine.
   work enqueue     Enqueue work by value, by tracker URL, or a batch from a JSONL file.
   work list        List work items, highest priority first, then oldest.
+  work logs        Print the log of the sandbox working an item.
   work move        Ask to move a work item to another state.
+  work release     Give back a work item you claimed.
   work show        Show one work item with its step graph and event timeline.
+  work steal       Take an in-progress work item from whoever works it (admin).
   worker           Run the step executor in a worker sandbox.
   workers list     List the worker registry and what each worker holds.
 

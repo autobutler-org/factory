@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/autobutler-org/factory/internal/db"
+	"github.com/autobutler-org/factory/internal/sandbox"
 	"github.com/autobutler-org/factory/internal/work"
 )
 
@@ -139,4 +141,71 @@ func (c *Client) Transition(ctx context.Context, id, to, reason string) (db.Work
 	in := map[string]string{"to": to, "reason": reason}
 	_, err := c.Call(ctx, http.MethodPost, "/api/v1/work/"+url.PathEscape(id)+"/transitions", nil, in, &item)
 	return item, err
+}
+
+// ClaimLocal claims a ready item for the caller's own machine: a local
+// claim held by the caller's local worker.
+func (c *Client) ClaimLocal(ctx context.Context, id string) (db.WorkItem, error) {
+	return c.itemCall(ctx, id, "claim", nil)
+}
+
+// ReleaseLocal gives back an item the caller holds under a local claim.
+func (c *Client) ReleaseLocal(ctx context.Context, id, reason string) (db.WorkItem, error) {
+	return c.itemCall(ctx, id, "release", map[string]string{"reason": reason})
+}
+
+// Steal takes an in_progress item from whoever works it, as the caller's
+// local claim.
+func (c *Client) Steal(ctx context.Context, id string) (db.WorkItem, error) {
+	return c.itemCall(ctx, id, "steal", nil)
+}
+
+func (c *Client) itemCall(ctx context.Context, id, action string, in any) (db.WorkItem, error) {
+	var item db.WorkItem
+	_, err := c.Call(ctx, http.MethodPost, "/api/v1/work/"+url.PathEscape(id)+"/"+action, nil, in, &item)
+	return item, err
+}
+
+// Sandbox is one of an item's worker sandboxes, as GET
+// /api/v1/work/{id}/sandboxes lists it.
+type Sandbox struct {
+	Name    string        `json:"name"`
+	Key     string        `json:"key"`
+	Repo    string        `json:"repo"`
+	Image   string        `json:"image"`
+	Phase   sandbox.Phase `json:"phase"`
+	Created time.Time     `json:"created"`
+}
+
+// Sandboxes lists an item's sandboxes that still exist, oldest first.
+func (c *Client) Sandboxes(ctx context.Context, id string) ([]Sandbox, error) {
+	var out struct {
+		Sandboxes []Sandbox `json:"sandboxes"`
+	}
+	err := c.get(ctx, "/api/v1/work/"+url.PathEscape(id)+"/sandboxes", &out)
+	return out.Sandboxes, err
+}
+
+// SandboxLog is one read of a sandbox's worker log.
+type SandboxLog struct {
+	Lines  []sandbox.LogLine `json:"lines"`
+	Cursor string            `json:"cursor"`
+	More   bool              `json:"more"`
+	// Pending says why the worker container has not started, when it has not.
+	Pending *struct {
+		Reason  string `json:"reason"`
+		Message string `json:"message"`
+	} `json:"pending"`
+}
+
+// SandboxLogs reads a sandbox's log: the last lines, or with after (a
+// cursor from an earlier read) the lines since.
+func (c *Client) SandboxLogs(ctx context.Context, id, name, after string) (SandboxLog, error) {
+	path := "/api/v1/work/" + url.PathEscape(id) + "/sandboxes/" + url.PathEscape(name) + "/logs"
+	if after != "" {
+		path += "?after=" + url.QueryEscape(after)
+	}
+	var out SandboxLog
+	err := c.get(ctx, path, &out)
+	return out, err
 }

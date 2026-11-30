@@ -210,7 +210,7 @@ type route struct {
 
 // routes is every /api/v1 route people and scripts reach. Reads need
 // work:read; creating work, work:enqueue; changing it, work:write; managing
-// tokens, admin.
+// tokens, stealing work, admin.
 func (h handlers) routes() []route {
 	read, enqueue, write, admin := auth.ScopeRead, auth.ScopeEnqueue, auth.ScopeWrite, auth.ScopeAdmin
 	return []route{
@@ -226,6 +226,7 @@ func (h handlers) routes() []route {
 		{"DELETE /api/v1/work/{id}/dependencies/{blocked_by_id}", write, h.deleteDependency},
 		{"POST /api/v1/work/{id}/claim", write, h.claimItem},
 		{"POST /api/v1/work/{id}/release", write, h.release},
+		{"POST /api/v1/work/{id}/steal", admin, h.steal},
 		{"POST /api/v1/work/{id}/stage", write, h.stage},
 		{"POST /api/v1/work/{id}/result", write, h.result},
 		{"POST /api/v1/work/{id}/outputs", write, h.recordOutput},
@@ -541,6 +542,7 @@ func classify(err error) (status int, code, message string, extra map[string]any
 		{lease.ErrExpired, http.StatusConflict, "lease_expired"},
 		{work.ErrWorkerNotActive, http.StatusConflict, "worker_not_active"},
 		{work.ErrNotWaiting, http.StatusConflict, "not_waiting"},
+		{work.ErrNotStealable, http.StatusConflict, "not_stealable"},
 		{work.ErrNotReplannable, http.StatusConflict, "not_replannable"},
 		{work.ErrOutputConflict, http.StatusConflict, "output_conflict"},
 		{work.ErrConfigUnavailable, http.StatusServiceUnavailable, "config_unavailable"},

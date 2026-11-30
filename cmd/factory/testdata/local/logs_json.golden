@@ -1,0 +1,6 @@
+$ factory work logs --output json 0b8c1f9e-0000-4000-8000-000000000001
+exit 0
+--- stdout
+{"time":"2026-11-18T12:02:01Z","text":"claimed implement"}
+{"time":"2026-11-18T12:02:02Z","text":"session running"}
+--- stderr

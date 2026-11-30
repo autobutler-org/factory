@@ -1,0 +1,24 @@
+$ factory work steal -h
+exit 0
+--- stdout
+usage: factory work steal [flags] <id>
+
+Take an in_progress work item from the worker that holds it, a cluster
+worker or another person's local claim, and hold it under your own local
+claim. The former holder finds it gone at its next heartbeat and is refused on
+its next report. The item's timeline records you and the workers it was taken
+from. Needs the admin role.
+
+Flags:
+  --output FORMAT
+      output format: table or json (default table)
+  --server URL
+      the factory server's URL, such as http://127.0.0.1:8080 (default
+      $FACTORY_SERVER)
+
+Environment:
+  FACTORY_SERVER       the server's URL when --server is not given
+  FACTORY_API_TOKEN    an API token from 'factory tokens create', or the
+                       token the server was started with. When unset, the
+                       sign-in 'factory login' stored for the server is used
+--- stderr

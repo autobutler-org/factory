@@ -1,0 +1,5 @@
+$ factory work claim waits
+exit 1
+--- stdout
+--- stderr
+factory work claim: 1 unfinished: item has unfinished dependencies. Run 'factory work show waits' to see what it waits on.

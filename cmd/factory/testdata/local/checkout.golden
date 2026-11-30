@@ -1,0 +1,7 @@
+$ factory work checkout 0b8c1f9e-0000-4000-8000-000000000002
+exit 0
+--- stdout
+# rotate the staging certificates
+# Work item 0b8c1f9e-0000-4000-8000-000000000002, branch 0b8c1f9e_rotate-the-staging-certificates
+git clone https://github.com/autobutler-org/infra.git && cd infra && { git switch 0b8c1f9e_rotate-the-staging-certificates 2>/dev/null || git switch -c 0b8c1f9e_rotate-the-staging-certificates; } && cd ..
+--- stderr

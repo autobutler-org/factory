@@ -1,0 +1,5 @@
+$ factory work claim 0b8c1f9e-0000-4000-8000-000000000002
+exit 1
+--- stdout
+--- stderr
+factory work claim: the server needs an API token: set FACTORY_API_TOKEN to one an admin created with 'factory tokens create', or to the token the server was started with.
