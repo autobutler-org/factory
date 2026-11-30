@@ -20,18 +20,40 @@ conventions below. The settings of `serve`, `worker` and `migrate` are in [confi
 
 ## Talking to a server
 
-The commands that call the API (`status`, `tokens ...`, `work ...`, `workers ...`) take:
+The commands that call the API (`status`, `tokens ...`, `work ...`, `workers ...`, `doctor`) take:
 
 - the server's URL from `--server`, else `FACTORY_SERVER`. Neither set is a usage error that says to set one.
-  A config file written by `factory login` comes with sign-in, #15.
 - the bearer token from `FACTORY_API_TOKEN`: an API token an admin created with `factory tokens create`, or the
   token the server was started with. There is deliberately no flag, so the token stays out of process listings.
-  Sign-in (`factory login`) is the rest of #15.
+- without `FACTORY_API_TOKEN`, the sign-in `factory login` stored for that server, if there is one. A sign-in for
+  another server is never sent.
 - `--output table` (the default) or `--output json`. JSON is the API's reply, indented, for scripts.
 
 Their errors name the fix: a server that cannot be reached, a missing or refused token (revoked or expired ones say
-to ask an admin for another), a token without the scope a command needs, an unknown item, or a route an older
-server does not have.
+to ask an admin for another), a sign-in that expired or was refused (run `factory login` again), a token without the
+scope a command needs, an unknown item, or a route an older server does not have. When a server with sign-in
+answers `401` and no `FACTORY_API_TOKEN` is set, a terminal is asked `Sign in now with 'factory login'? [Y/n]`, as it
+is when the stored sign-in has expired; a run that is not on a terminal only gets the error and exit code 1.
+
+## Signing in
+
+`factory login [--server URL]` signs a person in with the server's identity provider by the OAuth device flow
+(RFC 8628):
+
+1. It asks the server which issuer and client to use (`GET /auth/cli`, [api.md](api.md#cli-sign-in)). A server
+   without sign-in, or without a CLI client, says so, and the error names `FACTORY_API_TOKEN` as the other way in.
+2. It asks the issuer for a code, prints the verification URL and the code on stderr, and polls the issuer at the
+   interval it gives, slowing down when told to, until the person approves in a browser on any device, denies, the
+   code expires (15 minutes when the issuer names no expiry), or the command is interrupted. Each request to the
+   issuer times out after 10 seconds.
+3. It verifies the ID token, asks the server who it is (`GET /api/v1/me`), and only if the server accepts it stores
+   it, with the refresh token if the issuer gave one, in `factory/login.json` under the user config directory
+   (`os.UserConfigDir`: `~/.config` on Linux, `~/Library/Application Support` on macOS), mode `0600`. A file others
+   can read is refused until it is `chmod 600`. The tokens are never printed.
+
+A command whose stored ID token expires within a minute refreshes it first and stores the new one; when the issuer
+refuses, the command fails and says to run `factory login` again. Signing in to another server replaces the stored
+sign-in; deleting the file signs out. `FACTORY_API_TOKEN`, when set, is sent instead.
 
 ## Commands
 
@@ -40,6 +62,7 @@ server does not have.
 | `factory adapters replay <delivery> [--source S]` | Parse and apply a stored webhook delivery again (`POST /api/v1/adapters/{source}/deliveries/{id}/replay`), after a fix to its adapter or a server that stopped while applying it; `--source` defaults to `github`. Prints `applied`, `ignored` or `rejected` and why; a delivery still `rejected` exits 1. See [adapters.md](adapters.md#replaying-a-delivery). |
 | `factory completion bash\|zsh\|fish` | Print a completion script generated from the command table: commands, groups, and each command's flags. Load it with `source <(factory completion bash)` (or `zsh`), or `factory completion fish \| source`. |
 | `factory doctor [--worker]` | Check the setup; see below. |
+| `factory login [--server URL]` | Sign in from this terminal by the device flow and store the sign-in; see [Signing in](#signing-in). |
 | `factory migrate up`, `down`, `status` | Apply, roll back one, or report the database migrations. |
 | `factory serve` | Serve the HTTP API and the web UI. |
 | `factory status` | Work counts by state, workers by state, the item waiting in `ready` longest, and the five latest failures (`GET /api/v1/status`). |
@@ -65,7 +88,8 @@ Without `--worker` it checks the server named by `--server` or `FACTORY_SERVER`:
 | Check | How |
 | --- | --- |
 | server reachable | `GET /healthz` answers. |
-| token accepted | `GET /api/v1/admin/doctor` accepts `FACTORY_API_TOKEN`. |
+| stored sign-in | The sign-in `factory login` stored for this server: `pass` with who and until when (refreshing it if it is about to expire) and the scopes the server gives it; `fail` when it has expired and cannot be refreshed, with the fix `factory login`; `fail` when there is none and the server asks for a sign-in; `skip` when there is none and the server needs none, or `FACTORY_API_TOKEN` is set. |
+| token accepted | `GET /api/v1/admin/doctor` accepts `FACTORY_API_TOKEN`, or else the stored sign-in. |
 | version compatible | The server's version and this binary's are the same release, or releases with the same major and minor version. A build that is not a release (`dev`, a bare commit) is skipped. |
 | database reachable and migrated | Server side: the readiness check. Behind on migrations offers `factory migrate up`. |
 | code host credential | Server side: the GitHub App authenticates and is installed somewhere (`GET /app/installations`). Fails with no App configured. |
@@ -77,11 +101,12 @@ With `--worker`, run inside a worker image, it checks the machine instead: `git`
 all fail when none is), and `--work-dir` is writable. `--work-dir` and `--harnesses` default to
 `FACTORY_WORK_DIR` and `FACTORY_HARNESSES`, as `factory worker` reads them.
 
-Not checked yet, and listed as such rather than passed: each adapter's secret (#7, #8), the stored sign-in and its
-role (#15), and the telemetry exporter (#13). Each check lands with its feature.
+Not checked yet, and listed as such rather than passed: each adapter's secret (#7, #8) and the telemetry exporter
+(#13). Each check lands with its feature.
 
 On a terminal, a failed check whose fix is a factory command asks `Run '<command>' now? [Y/n]` and runs it on yes.
-Only the database check has one today, `factory migrate up`, which reads `FACTORY_DATABASE_URL` on this machine.
+Two checks have one today: the database check, `factory migrate up`, which reads `FACTORY_DATABASE_URL` on this
+machine, and the stored sign-in, `factory login --server <the server>`.
 A run that is not on a terminal never asks.
 
 ## Tests

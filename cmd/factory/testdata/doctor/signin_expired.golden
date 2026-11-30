@@ -1,0 +1,14 @@
+$ factory doctor
+exit 1
+--- stdout
+pass  server reachable  $SERVER
+fail  stored sign-in    the stored sign-in has expired at 2020-01-01T00:00:00Z. Run 'factory login --server $SERVER' to sign in again
+        fix:            run 'factory login' to sign in again
+skip  token accepted    not checked: the stored sign-in is not usable
+skip  server checks     not checked: the stored sign-in is not usable
+
+Not checked yet, because the feature has not landed:
+  each configured adapter has its secret (adapters: #7, #8)
+  the telemetry exporter is delivering (telemetry: #13)
+--- stderr
+factory doctor: 1 check(s) failed: stored sign-in. Fix each as shown, then run 'factory doctor' again.

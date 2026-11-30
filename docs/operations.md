@@ -161,6 +161,13 @@ chart does not provide yet ([Known limitations](#known-limitations)). A person i
 `no_role`. A session lasts 12 hours with the role it had at sign-in. To rotate the client secret, create a new one at
 the provider, update `factory-oidc`, restart the server, then delete the old one; sessions survive it.
 
+For `factory login` from a terminal, also register a second client: a public (native) application with no secret
+that allows the device authorization grant and, if the provider offers it, refresh tokens (`offline_access`), with
+the same `groups` claim. Set its ID as `oidc.cliClientId`. People then run `factory login --server
+https://factory.example.com` and approve the code in a browser; the sign-in is stored in their user config directory
+and refreshes on its own. Without `oidc.cliClientId`, `factory login` says the server signs people in from the
+browser only.
+
 This has been tested only against a fake issuer in the test suite, not yet against a real provider.
 
 ## Enqueue a first item
@@ -569,8 +576,9 @@ kubectl -n factory exec factory-postgres-0 -- pg_dump -U factory -d factory --fo
 - The load balancer serves plain HTTP with no TLS, so the API and its bearer token cross the network unencrypted.
   This must be resolved before real use.
 - People sign in with OIDC only once a provider is chosen and configured ([Sign-in](#sign-in)), and only over HTTPS;
-  until then they and scripts use API tokens an admin creates, or the shared bootstrap token. `factory login` for the
-  CLI is still to come (#15). Workers hold none of these.
+  until then they and scripts use API tokens an admin creates, or the shared bootstrap token. `factory login` needs
+  the same provider and a public client for the device flow. The shared bootstrap token is still in use; removing it
+  is a breaking change to schedule once people sign in. Workers hold none of these.
 - Every credential with `work:read`, viewers included, can read every worker's log, which carries the agent transcript: command output and
   file contents the session printed. Logs are not kept after a worker Job is deleted.
 - `/metrics` needs no credential. It carries counts and durations only, no IDs or names, but with the default

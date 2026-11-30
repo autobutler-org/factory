@@ -1,0 +1,5 @@
+$ factory login
+exit 1
+--- stdout
+--- stderr
+factory login: the server at $SERVER did not say which identity provider to sign in with. The server may be older than this factory; run 'factory doctor' to compare versions.

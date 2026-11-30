@@ -49,7 +49,7 @@ admin (every scope). Names are never reused, even after a revoke.`,
 					at := time.Now().Add(*expiresIn).UTC()
 					in.ExpiresAt = &at
 				}
-				c, code := cf.connect(s, name)
+				c, code := cf.connect(ctx, s, name)
 				if c == nil {
 					return code
 				}
@@ -78,7 +78,7 @@ func tokensListCommand() command {
 		setup: func(fs *flag.FlagSet) runner {
 			cf := addClientFlags(fs)
 			return func(ctx context.Context, _ []string, s streams) int {
-				c, code := cf.connect(s, "tokens list")
+				c, code := cf.connect(ctx, s, "tokens list")
 				if c == nil {
 					return code
 				}
@@ -115,7 +115,7 @@ func tokensRevokeCommand() command {
 		setup: func(fs *flag.FlagSet) runner {
 			cf := addClientFlags(fs)
 			return func(ctx context.Context, args []string, s streams) int {
-				c, code := cf.connect(s, "tokens revoke")
+				c, code := cf.connect(ctx, s, "tokens revoke")
 				if c == nil {
 					return code
 				}

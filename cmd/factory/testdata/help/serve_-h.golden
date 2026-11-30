@@ -11,7 +11,11 @@ in-cluster config.
 
 Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
   --addr ADDRESS
-      listen address (default 127.0.0.1:8080)
+      listen address (default 127.0.0.1:8080 with authentication off, :8080
+      with it on)
+  --allow-unauthenticated
+      serve on a non-loopback --addr with authentication off (no
+      FACTORY_API_TOKEN, no --oidc-issuer): anyone who reaches it is admin
   --database-url URL
       Postgres URL
   --github-api-url URL
@@ -77,6 +81,9 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
       marked gone (default 5m0s)
   --max-attempts INT
       failed attempts before a step or item is failed (default 3)
+  --oidc-cli-client-id ID
+      the public OIDC client ID 'factory login' signs in with by the device
+      flow; CLI sign-in is off when unset
   --oidc-client-id ID
       the factory's OIDC client ID at the issuer
   --oidc-issuer URL
@@ -98,11 +105,12 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
 
 Environment:
   FACTORY_API_TOKEN    the bootstrap admin token: with it set, /api/v1 needs
-                       it or an API token ('factory tokens create'). When
-                       unset, --addr must be a loopback address and a request
-                       without a token acts as the local admin. With
-                       --launcher it cannot act as a worker: workers register
-                       with their pod's ServiceAccount token.
+                       it or another credential. With neither it nor
+                       --oidc-issuer, authentication is off: --addr must be a
+                       loopback address (or --allow-unauthenticated given)
+                       and a request without a token acts as the local admin.
+                       With --launcher it cannot act as a worker: workers
+                       register with their pod's ServiceAccount token.
   FACTORY_OIDC_CLIENT_SECRET
                        the OIDC client secret, with --oidc-issuer. Environment
                        only.

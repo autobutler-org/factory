@@ -14,6 +14,8 @@ import (
 
 	"github.com/autobutler-org/factory/internal/auth"
 	"github.com/autobutler-org/factory/internal/db/dbtest"
+	"github.com/autobutler-org/factory/internal/signin"
+	"github.com/autobutler-org/factory/internal/signin/signintest"
 	"github.com/autobutler-org/factory/internal/work"
 )
 
@@ -54,13 +56,26 @@ func call(t *testing.T, srv *httptest.Server, bearer, method, path string) (int,
 }
 
 // TestEachRoleAgainstEachEndpointClass sends every /api/v1 route with a
-// token of each role, a token scoped to one class, the shared token and no
-// credential, and checks who is let past authorization.
+// token of each role, a person signed in by `factory login` in each role, a
+// token scoped to one class, the shared token and no credential, and checks
+// who is let past authorization.
 func TestEachRoleAgainstEachEndpointClass(t *testing.T) {
 	ctx := context.Background()
 	svc := work.New(dbtest.NewDB(t))
+	is := signintest.New(t, "factory", "client-secret")
+	groups := map[string]auth.Role{}
+	for _, role := range auth.Roles() {
+		groups["g-"+string(role)] = role
+	}
+	provider, err := signin.New(ctx, signin.Config{
+		Issuer: is.URL, ClientID: "factory", ClientSecret: "client-secret", RedirectURL: "https://factory.test/auth/callback",
+		Roles: groups, CLIClientID: signintest.CLIClientID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(New(Config{
-		Work: svc, Ready: func(context.Context) error { return nil }, Token: "shared", Logger: slog.New(slog.DiscardHandler),
+		Work: svc, Ready: func(context.Context) error { return nil }, Token: "shared", Logger: slog.New(slog.DiscardHandler), SignIn: provider,
 	}))
 	t.Cleanup(srv.Close)
 
@@ -75,7 +90,9 @@ func TestEachRoleAgainstEachEndpointClass(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		callers = append(callers, caller{string(role), secret, func(s auth.Scope) bool { return slices.Contains(allowed[s], role) }})
+		allows := func(s auth.Scope) bool { return slices.Contains(allowed[s], role) }
+		id := is.IDToken(t, signintest.CLIClientID, func(c map[string]any) { c["groups"] = []string{"g-" + string(role)} })
+		callers = append(callers, caller{string(role), secret, allows}, caller{"signed-in " + string(role), id, allows})
 	}
 	_, enqueueOnly, err := svc.CreateToken(ctx, work.TokenInput{Name: "enqueue-only", Scopes: []auth.Scope{auth.ScopeEnqueue}, CreatedBy: "test"})
 	if err != nil {

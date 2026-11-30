@@ -1,0 +1,5 @@
+$ factory login
+exit 1
+--- stdout
+--- stderr
+factory login: this server has no sign-in: set FACTORY_API_TOKEN to an API token an admin created with 'factory tokens create', or ask the server's operator to turn sign-in on (--oidc-issuer).

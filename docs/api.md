@@ -1,7 +1,8 @@
 # HTTP API
 
-`factory serve` serves JSON over HTTP. Routes under `/api/v1` need `Authorization: Bearer <token>` (an API token or
-the shared `FACTORY_API_TOKEN`) or, with sign-in on, a sign-in session's cookie
+`factory serve` serves JSON over HTTP. Routes under `/api/v1` need `Authorization: Bearer <token>` (an API token, the
+shared `FACTORY_API_TOKEN`, or with sign-in on the ID token `factory login` obtained) or, with sign-in on, a sign-in
+session's cookie
 ([Authentication and roles](#authentication-and-roles)). With the launcher on, cluster
 workers send their own credential instead and reach only the worker protocol
 ([architecture/workers.md](architecture/workers.md#workload-identity)). `POST /webhooks/{source}` is authenticated by the sender's signature instead ([Webhooks](#webhooks)). Every other path outside `/healthz`, `/readyz` and `/metrics` serves the
@@ -21,9 +22,12 @@ A person or script sends one of:
 - a **sign-in session**, with sign-in on ([Sign-in](#sign-in)): a cookie the browser gets by signing in with the
   OIDC provider. Its role comes from the person's groups, and its changes are recorded under their email (or their
   subject at the issuer, without one).
+- an **ID token** from `factory login`, with sign-in and `--oidc-cli-client-id` on ([CLI sign-in](#cli-sign-in)), as
+  the bearer token. It is the same person, role and actor as a sign-in session, and needs no CSRF token.
 
-A server started without `FACTORY_API_TOKEN` listens on loopback only, and a request there without an API token acts
-as the local admin, recorded as `local`. An API token sent to it is still checked.
+Authentication is on when the server has `FACTORY_API_TOKEN` or sign-in. A server with neither listens on loopback
+only (unless started with `--allow-unauthenticated`), and a request there without an API token acts as the local
+admin, recorded as `local`. An API token sent to it is still checked.
 
 Each route needs one **scope**, its endpoint class. A token holds a set of scopes, given directly or by a **role**:
 
@@ -40,7 +44,8 @@ else. Neither the shared token nor an API token may act as a worker while the la
 with a message that says how to get one that works; the server never echoes the token.
 
 `GET /api/v1/me` answers any authenticated caller, whatever its scopes: `200 {"name", "scopes", "via"}`, where `via` is
-`session`, `token`, `shared` or `local`. A session also gets `csrf_token` and `sign_out_url`.
+`session`, `sign-in` (an ID token from `factory login`), `token`, `shared` or `local`. A session also gets
+`csrf_token` and `sign_out_url`.
 
 ## Sign-in
 
@@ -63,6 +68,23 @@ The sign-in routes allow 20 requests a minute from one address and answer `429 r
 past that. A callback that fails answers `400 sign_in_failed` (a state that does not match the cookie, was already
 used, or expired), `401 sign_in_failed` (the issuer refused, or its ID token failed verification; the reason is in
 the server log) or `403 no_role` (no group maps to a role). Each says to sign in again at `/auth/login`.
+
+### CLI sign-in
+
+`factory login` ([cli.md](cli.md#signing-in)) signs a person in from a terminal by the OAuth device flow, against
+the same issuer, with a public client of its own (`--oidc-cli-client-id`).
+
+| Route | Answer |
+| --- | --- |
+| `GET /auth/cli` | Without a credential: `200 {"issuer", "client_id"}`, the issuer and the CLI's client. `404 sign_in_off` on a server without sign-in, `404 cli_sign_in_off` on one without `--oidc-cli-client-id`; each says what to use instead. |
+
+The CLI then runs the device flow with the issuer itself and sends the ID token it gets as
+`Authorization: Bearer <id token>`. The server verifies it on every request: signature against the issuer's JWKS,
+issuer, audience (the CLI's client ID, so the web client's tokens are refused), expiry and a subject, then maps the
+`groups` claim to a role as for a browser sign-in. An expired token, one from another issuer or for another
+audience, or one with a bad signature gets `401 unauthorized` with `error="invalid_token"` in `WWW-Authenticate`
+and a message that says to run `factory login` again; a person in no mapped group gets `403 no_role`. A change of
+groups takes effect with the next ID token, at the latest when it is refreshed.
 
 ### API tokens
 
@@ -469,10 +491,11 @@ Every error has the same shape:
 | --- | --- | --- |
 | 400 | `malformed_request` | The body is not JSON, has unknown fields, or has trailing data; or a webhook delivery its adapter cannot read. |
 | 401 | `bad_signature` | A webhook delivery whose signature is missing or does not match the adapter's secret. |
-| 401 | `unauthorized` | Missing or wrong bearer token; an API token that is malformed, unknown, revoked or expired; or a worker's ServiceAccount token or credential that was refused. |
+| 401 | `unauthorized` | Missing or wrong bearer token; an API token that is malformed, unknown, revoked or expired; an ID token from `factory login` that is expired or fails verification; or a worker's ServiceAccount token or credential that was refused. |
 | 400 | `sign_in_failed` | A sign-in callback whose state does not match this browser's, or was used or expired; `401` when the issuer refused or its ID token failed verification. |
 | 403 | `csrf_failed` | A write with a sign-in session that lacks the session's `X-CSRF-Token`. |
-| 403 | `no_role` | A person signed in but is in no group `--oidc-roles` maps. |
+| 403 | `no_role` | A person signed in, in the browser or with `factory login`, but is in no group `--oidc-roles` maps. |
+| 404 | `sign_in_off`, `cli_sign_in_off` | `GET /auth/cli` on a server without sign-in, or without `--oidc-cli-client-id`. |
 | 429 | `rate_limited` | Too many sign-in requests from one address in a minute. |
 | 403 | `insufficient_scope` | The credential lacks the route's scope. Carries `required_scope`; see [Authentication and roles](#authentication-and-roles). |
 | 404 | `not_found` | No such route, item, dependency, step, graph, or input adapter. |

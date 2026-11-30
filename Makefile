@@ -363,7 +363,7 @@ check/chart: ## Lint the Helm chart and render it with the default, our cluster'
 	helm template factory deploy/chart --namespace factory -f deploy/chart/values-dev.yaml >/dev/null
 	helm template factory deploy/chart --namespace factory --set oidc.issuer=https://id.example --set oidc.clientId=factory \
 		--set oidc.roles=factory-admins=admin --set oidc.publicUrl=https://factory.example --set oidc.clientSecretName=factory-oidc \
-		| grep -q FACTORY_OIDC_CLIENT_SECRET
+		--set oidc.cliClientId=factory-cli | grep -q FACTORY_OIDC_CLI_CLIENT_ID
 
 .PHONY: check/observability
 check/observability: ## Check the dashboards and alert rules in deploy/observability against docs/observability.md

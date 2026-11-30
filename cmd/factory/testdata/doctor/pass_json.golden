@@ -9,6 +9,11 @@ exit 0
       "detail": "$SERVER"
     },
     {
+      "name": "stored sign-in",
+      "status": "skip",
+      "detail": "none for $SERVER"
+    },
+    {
       "name": "token accepted",
       "status": "pass",
       "detail": "the server asks for no token: it is unauthenticated, on loopback"
@@ -41,7 +46,6 @@ exit 0
   "failed": [],
   "not_checked": [
     "each configured adapter has its secret (adapters: #7, #8)",
-    "the stored sign-in is valid and its role (sign-in: #15)",
     "the telemetry exporter is delivering (telemetry: #13)"
   ]
 }

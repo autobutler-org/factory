@@ -51,6 +51,7 @@ func commands() []command {
 		adaptersReplayCommand(),
 		completionCommand(),
 		doctorCommand(),
+		loginCommand(),
 		migrateCommand("down", "Roll back the most recent migration only."),
 		migrateCommand("status", "Print the applied version and each migration as applied or pending."),
 		migrateCommand("up", "Apply every pending migration."),

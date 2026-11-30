@@ -71,7 +71,7 @@ own; the refused ones are named by line, and the command then exits 1.`,
 						fmt.Fprintf(s.err, "factory %s: %v\n", name, err)
 						return 1
 					}
-					c, code := cf.connect(s, name)
+					c, code := cf.connect(ctx, s, name)
 					if c == nil {
 						return code
 					}
@@ -116,7 +116,7 @@ own; the refused ones are named by line, and the command then exits 1.`,
 						"priority": *priority, "blocked_by": splitList(*blockedBy), "requires": splitList(*requires),
 					}
 				}
-				c, code := cf.connect(s, name)
+				c, code := cf.connect(ctx, s, name)
 				if c == nil {
 					return code
 				}
@@ -258,7 +258,7 @@ decides; when it refuses, the states the item may move to are printed.`,
 				if !slices.Contains(work.States(), to) {
 					return usageError(s, name, fmt.Sprintf("%q is not a state; use one of %s", to, strings.Join(work.States(), ", ")))
 				}
-				c, code := cf.connect(s, name)
+				c, code := cf.connect(ctx, s, name)
 				if c == nil {
 					return code
 				}

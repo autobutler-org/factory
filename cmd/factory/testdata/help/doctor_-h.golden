@@ -3,8 +3,8 @@ exit 0
 --- stdout
 usage: factory doctor [flags]
 
-Check that the server is reachable, its version is compatible, the token is
-accepted, and the server's own checks: its database is reachable and migrated,
+Check that the server is reachable, the stored sign-in is current, its
+version is compatible, the token is accepted, and the server's own checks: its database is reachable and migrated,
 the code host credential works, the sandbox runtime answers, and a cluster
 worker is active. With --worker, check this machine as a worker image instead:
 git, the agent CLIs and their logins, and the workspace directory.
@@ -31,5 +31,6 @@ Flags:
 Environment:
   FACTORY_SERVER       the server's URL when --server is not given
   FACTORY_API_TOKEN    an API token from 'factory tokens create', or the
-                       token the server was started with
+                       token the server was started with. When unset, the
+                       sign-in 'factory login' stored for the server is used
 --- stderr

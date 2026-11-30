@@ -1,9 +1,13 @@
-// Package signin signs people in with OpenID Connect: the authorization
-// code flow with PKCE, state and nonce, the ID token verified against the
-// issuer's keys (signature, issuer, audience, expiry, nonce) by go-oidc, and
-// the person's role taken from the groups claim. It also has the Limiter the
-// sign-in routes use. It knows no provider by name: everything comes from
-// the issuer's discovery document. It keeps nothing between requests and
+// Package signin signs people in with OpenID Connect. For the server: the
+// authorization code flow with PKCE, state and nonce, the ID token verified
+// against the issuer's keys (signature, issuer, audience, expiry, nonce) by
+// go-oidc, the person's role taken from the groups claim, and Bearer, which
+// verifies an ID token `factory login` obtained for the CLI's client and
+// maps it to the same person and role. It also has the Limiter the sign-in
+// routes use. For the CLI (device.go): the device authorization flow, the
+// refresh of an expired ID token, and the 0600 file the sign-in is kept in.
+// It knows no provider by name: everything comes from the issuer's
+// discovery document. The server side keeps nothing between requests and
 // holds no SQL and no HTTP handlers: internal/work stores attempts and
 // sessions, and internal/api serves /auth/*.
 package signin
@@ -52,6 +56,9 @@ type Config struct {
 	// Roles maps a group in the groups claim to a role. A person in several
 	// gets the highest.
 	Roles map[string]auth.Role
+	// CLIClientID is the public client `factory login` signs in with by the
+	// device flow. Empty turns CLI sign-in off.
+	CLIClientID string
 }
 
 // Provider is a configured OIDC client.
@@ -60,6 +67,9 @@ type Provider struct {
 	verifier *oidc.IDTokenVerifier
 	roles    map[string]auth.Role
 	client   *http.Client
+	// cli verifies the CLI's ID tokens; nil when CLI sign-in is off.
+	cli       *oidc.IDTokenVerifier
+	cliClient CLIClient
 }
 
 // New reads the issuer's discovery document and returns the Provider.
@@ -77,7 +87,7 @@ func New(ctx context.Context, cfg Config) (*Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the OIDC discovery document of %s: %w", cfg.Issuer, err)
 	}
-	return &Provider{
+	p := &Provider{
 		oauth: oauth2.Config{
 			ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, RedirectURL: cfg.RedirectURL,
 			Endpoint: op.Endpoint(), Scopes: []string{oidc.ScopeOpenID, "email", "profile"},
@@ -85,7 +95,32 @@ func New(ctx context.Context, cfg Config) (*Provider, error) {
 		verifier: op.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
 		roles:    cfg.Roles,
 		client:   client,
-	}, nil
+	}
+	if cfg.CLIClientID != "" {
+		p.cli = op.Verifier(&oidc.Config{ClientID: cfg.CLIClientID})
+		p.cliClient = CLIClient{Issuer: cfg.Issuer, ClientID: cfg.CLIClientID}
+	}
+	return p, nil
+}
+
+// CLI is the issuer and client `factory login` signs in with, and false
+// when CLI sign-in is off.
+func (p *Provider) CLI() (CLIClient, bool) { return p.cliClient, p.cli != nil }
+
+// Bearer verifies an ID token the CLI's client obtained by the device flow
+// and sent as a bearer token: signature, issuer, audience (the CLI's client)
+// and expiry, then the same subject and role checks as a browser sign-in.
+func (p *Provider) Bearer(ctx context.Context, raw string) (Person, error) {
+	if p.cli == nil {
+		return Person{}, fmt.Errorf("%w: this server has no CLI client (--oidc-cli-client-id)", ErrRefused)
+	}
+	ctx, cancel := context.WithTimeout(oidc.ClientContext(ctx, p.client), httpTimeout)
+	defer cancel()
+	id, err := p.cli.Verify(ctx, raw)
+	if err != nil {
+		return Person{}, fmt.Errorf("%w: %w", ErrRefused, err)
+	}
+	return p.person(id)
 }
 
 // Attempt is one sign-in in flight: what the callback must match.
@@ -130,6 +165,11 @@ func (p *Provider) Finish(ctx context.Context, code string, a Attempt) (Person, 
 	if subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(a.Nonce)) != 1 {
 		return Person{}, fmt.Errorf("%w: the ID token's nonce is not this sign-in's", ErrRefused)
 	}
+	return p.person(id)
+}
+
+// person is who a verified ID token names, and their role.
+func (p *Provider) person(id *oidc.IDToken) (Person, error) {
 	if id.Subject == "" {
 		return Person{}, fmt.Errorf("%w: the ID token names no subject", ErrRefused)
 	}

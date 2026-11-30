@@ -38,11 +38,12 @@ Serves Prometheus metrics at /metrics, without the token (docs/observability.md)
 The --launcher flags start worker sandboxes as Kubernetes Jobs and need
 in-cluster config.`,
 		env: `  FACTORY_API_TOKEN    the bootstrap admin token: with it set, /api/v1 needs
-                       it or an API token ('factory tokens create'). When
-                       unset, --addr must be a loopback address and a request
-                       without a token acts as the local admin. With
-                       --launcher it cannot act as a worker: workers register
-                       with their pod's ServiceAccount token.
+                       it or another credential. With neither it nor
+                       --oidc-issuer, authentication is off: --addr must be a
+                       loopback address (or --allow-unauthenticated given)
+                       and a request without a token acts as the local admin.
+                       With --launcher it cannot act as a worker: workers
+                       register with their pod's ServiceAccount token.
   FACTORY_OIDC_CLIENT_SECRET
                        the OIDC client secret, with --oidc-issuer. Environment
                        only.
@@ -60,7 +61,8 @@ in-cluster config.`,
 }
 
 func serveSetup(fs *flag.FlagSet) runner {
-	addr := fs.String("addr", "127.0.0.1:8080", "listen `address`")
+	addr := fs.String("addr", "", "listen `address` (default 127.0.0.1:8080 with authentication off, :8080 with it on)")
+	allowUnauthenticated := fs.Bool("allow-unauthenticated", false, "serve on a non-loopback --addr with authentication off (no FACTORY_API_TOKEN, no --oidc-issuer): anyone who reaches it is admin")
 	databaseURL := fs.String("database-url", "", "Postgres `URL`")
 	defaults := lease.DefaultPolicy()
 	leaseFor := fs.Duration("lease", defaults.Lease, "how long a claim lasts without a heartbeat; a worker silent this long is marked gone")
@@ -82,16 +84,25 @@ func serveSetup(fs *flag.FlagSet) runner {
 			fmt.Fprintf(stderr, "factory serve: %v\nRun 'factory serve --help' for usage.\n", err)
 			return 2
 		}
-		host, _, err := net.SplitHostPort(*addr)
+		signInConfig, signInOn, err := signIn.config()
 		if err != nil {
-			fmt.Fprintf(stderr, "factory serve: --addr %q is not host:port (%v). Use, for example, --addr 127.0.0.1:8080.\n", *addr, err)
+			fmt.Fprintf(stderr, "factory serve: %v\nRun 'factory serve --help' for usage.\n", err)
 			return 2
 		}
-		// The shared token is the bootstrap admin until sign-in (#15).
+		// The shared token is the bootstrap admin until it is retired (#15).
 		token := os.Getenv(apiTokenEnv)
-		if token == "" && !isLoopback(host) {
-			fmt.Fprintf(stderr, "factory serve: %s is not set, so the API would be unauthenticated on %s. "+
-				"Set %s, or bind to loopback with --addr 127.0.0.1:8080.\n", apiTokenEnv, *addr, apiTokenEnv)
+		authOn := token != "" || signInOn
+		listen := listenAddress(*addr, authOn)
+		host, _, err := net.SplitHostPort(listen)
+		if err != nil {
+			fmt.Fprintf(stderr, "factory serve: --addr %q is not host:port (%v). Use, for example, --addr 127.0.0.1:8080.\n", listen, err)
+			return 2
+		}
+		public := !isLoopback(host)
+		if !authOn && public && !*allowUnauthenticated {
+			fmt.Fprintf(stderr, "factory serve: authentication is off (no %s, no --oidc-issuer), so the API would be open to anyone on %s. "+
+				"Set %s or turn on sign-in, bind to loopback with --addr 127.0.0.1:8080, or pass --allow-unauthenticated if that is what you mean.\n",
+				apiTokenEnv, listen, apiTokenEnv)
 			return 2
 		}
 		if (*appID == "") != (*appKeyFile == "") {
@@ -105,11 +116,6 @@ func serveSetup(fs *flag.FlagSet) runner {
 			return 2
 		}
 		jobsConfig, err := launch.jobsConfig()
-		if err != nil {
-			fmt.Fprintf(stderr, "factory serve: %v\nRun 'factory serve --help' for usage.\n", err)
-			return 2
-		}
-		signInConfig, signInOn, err := signIn.config()
 		if err != nil {
 			fmt.Fprintf(stderr, "factory serve: %v\nRun 'factory serve --help' for usage.\n", err)
 			return 2
@@ -210,16 +216,20 @@ func serveSetup(fs *flag.FlagSet) runner {
 			IdleTimeout:       2 * time.Minute,
 			ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 		}
-		listener, err := net.Listen("tcp", *addr)
+		listener, err := net.Listen("tcp", listen)
 		if err != nil {
-			fmt.Fprintf(stderr, "factory serve: listen on %s: %v. Pick a free address with --addr.\n", *addr, err)
+			fmt.Fprintf(stderr, "factory serve: listen on %s: %v. Pick a free address with --addr.\n", listen, err)
 			return 1
 		}
-		if token == "" {
-			logger.Warn("FACTORY_API_TOKEN is not set: a request without an API token acts as the local admin, on loopback only", "addr", listener.Addr().String())
+		switch {
+		case !authOn && public:
+			logger.Warn("serving without authentication on a non-loopback address (--allow-unauthenticated): anyone who reaches it is admin. "+
+				"Set FACTORY_API_TOKEN or turn on sign-in", "addr", listener.Addr().String())
+		case !authOn:
+			logger.Warn("authentication is off (no FACTORY_API_TOKEN, no --oidc-issuer): a request without an API token acts as the local admin, on loopback only", "addr", listener.Addr().String())
 		}
 		if provider != nil {
-			logger.Info("sign-in on", "issuer", signInConfig.Issuer, "redirect_url", signInConfig.RedirectURL)
+			logger.Info("sign-in on", "issuer", signInConfig.Issuer, "redirect_url", signInConfig.RedirectURL, "cli_client_id", signInConfig.CLIClientID)
 		}
 		logger.Info("serving", "addr", listener.Addr().String())
 
@@ -358,6 +368,18 @@ func reap(ctx context.Context, svc *work.Service, interval time.Duration, logger
 				"steps_expired", report.StepsExpired, "steps_stuck", report.StepsStuck, "gone", report.Gone)
 		}
 	}
+}
+
+// listenAddress is --addr, or when it is not given the default: loopback
+// with authentication off, every interface with it on.
+func listenAddress(addr string, authOn bool) string {
+	switch {
+	case addr != "":
+		return addr
+	case authOn:
+		return ":8080"
+	}
+	return "127.0.0.1:8080"
 }
 
 func isLoopback(host string) bool {

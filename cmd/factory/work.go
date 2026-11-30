@@ -36,7 +36,7 @@ items match than --limit, the next page's cursor is printed on stderr.`,
 				if *state != "" && !slices.Contains(work.States(), *state) {
 					return usageError(s, "work list", fmt.Sprintf("--state %q is not a state; use one of %s", *state, strings.Join(work.States(), ", ")))
 				}
-				c, code := cf.connect(s, "work list")
+				c, code := cf.connect(ctx, s, "work list")
 				if c == nil {
 					return code
 				}
@@ -85,7 +85,7 @@ func workShowCommand() command {
 		setup: func(fs *flag.FlagSet) runner {
 			cf := addClientFlags(fs)
 			return func(ctx context.Context, args []string, s streams) int {
-				c, code := cf.connect(s, "work show")
+				c, code := cf.connect(ctx, s, "work show")
 				if c == nil {
 					return code
 				}

@@ -18,5 +18,6 @@ Flags:
 Environment:
   FACTORY_SERVER       the server's URL when --server is not given
   FACTORY_API_TOKEN    an API token from 'factory tokens create', or the
-                       token the server was started with
+                       token the server was started with. When unset, the
+                       sign-in 'factory login' stored for the server is used
 --- stderr
