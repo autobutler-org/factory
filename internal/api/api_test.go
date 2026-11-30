@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -333,6 +334,27 @@ func TestWorkRoutes(t *testing.T) {
 	}
 	if resp := c.do(http.MethodGet, "/api/v1/work/"+b.ID+"/outputs", "", &outputs); resp.StatusCode != http.StatusOK || outputs.Outputs == nil {
 		t.Errorf("outputs: %d %+v, want 200 and an empty list", resp.StatusCode, outputs)
+	}
+}
+
+func TestListWorkRejectsBadFilters(t *testing.T) {
+	c := newServer(t, nil)
+	cursor := func(raw string) string { return base64.RawURLEncoding.EncodeToString([]byte(raw)) }
+	for _, tt := range []struct{ name, query, message string }{
+		{"limit not a number", "limit=x", "limit must be a positive integer"},
+		{"unknown state", "state=nope", `unknown state "nope"`},
+		{"claimed_by not an id", "claimed_by=worker-1", "claimed_by must be a worker id"},
+		{"cursor not base64", "cursor=%25", "cursor is not one this API returned"},
+		{"cursor without an id", "cursor=" + cursor(`{"p":1}`), "cursor is not one this API returned"},
+		{"cursor id not a uuid", "cursor=" + cursor(`{"p":1,"c":"2024-01-01T00:00:00Z","i":"nope"}`), "cursor is not one this API returned"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var e apiError
+			resp := c.do(http.MethodGet, "/api/v1/work?"+tt.query, "", &e)
+			if resp.StatusCode != http.StatusUnprocessableEntity || e.Error.Code != "invalid_request" || !strings.Contains(e.Error.Message, tt.message) {
+				t.Errorf("%d %q %q, want 422 invalid_request containing %q", resp.StatusCode, e.Error.Code, e.Error.Message, tt.message)
+			}
+		})
 	}
 }
 

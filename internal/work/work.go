@@ -429,7 +429,7 @@ func (s *Service) List(ctx context.Context, f Filter) ([]db.WorkItem, string, er
 		if err == nil {
 			err = json.Unmarshal(raw, &c)
 		}
-		if err != nil || c.ID == "" {
+		if err != nil || !uuidPattern.MatchString(c.ID) {
 			return nil, "", fmt.Errorf("%w: cursor is not one this API returned", ErrInvalid)
 		}
 		params.AfterID, params.AfterPriority, params.AfterCreatedAt = &c.ID, &c.Priority, &c.CreatedAt
