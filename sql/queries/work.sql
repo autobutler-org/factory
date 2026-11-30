@@ -93,16 +93,17 @@ WHERE d.work_item_id = @work_item_id AND b.state NOT IN ('completed', 'wont_fix'
 
 -- name: UpsertPullRequest :one
 -- The WHERE stops an upsert from taking over another item's output. first_commit_at defaults to when the output is
--- first recorded and only moves earlier; merged_at is when it was first seen merged.
+-- first recorded and only moves earlier; merged_at is when it merged, as given, or when it was first seen merged, and
+-- only moves earlier too.
 INSERT INTO work_outputs (work_item_id, repo, kind, branch, url, sha, status, first_commit_at, merged_at)
 VALUES (@work_item_id, @repo, 'pull_request', @branch, @url, @sha, @status, coalesce(sqlc.narg(first_commit_at), now()),
-        CASE WHEN @status = 'merged' THEN now() END)
+        CASE WHEN @status = 'merged' THEN coalesce(sqlc.narg(merged_at)::timestamptz, now()) END)
 ON CONFLICT (repo, kind, url) WHERE kind = 'pull_request'
 DO UPDATE SET branch = coalesce(nullif(EXCLUDED.branch, ''), work_outputs.branch),
               sha = coalesce(nullif(EXCLUDED.sha, ''), work_outputs.sha),
               status = EXCLUDED.status,
               first_commit_at = least(work_outputs.first_commit_at, coalesce(sqlc.narg(first_commit_at), work_outputs.first_commit_at)),
-              merged_at = CASE WHEN EXCLUDED.status = 'merged' THEN coalesce(work_outputs.merged_at, now()) END,
+              merged_at = CASE WHEN EXCLUDED.status = 'merged' THEN least(work_outputs.merged_at, coalesce(sqlc.narg(merged_at)::timestamptz, now())) END,
               updated_at = now()
 WHERE work_outputs.work_item_id = EXCLUDED.work_item_id
 RETURNING *;

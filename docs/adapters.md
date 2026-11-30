@@ -36,7 +36,9 @@ A `Change` names its item by `ExternalID`, the item's ID in the adapter's source
 | `upsert` | `ExternalURL`, `Title`, `Body`, `Repos`, `State` | Creates the item in `State` (`design` or `ready`; empty is `ready`), or refreshes the title, body and URL of the existing one while it is `design` or `ready`. Never changes an existing item's state. |
 | `transition` | `To`, `Reason` | Asks the state machine to move the item. With no `ExternalID`, the item is the one that recorded `Pull.URL`. |
 | `add_dependency`, `remove_dependency` | `BlockedBy` | The item is (no longer) blocked by the item with external ID `BlockedBy` in the same source. |
-| `output` | `Pull` (`Repo`, `URL`, `Branch`, `SHA`, `Status`) | Reports a pull request. A merge or close of one an item recorded goes through `work.Service.ObservePull`. An open one no item has recorded is recorded on the item `ExternalID` names. |
+| `output` | `Pull` (`Repo`, `URL`, `Branch`, `SHA`, `Status`, `MergedAt`) | Reports a pull request. A merge or close of one an item recorded goes through `work.Service.ObservePull`. An open one no item has recorded is recorded on the item `ExternalID` names. |
+| `deployment` | `Deploy` (`Repo`, `Environment`, `SHA`, `Status`, `StartedAt`, `FinishedAt`, `ExternalID`, `URL`) | Reports a deployment that succeeded or failed, through `work.Service.RecordDeployment`, under the adapter's source. A deployment to an environment that is not production for the repository is ignored with the reason ([dora.md](dora.md)). |
+| `revert` | `Pull` (the reverted pull request), `ExternalURL` (the revert), `At` | Reports that a revert merged, through `work.Service.RecordRevert`: a change failure blaming the deployment that shipped the reverted output. A revert of a pull request the factory did not record, or that no production deployment shipped, is ignored with the reason. |
 
 `adapters.Apply` makes a delivery's changes in order, as the actor `adapter/<source>`:
 
@@ -109,7 +111,8 @@ and issues are enqueued through the API.
    - **Payload URL:** `https://<server>/webhooks/github`
    - **Content type:** `application/json`. Form-encoded deliveries are rejected.
    - **Secret:** the same secret.
-   - **Events:** Issues, Issue dependencies, Pull requests, Pull request reviews.
+   - **Events:** Issues, Issue dependencies, Pull requests, Pull request reviews, and for the delivery metrics
+     ([dora.md](dora.md)) Deployment statuses and Releases.
 3. GitHub sends a `ping`, stored as `ignored`. Its **Recent Deliveries** shows each delivery's response: `200` with
    the result, or the error.
 4. Create the labels `factory:design`, `factory:ready` and `factory:blocked` in the repositories the factory works.
@@ -137,6 +140,9 @@ label, so a repository's ordinary issues stay out: an edit or close of an issue 
 | `pull_request_review` submitted, requesting changes | Move the item that recorded the pull request to `in_progress` |
 | `pull_request` closed, merged | An output, `merged`, through `ObservePull`: the item completes once every output has landed |
 | `pull_request` closed, not merged | An output, `closed`, through `ObservePull`: an item being worked moves to `blocked` |
+| `pull_request` closed, merged, whose body has a line `Reverts owner/repo#N` (what GitHub's Revert button writes) | Also a revert of `https://github.com/owner/repo/pull/N`, at the revert's `merged_at` |
+| `deployment_status` `success`, or `failure` or `error` | A deployment, `success` or `failure`: the deployment's ID, environment, SHA and creation (`started_at`), the status's creation (`finished_at`) and log URL. `queued`, `in_progress`, `pending` and `inactive` are ignored |
+| `release` published, not a draft or prerelease | A successful deployment to the environment `release`, at `published_at`, with external ID `release/<id>`. It counts only for a repository that lists `release` in its production environments |
 
 Every other event and action, `ping` included, is `ignored`.
 

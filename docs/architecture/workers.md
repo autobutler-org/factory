@@ -508,7 +508,8 @@ is allowed in any state. `kind` is `pull_request` (needs `url` and `status`: `op
 `commit` (needs `sha`; always `merged`). Recording the same pull request (`repo`, `url`) or commit (`repo`, `sha`)
 again updates it. An optional `first_commit_at` (RFC 3339) says when the output's first commit was made, which starts
 its lead time ([dora.md](../dora.md)); without it, the time the output is first recorded stands in, and a later,
-earlier `first_commit_at` replaces it. `200` with the output, with `merged_at` set from when it was first seen merged:
+earlier `first_commit_at` replaces it. An optional `merged_at` says when a merged pull request merged; without it, the
+time it is first recorded as merged stands in, and an earlier one given later replaces it. `200` with the output:
 
 ```json
 {"id": 12, "work_item_id": "b2e9...", "repo": "autobutler-org/quark", "kind": "commit", "branch": "main",

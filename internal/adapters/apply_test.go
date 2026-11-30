@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/autobutler-org/factory/internal/adapters"
 	"github.com/autobutler-org/factory/internal/db/dbtest"
@@ -18,6 +19,14 @@ func TestApply(t *testing.T) {
 		Kind: adapters.Upsert, ExternalID: "o/r#1", ExternalURL: "https://example.test/1",
 		Title: "one", Body: "first", Repos: []string{"o/r"}, State: work.Design,
 	}
+	const pr = "https://example.test/o/r/pull/7"
+	pull := func(status string) adapters.Pull {
+		return adapters.Pull{Repo: "o/r", URL: pr, Status: status}
+	}
+	deploy := adapters.Deploy{Repo: "o/r", Environment: "production", Status: work.DeploySuccess, FinishedAt: time.Now().Add(time.Hour), ExternalID: "d1"}
+	staging := deploy
+	staging.Environment, staging.ExternalID = "staging", "d2"
+	revert := adapters.Change{Kind: adapters.Revert, Pull: pull(""), ExternalURL: "https://example.test/o/r/pull/8", At: time.Now().Add(2 * time.Hour)}
 	tests := []struct {
 		name       string
 		changes    []adapters.Change
@@ -44,6 +53,15 @@ func TestApply(t *testing.T) {
 		{"add it again", []adapters.Change{{Kind: adapters.AddDependency, ExternalID: "o/r#1", BlockedBy: "o/r#2"}}, work.InboundIgnored, "already blocked", ""},
 		{"remove dependency", []adapters.Change{{Kind: adapters.RemoveDependency, ExternalID: "o/r#1", BlockedBy: "o/r#2"}}, work.InboundApplied, "", ""},
 		{"remove it again", []adapters.Change{{Kind: adapters.RemoveDependency, ExternalID: "o/r#1", BlockedBy: "o/r#2"}}, work.InboundIgnored, "not found", ""},
+		{"revert before a deployment", []adapters.Change{revert}, work.InboundIgnored, "not a factory output", ""},
+		{"pull request opened", []adapters.Change{{Kind: adapters.Output, ExternalID: "o/r#2", Pull: pull(work.OutputOpen)}}, work.InboundApplied, "", ""},
+		{"pull request merged", []adapters.Change{{Kind: adapters.Output, Pull: pull(work.OutputMerged)}}, work.InboundApplied, "", ""},
+		{"revert of an output never deployed", []adapters.Change{revert}, work.InboundIgnored, "before a production deployment shipped it", ""},
+		{"deployment", []adapters.Change{{Kind: adapters.Deployment, Deploy: deploy}}, work.InboundApplied, "", ""},
+		{"the same deployment again", []adapters.Change{{Kind: adapters.Deployment, Deploy: deploy}}, work.InboundIgnored, "already recorded", ""},
+		{"a staging deployment", []adapters.Change{{Kind: adapters.Deployment, Deploy: staging}}, work.InboundIgnored, "is not production", ""},
+		{"revert", []adapters.Change{revert}, work.InboundApplied, "", ""},
+		{"the same revert again", []adapters.Change{revert}, work.InboundIgnored, "already recorded", ""},
 		{"unknown kind", []adapters.Change{{Kind: "explode", ExternalID: "o/r#1"}}, work.InboundIgnored, "unknown change kind", ""},
 	}
 	for _, tc := range tests {

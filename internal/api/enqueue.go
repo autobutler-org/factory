@@ -37,6 +37,9 @@ type enqueueRequest struct {
 	Priority    int32    `json:"priority"`
 	BlockedBy   []string `json:"blocked_by"`
 	Requires    []string `json:"requires"`
+	// Kind is feature, fix or chore; a fix may name the output it repairs.
+	Kind          string `json:"kind"`
+	FixesOutputID *int64 `json:"fixes_output_id"`
 }
 
 // outcome is how one enqueued item ended: what the work service did, or
@@ -146,7 +149,7 @@ func (h handlers) enqueueItem(ctx context.Context, raw []byte, key string) outco
 	in := work.NewItem{
 		Source: req.Source, ExternalID: req.ExternalID, ExternalURL: req.ExternalURL, IdempotencyKey: key,
 		Title: req.Title, Body: req.Body, Repos: req.Repos, State: req.State, Priority: req.Priority,
-		BlockedBy: req.BlockedBy, Requires: req.Requires,
+		BlockedBy: req.BlockedBy, Requires: req.Requires, Kind: req.Kind, FixesOutputID: req.FixesOutputID,
 	}
 	if req.Ref != "" {
 		var err error
@@ -252,12 +255,19 @@ func (h handlers) replayCall(w http.ResponseWriter, r *http.Request, d work.Deli
 	key := http.Header(d.Headers).Get("Idempotency-Key")
 	var outcomes []outcome
 	batch := strings.HasPrefix(d.ID, "batch-")
-	if batch {
+	switch {
+	case strings.HasPrefix(d.ID, deploymentPrefix+"-"):
+		_, _, o := h.deploymentCall(r.Context(), d.Payload, key)
+		outcomes = []outcome{o}
+	case strings.HasPrefix(d.ID, failurePrefix+"-"):
+		_, _, o := h.failureCall(r.Context(), d.Payload, key)
+		outcomes = []outcome{o}
+	case batch:
 		var err error
 		if outcomes, err = h.enqueueItems(r.Context(), d.Payload, key); err != nil {
 			outcomes, batch = []outcome{{err: err}}, false
 		}
-	} else {
+	default:
 		outcomes = []outcome{h.enqueueItem(r.Context(), d.Payload, key)}
 	}
 	result, reason := h.finishCall(r, d.ID, outcomes, batch)
@@ -303,6 +313,6 @@ func (h handlers) finishCall(r *http.Request, id string, outcomes []outcome, bat
 	}
 	reason = strings.Join(reasons, "; ")
 	h.finish(r, apiSource, id, result, reason)
-	h.cfg.Logger.InfoContext(r.Context(), "enqueue handled", "delivery", id, "result", result, "reason", reason)
+	h.cfg.Logger.InfoContext(r.Context(), "api call handled", "delivery", id, "result", result, "reason", reason)
 	return result, reason
 }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/autobutler-org/factory/internal/adapters"
 	"github.com/autobutler-org/factory/internal/adapters/github"
@@ -98,10 +99,29 @@ func TestParse(t *testing.T) {
 		Repo: "Codertocat/Hello-World", URL: pull, Branch: "changes", SHA: "ec26c3e57ca3a959ca5aad62de7213c562f8c821", Status: work.OutputOpen,
 	}
 	merged, closed := opened, opened
-	merged.Status, closed.Status = work.OutputMerged, work.OutputClosed
+	mergedAt := time.Date(2019, 5, 15, 15, 20, 56, 0, time.UTC)
+	merged.Status, merged.MergedAt, closed.Status = work.OutputMerged, &mergedAt, work.OutputClosed
 	edited := upsert(work.Ready)
 	edited.Title, edited.Body = "Spelling error in the README", "It looks like you accidentally spelled 'commit' with two 't's."
 	link := adapters.Change{ExternalID: issue, BlockedBy: "Codertocat/Hello-World#3"}
+	parse := func(v string) time.Time {
+		at, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	deployStarted := parse("2021-02-18T08:22:48Z")
+	deployment := func(env, status, finished string) []adapters.Change {
+		return []adapters.Change{{Kind: adapters.Deployment, Deploy: adapters.Deploy{
+			Repo: "Codertocat/Hello-World", Environment: env, SHA: "a10867b14bb761a232cd80139fbd4c0d33264240", Status: status,
+			StartedAt: &deployStarted, FinishedAt: parse(finished), ExternalID: "326191728", URL: "https://github.com/Codertocat/Hello-World/actions/runs/1",
+		}}}
+	}
+	revertPull := adapters.Pull{
+		Repo: "Codertocat/Hello-World", URL: "https://github.com/Codertocat/Hello-World/pull/3", Branch: "revert-2-changes",
+		SHA: "ec26c3e57ca3a959ca5aad62de7213c562f8c821", Status: work.OutputMerged, MergedAt: ptr(parse("2019-05-16T10:00:00Z")),
+	}
 	added, removed := link, link
 	added.Kind, removed.Kind = adapters.AddDependency, adapters.RemoveDependency
 
@@ -134,6 +154,19 @@ func TestParse(t *testing.T) {
 		{"review commenting", "pull_request_review", "pull_request_review_commented.json", nil},
 		{"pull request merged", "pull_request", "pull_request_closed_merged.json", []adapters.Change{{Kind: adapters.Output, Pull: merged}}},
 		{"pull request closed unmerged", "pull_request", "pull_request_closed.json", []adapters.Change{{Kind: adapters.Output, Pull: closed}}},
+		{"a revert merged", "pull_request", "pull_request_closed_merged_revert.json", []adapters.Change{
+			{Kind: adapters.Output, Pull: revertPull},
+			{Kind: adapters.Revert, Pull: adapters.Pull{Repo: "Codertocat/Hello-World", URL: pull}, ExternalURL: revertPull.URL, At: parse("2019-05-16T10:00:00Z")},
+		}},
+		{"deployment succeeded", "deployment_status", "deployment_status_success.json", deployment("production", work.DeploySuccess, "2021-02-18T09:47:16Z")},
+		{"deployment failed", "deployment_status", "deployment_status_failure.json", deployment("production", work.DeployFailure, "2021-02-18T09:50:00Z")},
+		{"deployment to staging", "deployment_status", "deployment_status_staging.json", deployment("staging", work.DeploySuccess, "2021-02-18T09:47:16Z")},
+		{"deployment in progress", "deployment_status", "deployment_status_in_progress.json", nil},
+		{"release published", "release", "release_published.json", []adapters.Change{{Kind: adapters.Deployment, Deploy: adapters.Deploy{
+			Repo: "Codertocat/Hello-World", Environment: github.ReleaseEnvironment, Status: work.DeploySuccess,
+			FinishedAt: parse("2019-05-15T15:20:53Z"), ExternalID: "release/11248810", URL: "https://github.com/Codertocat/Hello-World/releases/tag/0.0.1",
+		}}}},
+		{"prerelease published", "release", "release_prereleased.json", nil},
 		{"an event the adapter does not map", "ping", "issues_labeled_ready.json", nil},
 	}
 	for _, tc := range tests {
@@ -181,3 +214,5 @@ func TestParseRejects(t *testing.T) {
 		}
 	})
 }
+
+func ptr[T any](v T) *T { return &v }

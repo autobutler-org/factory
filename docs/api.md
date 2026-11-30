@@ -189,11 +189,16 @@ the output. As with the sandbox logs, every holder of the shared API token can r
   "state": "ready",
   "priority": 0,
   "blocked_by": ["<work item id or source:external_id>"],
-  "requires": ["claude"]
+  "requires": ["claude"],
+  "kind": "feature",
+  "fixes_output_id": null
 }
 ```
 
-Only `title` is required. `requires` lists the capabilities a worker needs to be handed the item. `state` is `design` or `ready` (default `ready`). Unknown fields are refused, as are a title over 1 KiB and a body over 256 KiB.
+Only `title` is required. `requires` lists the capabilities a worker needs to be handed the item. `kind` is
+`feature` (the default), `fix` or `chore`. A `fix` may name the output (`GET /api/v1/work/{id}/outputs`) it repairs in
+`fixes_output_id`; that records a change failure against the deployment that shipped the output ([dora.md](dora.md)),
+and `fixes_output_id` on any other kind is `422 invalid_request`. `state` is `design` or `ready` (default `ready`). Unknown fields are refused, as are a title over 1 KiB and a body over 256 KiB.
 When the server has an owners allowlist (`--github-webhook-orgs`, [config.md](config.md)), every entry of `repos`
 must be `owner/name` with one of those owners, or the item is `422 invalid_request`.
 Enqueueing an existing `(source, external_id)` returns that item with `200`, refreshing title and body only while
@@ -250,6 +255,43 @@ created or changed, `ignored` when none was, `rejected` when every item was refu
 failed. The server logs each call's delivery ID with its result, and `factory adapters replay --source api <id>`
 runs a recorded call again ([adapters.md](adapters.md#the-api-input-adapter)).
 
+## Deployments and change failures
+
+The delivery metrics ([dora.md](dora.md)) need to know when a change reached production and when one failed there.
+GitHub deployments and releases arrive through the [webhook](#github-events); these routes are for pipelines that do
+not use GitHub deployments and for incident tools. Like an enqueue, each call needs the API token, is recorded in
+`inbound_events` under source `api` (delivery IDs `deployment-<random>` and `failure-<random>`, replayable), and its
+`repo` must be owned by an owner in `--github-webhook-orgs` when that is set.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `POST /api/v1/deployments` | a deployment, see below | `200 {"deployment", "changed", "reason"}` |
+| `POST /api/v1/change-failures` | a failure, see below | `201 {"change_failure", "created": true}` for a new one, `200` with `"created": false` for one recorded before |
+
+```json
+{"repo": "autobutler-org/quark", "environment": "production", "status": "success", "sha": "9fceb02",
+ "started_at": "2026-11-02T09:58:00Z", "finished_at": "2026-11-02T10:00:00Z",
+ "source": "argo", "external_id": "run-1234", "external_url": "https://..."}
+```
+
+`repo`, `environment` and `status` (`success` or `failure`) are required; `finished_at` defaults to now and `source` to
+`api`. `(source, external_id)` identifies the deployment: sending it again with the same status and time changes
+nothing (`"changed": false` with a reason), and with a new status or time updates it. Without `external_id`, send an
+`Idempotency-Key` header, which stands in for it; with neither the call is `422 invalid_request`. A deployment to an
+environment that is not production for the repository is not stored: `"deployment": null`, `"changed": false` and a
+reason that says how to count it.
+
+```json
+{"repo": "autobutler-org/quark", "detected_at": "2026-11-02T11:00:00Z", "deployment_id": 42,
+ "fix_work_item_id": "b2e9...", "source": "pager", "external_id": "INC-77", "note": "checkout is down"}
+```
+
+Only `repo` is required, with `external_id` or an `Idempotency-Key`. `detected_at` defaults to now. Without
+`deployment_id` the failure blames the successful production deployment that was live when it was detected (the last
+one finished by then), if any; a `deployment_id` of another repository, or an unknown `fix_work_item_id`, is
+`422 invalid_request`. A failure is resolved by the next successful production deployment, as [dora.md](dora.md)
+describes; one recorded after that deployment is resolved at once.
+
 ## Webhooks
 
 `POST /webhooks/{source}` takes one delivery from a tracker's webhook and hands it to the input adapter for that
@@ -299,6 +341,9 @@ The GitHub adapter (`internal/adapters/github`) takes GitHub's webhook with cont
 | `pull_request_review` submitted requesting changes | Move the item that recorded the pull request to `in_progress` |
 | `pull_request` closed, merged | Record the output `merged` (`work.Service.ObservePull`); the item completes once every output has landed |
 | `pull_request` closed, not merged | Record the output `closed`; an item being worked moves to `blocked` |
+| `pull_request` closed, merged, with a body line `Reverts owner/repo#N` | Also record a change failure against the deployment that shipped that pull request ([dora.md](dora.md)) |
+| `deployment_status` `success`, `failure` or `error` | Record a production deployment ([Deployments and change failures](#deployments-and-change-failures)) |
+| `release` published (not a draft or prerelease) | Record a successful deployment to the environment `release` |
 
 A merge or close goes through the same `work.Service.ObservePull` as the launcher's poll
 ([architecture/workers.md](architecture/workers.md#polling-the-code-host)), so whichever sees it second changes

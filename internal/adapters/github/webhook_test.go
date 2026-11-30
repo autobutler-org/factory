@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/autobutler-org/factory/internal/adapters"
 	"github.com/autobutler-org/factory/internal/api"
@@ -89,5 +90,60 @@ func TestReplayAfterACrash(t *testing.T) {
 	}
 	if item, err := svc.GetBySource(ctx, "github", issue); err != nil || item.State != work.Ready {
 		t.Errorf("item %+v, %v; want %s in ready", item, err, issue)
+	}
+}
+
+// Recorded deployment_status deliveries create deployments and attribute
+// the outputs merged before them, in either order of arrival.
+func TestDeploymentsThroughTheAPI(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		order []string
+	}{
+		{"merged, then deployed", []string{"issue", "opened", "merged", "staging", "deployed"}},
+		{"deployed, then seen merged", []string{"issue", "opened", "staging", "deployed", "merged"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := work.New(dbtest.NewDB(t))
+			h := api.New(api.Config{Work: svc, Logger: slog.New(slog.DiscardHandler), Adapters: []adapters.Adapter{newAdapter()}})
+			deliveries := map[string][2]string{
+				"issue":    {"issues", "issues_labeled_ready.json"},
+				"opened":   {"pull_request", "pull_request_opened.json"},
+				"merged":   {"pull_request", "pull_request_closed_merged.json"},
+				"staging":  {"deployment_status", "deployment_status_staging.json"},
+				"deployed": {"deployment_status", "deployment_status_success.json"},
+			}
+			for _, name := range tc.order {
+				r, _ := deliveryWithID(t, deliveries[name][0], deliveries[name][1], name)
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				want := work.InboundApplied
+				if name == "staging" {
+					want = work.InboundIgnored
+				}
+				if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"result":"`+want+`"`) {
+					t.Fatalf("%s: %d %s, want %s", name, w.Code, w.Body, want)
+				}
+			}
+			item, err := svc.GetBySource(ctx, "github", issue)
+			if err != nil {
+				t.Fatal(err)
+			}
+			from := time.Date(2021, 2, 1, 0, 0, 0, 0, time.UTC)
+			r, err := svc.Metrics(ctx, "Codertocat/Hello-World", from, from.AddDate(0, 1, 0), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := r.Total
+			if m.Deployments != 1 || m.Segments["release"] == nil || len(m.Items) != 1 || m.Items[0] != item.ID {
+				t.Errorf("metrics = %+v, want the production deployment shipping %s's pull request", m, item.ID)
+			}
+			// Merged 2019-05-15T15:20:56Z, deployed 2021-02-18T09:47:16Z.
+			want := time.Date(2021, 2, 18, 9, 47, 16, 0, time.UTC).Sub(time.Date(2019, 5, 15, 15, 20, 56, 0, time.UTC)).Seconds()
+			if got := m.Segments["release"].Median; got != want {
+				t.Errorf("release segment = %v, want %v", got, want)
+			}
+		})
 	}
 }
