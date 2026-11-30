@@ -1,0 +1,25 @@
+$ factory adapters replay -h
+exit 0
+--- stdout
+usage: factory adapters replay [flags] <delivery>
+
+Ask the server to parse and apply a webhook delivery it stored again, after a
+fix to its adapter, or when the server stopped while applying it. <delivery>
+is the ID the sender gave it (GitHub shows it under the webhook's Recent
+Deliveries). Its signature is not checked again. Prints the result: applied,
+ignored or rejected, and why.
+
+Flags:
+  --output FORMAT
+      output format: table or json (default table)
+  --server URL
+      the factory server's URL, such as http://127.0.0.1:8080 (default
+      $FACTORY_SERVER)
+  --source SOURCE
+      the source the delivery came from, as in /webhooks/{source} (default
+      github)
+
+Environment:
+  FACTORY_SERVER       the server's URL when --server is not given
+  FACTORY_API_TOKEN    the API token the server was started with
+--- stderr

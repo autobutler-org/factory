@@ -99,3 +99,35 @@ func TestPullItem(t *testing.T) {
 		t.Fatalf("unrecorded pull request: err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestTakeDelivery(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newService(t)
+	d := work.Delivery{Source: "test", ID: "d1", Headers: map[string][]string{"X-Event": {"issues"}}, Payload: []byte(`{"a":1}`)}
+	if _, err := svc.ReceiveDelivery(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	// Unprocessed, as a server that died while applying it leaves it, then
+	// each result in turn: every one can be taken back.
+	for _, result := range []string{"", work.InboundApplied, work.InboundIgnored, work.InboundRejected, work.InboundError} {
+		if result != "" {
+			if err := svc.FinishDelivery(ctx, "test", "d1", result, "why"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := svc.TakeDelivery(ctx, "test", "d1")
+		if err != nil {
+			t.Fatalf("take after %q: %v", result, err)
+		}
+		if got.ID != "d1" || string(got.Payload) != `{"a":1}` || got.Headers["X-Event"][0] != "issues" {
+			t.Errorf("took %+v, want the stored delivery", got)
+		}
+		// Taken, it is in flight: a delivery of it now is a replay.
+		if fresh, err := svc.ReceiveDelivery(ctx, d); err != nil || fresh {
+			t.Errorf("receive while taken: fresh %v, err %v; want a replay", fresh, err)
+		}
+	}
+	if _, err := svc.TakeDelivery(ctx, "test", "nope"); !errors.Is(err, work.ErrNotFound) {
+		t.Errorf("unknown delivery: err = %v, want ErrNotFound", err)
+	}
+}

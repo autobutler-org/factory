@@ -31,10 +31,9 @@ type Delivery struct {
 // new. It reports false, and changes nothing, when the same source and ID
 // was already processed or is being processed now: a replay. A delivery
 // whose last attempt ended in InboundError is taken back and reported new,
-// so a retry can apply it.
-//
-// ponytail: a delivery whose server died while applying it stays unprocessed
-// and counts as a replay; `factory adapters replay` re-applies it.
+// so a retry can apply it. A delivery whose server died while applying it
+// stays unprocessed and counts as a replay, so it is never applied twice at
+// once; TakeDelivery (`factory adapters replay`) applies it again.
 func (s *Service) ReceiveDelivery(ctx context.Context, d Delivery) (bool, error) {
 	headers, err := json.Marshal(d.Headers)
 	if err != nil {
@@ -71,4 +70,19 @@ func (s *Service) GetBySource(ctx context.Context, source, externalID string) (d
 func (s *Service) PullItem(ctx context.Context, repo, url string) (db.WorkItem, error) {
 	item, err := db.New(s.pool).GetPullRequestItem(ctx, db.GetPullRequestItemParams{Repo: repo, Url: url})
 	return item, notFound(err, "the work item of pull request "+url)
+}
+
+// TakeDelivery takes a stored delivery back to apply it again, whatever its
+// result was, and returns it as it was received. Until FinishDelivery
+// records the new result, a delivery of it is a replay.
+func (s *Service) TakeDelivery(ctx context.Context, source, id string) (Delivery, error) {
+	row, err := db.New(s.pool).TakeInbound(ctx, db.TakeInboundParams{Source: source, DeliveryID: id})
+	if err != nil {
+		return Delivery{}, notFound(err, "delivery "+id+" from "+source)
+	}
+	d := Delivery{Source: row.Source, ID: row.DeliveryID, Payload: row.Payload}
+	if err := json.Unmarshal(row.Headers, &d.Headers); err != nil {
+		return Delivery{}, fmt.Errorf("decode the headers of delivery %s: %w", id, err)
+	}
+	return d, nil
 }

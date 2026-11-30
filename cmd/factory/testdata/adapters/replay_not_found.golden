@@ -1,0 +1,5 @@
+$ factory adapters replay nope
+exit 1
+--- stdout
+--- stderr
+factory adapters replay: delivery nope from github: not found. Check the delivery ID and --source: only a delivery whose signature held is stored, and the server's log names each one it received from github.

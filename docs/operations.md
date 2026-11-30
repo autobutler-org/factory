@@ -69,6 +69,7 @@ Create these before installing. The names are the chart defaults.
 | `factory` | `factory-postgres` | `password` | Password of the in-cluster Postgres (only with `postgres.enabled`) |
 | `factory` | `factory-api-token` | `token` | Bearer token for `/api/v1` |
 | `factory` | `factory-github-app` | `private-key.pem` | GitHub App private key (only with `github.appId`) |
+| `factory` | `factory-github-webhook` | `secret` | GitHub webhook secret (only with `github.webhookSecretName`) |
 | `factory-workers` | `factory-model-api-key` | `api-key` | Model API key, given to workers as `ANTHROPIC_API_KEY` |
 
 ```sh
@@ -77,6 +78,17 @@ kubectl -n factory create secret generic factory-database --from-literal=url='po
 kubectl -n factory create secret generic factory-api-token --from-literal=token="$token"
 kubectl -n factory create secret generic factory-github-app --from-file=private-key.pem=./app.private-key.pem
 kubectl -n factory-workers create secret generic factory-model-api-key --from-literal=api-key='sk-ant-...'
+```
+
+The GitHub webhook is off by default. To take GitHub's issue and pull request events at `POST /webhooks/github`,
+create the Secret, set `github.webhookSecretName: factory-github-webhook` and `github.webhookOrgs` (the repository
+owners to take deliveries from), and register the webhook in GitHub as [adapters.md](adapters.md#registering-the-github-webhook)
+describes. GitHub must be able to reach the server, which the cluster cannot offer yet (it has no public address or
+TLS; see [Known limitations](#known-limitations)); until then the launcher's poll records merges and closes, and
+issues are enqueued through the API.
+
+```sh
+kubectl -n factory create secret generic factory-github-webhook --from-literal=secret="$(openssl rand -hex 32)"
 ```
 
 To rotate the API token, update `factory-api-token` and restart the server. Workers do not hold it: each worker pod

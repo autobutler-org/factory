@@ -1,0 +1,8 @@
+$ factory adapters replay --output json d1
+exit 0
+--- stdout
+{
+  "result": "applied",
+  "reason": ""
+}
+--- stderr

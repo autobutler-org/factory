@@ -22,8 +22,12 @@ const testSecret = "hook-secret"
 
 // testAdapter signs with a shared secret in X-Test-Signature. Its payload is
 // {"delivery": "...", "changes": [...]}; "bad" as the delivery is a parse
-// error, and a payload that is not JSON is a parse error with no delivery ID.
-type testAdapter struct{ parsed *int }
+// error until fixed is set, and a payload that is not JSON is a parse error
+// with no delivery ID.
+type testAdapter struct {
+	parsed *int
+	fixed  *bool
+}
 
 func (testAdapter) Source() string { return "test" }
 
@@ -43,7 +47,7 @@ func (a testAdapter) Parse(_ *http.Request, body []byte) (string, []adapters.Cha
 	if err := json.Unmarshal(body, &p); err != nil {
 		return "", nil, err
 	}
-	if p.Delivery == "bad" {
+	if p.Delivery == "bad" && !*a.fixed {
 		return p.Delivery, nil, errors.New("unsupported payload")
 	}
 	return p.Delivery, p.Changes, nil
@@ -54,6 +58,7 @@ type hooks struct {
 	pool   *pgxpool.Pool
 	srv    *httptest.Server
 	parsed int
+	fixed  bool
 }
 
 func newHooks(t *testing.T, rate int) *hooks {
@@ -70,7 +75,7 @@ func (h *hooks) start(rate int) {
 	}
 	h.srv = httptest.NewServer(api.New(api.Config{
 		Work: work.New(h.pool), Ready: func(context.Context) error { return nil }, Token: token,
-		Logger: slog.New(slog.DiscardHandler), Adapters: []adapters.Adapter{testAdapter{parsed: &h.parsed}}, WebhookRate: rate,
+		Logger: slog.New(slog.DiscardHandler), Adapters: []adapters.Adapter{testAdapter{parsed: &h.parsed, fixed: &h.fixed}}, WebhookRate: rate,
 	}))
 	h.t.Cleanup(h.srv.Close)
 }
@@ -226,5 +231,69 @@ func TestWebhookIgnoredIsNotAnError(t *testing.T) {
 	}
 	if result != work.InboundIgnored || reason != a.Reason {
 		t.Errorf("stored %q %q, want ignored with %q", result, reason, a.Reason)
+	}
+}
+
+func (h *hooks) replay(source, id string, authorized bool) (int, hookAnswer) {
+	h.t.Helper()
+	req, err := http.NewRequest(http.MethodPost, h.srv.URL+"/api/v1/adapters/"+source+"/deliveries/"+id+"/replay", nil)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if authorized {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var a hookAnswer
+	if err := json.NewDecoder(resp.Body).Decode(&a); err != nil {
+		h.t.Fatal(err)
+	}
+	return resp.StatusCode, a
+}
+
+func TestReplay(t *testing.T) {
+	ctx := context.Background()
+	h := newHooks(t, 0)
+	svc := work.New(h.pool)
+	rejected := `{"delivery": "bad", "changes": [{"Kind": "upsert", "ExternalID": "o/r#1", "Title": "one"}]}`
+	if status, _ := h.post("/webhooks/test", testSecret, rejected); status != http.StatusBadRequest {
+		t.Fatalf("the unreadable delivery: status %d, want 400", status)
+	}
+	// A server that died while applying a delivery leaves it unprocessed.
+	crashed := `{"delivery": "crashed", "changes": [{"Kind": "upsert", "ExternalID": "o/r#2", "Title": "two"}]}`
+	if _, err := svc.ReceiveDelivery(ctx, work.Delivery{Source: "test", ID: "crashed", Headers: map[string][]string{"X-Test-Signature": {"stale"}}, Payload: []byte(crashed)}); err != nil {
+		t.Fatal(err)
+	}
+
+	if status, a := h.replay("test", "bad", false); status != http.StatusUnauthorized {
+		t.Errorf("without the token: %d %+v, want 401", status, a)
+	}
+	if status, a := h.replay("test", "bad", true); status != http.StatusOK || a.Result != work.InboundRejected {
+		t.Errorf("replay before the fix: %d %+v, want 200 rejected", status, a)
+	}
+	h.fixed = true
+	for _, id := range []string{"bad", "crashed"} {
+		// The stored signature is not checked again: it was when the delivery came.
+		if status, a := h.replay("test", id, true); status != http.StatusOK || a.Result != work.InboundApplied {
+			t.Errorf("replay %s: %d %+v, want 200 applied", id, status, a)
+		}
+	}
+	for _, ext := range []string{"o/r#1", "o/r#2"} {
+		if _, err := svc.GetBySource(ctx, "test", ext); err != nil {
+			t.Errorf("%s after the replay: %v", ext, err)
+		}
+	}
+	if status, a := h.replay("test", "bad", true); status != http.StatusOK || a.Result != work.InboundIgnored {
+		t.Errorf("replay of an applied delivery: %d %+v, want 200 ignored (nothing to change)", status, a)
+	}
+	if status, a := h.replay("test", "nope", true); status != http.StatusNotFound || a.Error.Code != "not_found" {
+		t.Errorf("unknown delivery: %d %+v, want 404 not_found", status, a)
+	}
+	if status, a := h.replay("jira", "bad", true); status != http.StatusServiceUnavailable || a.Error.Code != "adapter_not_configured" {
+		t.Errorf("source with no adapter: %d %+v, want 503 adapter_not_configured", status, a)
 	}
 }

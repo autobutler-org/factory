@@ -1,0 +1,6 @@
+$ factory adapters replay
+exit 2
+--- stdout
+--- stderr
+factory adapters replay: missing <delivery>
+Run 'factory adapters replay --help' for usage.

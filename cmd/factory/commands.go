@@ -47,6 +47,7 @@ type streams struct {
 // commands is the command table, in the order help lists it.
 func commands() []command {
 	return []command{
+		adaptersReplayCommand(),
 		completionCommand(),
 		doctorCommand(),
 		migrateCommand("down", "Roll back the most recent migration only."),

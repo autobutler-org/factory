@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -61,20 +62,66 @@ func (h handlers) webhook(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"result": "replay"})
 		return
 	}
-	if parseErr != nil {
-		h.finish(r, source, id, work.InboundRejected, parseErr.Error())
-		writeError(w, r, http.StatusBadRequest, "malformed_request", fmt.Sprintf("the %s adapter cannot read delivery %s: %v", source, id, parseErr), nil)
+	result, reason, err := h.process(r, source, id, changes, parseErr)
+	switch {
+	case err != nil:
+		h.fail(w, r, err)
+	case result == work.InboundRejected:
+		writeError(w, r, http.StatusBadRequest, "malformed_request", fmt.Sprintf("the %s adapter cannot read delivery %s: %s", source, id, reason), nil)
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"result": result, "reason": reason})
+	}
+}
+
+// replay is POST /api/v1/adapters/{source}/deliveries/{id}/replay: a stored
+// delivery parsed and applied again, after a bug fix or a crash. Its
+// signature is not checked again; it was when the delivery came. Every
+// outcome is a 200 that says what it was.
+func (h handlers) replay(w http.ResponseWriter, r *http.Request) {
+	source, id := r.PathValue("source"), r.PathValue("id")
+	a, ok := h.adapters[source]
+	if !ok {
+		writeError(w, r, http.StatusServiceUnavailable, "adapter_not_configured", fmt.Sprintf("this server has no input adapter for source %q: "+
+			"start it with that source's webhook secret, then replay again", source), nil)
 		return
 	}
-	result, reason, err := adapters.Apply(r.Context(), h.cfg.Work, source, changes)
+	d, err := h.cfg.Work.TakeDelivery(r.Context(), source, id)
 	if err != nil {
-		h.finish(r, source, id, work.InboundError, err.Error())
 		h.fail(w, r, err)
 		return
 	}
+	stored, err := http.NewRequestWithContext(r.Context(), http.MethodPost, "/webhooks/"+source, bytes.NewReader(d.Payload))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	stored.Header = d.Headers
+	_, changes, parseErr := a.Parse(stored, d.Payload)
+	result, reason, err := h.process(r, source, id, changes, parseErr)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"result": result, "reason": reason})
+}
+
+// process applies a received delivery's changes, or rejects it for its parse
+// error, and records the result. err is set only for a failure worth
+// retrying, recorded as work.InboundError.
+func (h handlers) process(r *http.Request, source, id string, changes []adapters.Change, parseErr error) (result, reason string, err error) {
+	switch {
+	case parseErr != nil:
+		result, reason = work.InboundRejected, parseErr.Error()
+	default:
+		result, reason, err = adapters.Apply(r.Context(), h.cfg.Work, source, changes)
+	}
+	if err != nil {
+		h.finish(r, source, id, work.InboundError, err.Error())
+		return "", "", err
+	}
 	h.finish(r, source, id, result, reason)
 	h.cfg.Logger.InfoContext(r.Context(), "webhook handled", "source", source, "delivery", id, "result", result, "reason", reason)
-	writeJSON(w, http.StatusOK, map[string]string{"result": result, "reason": reason})
+	return result, reason, nil
 }
 
 // finish records how a delivery ended. A failure here is logged, not

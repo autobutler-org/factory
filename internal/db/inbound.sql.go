@@ -129,3 +129,33 @@ func (q *Queries) ReceiveInbound(ctx context.Context, arg ReceiveInboundParams) 
 	)
 	return i, err
 }
+
+const takeInbound = `-- name: TakeInbound :one
+UPDATE inbound_events
+SET processed_at = NULL, result = NULL, error = ''
+WHERE source = $1 AND delivery_id = $2
+RETURNING id, source, delivery_id, received_at, headers, payload, processed_at, result, error
+`
+
+type TakeInboundParams struct {
+	Source     string `json:"source"`
+	DeliveryID string `json:"delivery_id"`
+}
+
+// Takes a stored delivery back to apply it again, whatever became of it: a replay after a fix.
+func (q *Queries) TakeInbound(ctx context.Context, arg TakeInboundParams) (InboundEvent, error) {
+	row := q.db.QueryRow(ctx, takeInbound, arg.Source, arg.DeliveryID)
+	var i InboundEvent
+	err := row.Scan(
+		&i.ID,
+		&i.Source,
+		&i.DeliveryID,
+		&i.ReceivedAt,
+		&i.Headers,
+		&i.Payload,
+		&i.ProcessedAt,
+		&i.Result,
+		&i.Error,
+	)
+	return i, err
+}
