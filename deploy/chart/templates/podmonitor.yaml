@@ -1,5 +1,5 @@
 {{- if .Values.metrics.podMonitor.enabled }}
-# Azure managed Prometheus. The server has no /metrics endpoint yet (#13).
+# Azure managed Prometheus scrapes the server's /metrics on its http port; no credential (docs/observability.md).
 apiVersion: azmonitoring.coreos.com/v1
 kind: PodMonitor
 metadata:

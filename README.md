@@ -27,7 +27,8 @@ routes. The server serves the web UI on every other path: a board of work by sta
 and timeline, and the workers. From it a person creates a work item and moves one to any state the server allows,
 with a reason. It asks for `FACTORY_API_TOKEN` once per tab and refreshes every 5 seconds until
 **Pause updates** in the header stops it. [docs/operations.md](docs/operations.md) covers the container images and installing the Helm chart in
-`deploy/chart`, which each release also publishes to `oci://ghcr.io/autobutler-org/charts/factory`.
+`deploy/chart`, which each release also publishes to `oci://ghcr.io/autobutler-org/charts/factory`. Metrics are at
+`/metrics`; [docs/observability.md](docs/observability.md) lists them.
 
 See [AGENTS.md](AGENTS.md) for the layout and conventions, and [CONTRIBUTING.md](CONTRIBUTING.md) for how to
 open a pull request.

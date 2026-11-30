@@ -206,6 +206,6 @@ networkPolicy:
 
 metrics:
   podMonitor:
-    # The server has no /metrics endpoint yet (#13), so enabling this scrapes nothing useful.
-    # The PodMonitor is the Azure managed Prometheus CRD, azmonitoring.coreos.com/v1.
+    # Scrapes the server's /metrics (docs/observability.md). The PodMonitor is the Azure managed Prometheus CRD,
+    # azmonitoring.coreos.com/v1, so it is off by default: other clusters do not have it.
     enabled: false

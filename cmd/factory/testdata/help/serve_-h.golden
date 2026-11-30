@@ -5,6 +5,7 @@ usage: factory serve [flags]
 
 Serve the HTTP API until interrupted, then shut down gracefully.
 Refuses to start against a database that is behind this binary's migrations.
+Serves Prometheus metrics at /metrics, without the token (docs/observability.md).
 The --launcher flags start worker sandboxes as Kubernetes Jobs and need
 in-cluster config.
 

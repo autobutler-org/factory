@@ -3,7 +3,7 @@
 `factory serve` serves JSON over HTTP. Routes under `/api/v1` need `Authorization: Bearer <token>` when
 `FACTORY_API_TOKEN` is set (see [config.md](config.md)). With the launcher on, cluster workers send their own
 credential instead and reach only the worker protocol
-([architecture/workers.md](architecture/workers.md#workload-identity)). Every other path outside `/healthz` and `/readyz` serves the
+([architecture/workers.md](architecture/workers.md#workload-identity)). Every other path outside `/healthz`, `/readyz` and `/metrics` serves the
 web UI without the token: a file of the build when the path names one, otherwise `index.html`, so the UI's own routes
 (`/work/{id}`, `/workers`, `/new`) load. The UI asks for the token and sends it on its API calls. Every response carries an `X-Request-ID` header; send one
 to have yours used instead.
@@ -14,6 +14,7 @@ to have yours used instead.
 | --- | --- |
 | `GET /healthz` | `200 {"status":"ok"}` while the process is up. |
 | `GET /readyz` | `200 {"status":"ready"}` when the database answers and is fully migrated; `503` with code `not_ready` and the reason otherwise. |
+| `GET /metrics` | The server's metrics in the Prometheus text format, without the token and without an `X-Request-ID` or access log line. The catalog is in [observability.md](observability.md). |
 
 ## Work
 
