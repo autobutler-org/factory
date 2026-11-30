@@ -5,7 +5,7 @@
 credential instead and reach only the worker protocol
 ([architecture/workers.md](architecture/workers.md#workload-identity)). Every other path outside `/healthz` and `/readyz` serves the
 web UI without the token: a file of the build when the path names one, otherwise `index.html`, so the UI's own routes
-(`/work/{id}`, `/workers`) load. The UI asks for the token and sends it on its API calls. Every response carries an `X-Request-ID` header; send one
+(`/work/{id}`, `/workers`, `/new`) load. The UI asks for the token and sends it on its API calls. Every response carries an `X-Request-ID` header; send one
 to have yours used instead.
 
 ## Health
@@ -21,7 +21,7 @@ to have yours used instead.
 | --- | --- | --- |
 | `POST /api/v1/work` | an item, see below | `201` with a new item, `200` with an existing one |
 | `GET /api/v1/work?state=&source=&repo=&limit=&cursor=` | | `200 {"items": [...], "next_cursor": "..."}`, by priority (highest first) then oldest first; `next_cursor` is empty on the last page; `limit` is at most 200 |
-| `GET /api/v1/work/{id}` | | `200` item |
+| `GET /api/v1/work/{id}` | | `200` item, with `allowed_transitions`: the states a transition may move it to now |
 | `PATCH /api/v1/work/{id}` | `{"title"?, "body"?, "priority"?}` | `200` item |
 | `POST /api/v1/work/{id}/transitions` | `{"to": "ready", "reason"?: "..."}` | `200` item |
 | `GET /api/v1/work/{id}/events` | | `200 {"events": [...]}`, oldest first |
@@ -33,6 +33,11 @@ to have yours used instead.
 | `GET /api/v1/work/{id}/sandboxes/{name}/logs?tail=` or `?after=` | | `200` a read of the sandbox's worker log; see [Sandbox logs](#sandbox-logs) |
 | `GET /api/v1/steps/{id}/output` | | `200` the combined output of the step's latest gate run, as `text/plain`; see [Gate output](#gate-output) |
 | `POST /api/v1/work/{id}/replan` | | `200` with the new graph, planned with each repository's `.factory/config.toml` read again; `409 not_replannable` unless the item is `in_progress` or `in_review`; `422 invalid_request` when a config is missing or unusable; `503 config_unavailable` when the code host cannot be read |
+
+`allowed_transitions` is in state table order, and leaves out a move the server would refuse for the item's
+dependencies or outputs: `in_progress` while a dependency is unfinished, `completed` without a merged output or with
+an open one. A client offers only these moves; the web UI does. It is read without a lock, so a move made meanwhile
+can still make the transition answer `409` with the moves allowed then. Only the single-item read carries it.
 
 `GET /api/v1/work` also filters on `claimed_by=<worker id>`. States and transition rules are in
 [architecture/work.md](architecture/work.md); the step graph, its states and the default template are in

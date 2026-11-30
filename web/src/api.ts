@@ -33,6 +33,9 @@ export type WorkItem = {
   state_changed_at: string;
 };
 
+// GET /work/{id} adds the states the item may move to now, computed by the server.
+export type WorkItemDetail = WorkItem & { allowed_transitions: string[] };
+
 export type WorkList = { items: WorkItem[]; next_cursor: string };
 
 export type WorkEvent = {
@@ -127,26 +130,46 @@ export class ApiError extends Error {
 }
 
 export type Get = <T>(path: string, signal?: AbortSignal) => Promise<T>;
+export type Post = <T>(path: string, body: unknown, headers?: Record<string, string>) => Promise<T>;
+
+// A refused request throws an ApiError with the server's code and message. A request that never
+// reached the server (offline, connection refused) throws fetch's TypeError.
+async function request(token: string, path: string, init: RequestInit = {}) {
+  const resp = await fetch(`/api/v1${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${token}`, ...init.headers },
+  });
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => null);
+    throw new ApiError(
+      resp.status,
+      body?.error?.code ?? "",
+      body?.error?.message ?? `${resp.status} ${resp.statusText}`
+    );
+  }
+  return resp;
+}
 
 // getter returns a GET for /api/v1 paths that sends the token as a bearer token. A JSON reply is
 // decoded; a plain text one (a step's gate output) is returned as a string.
 export function getter(token: string): Get {
   return async <T>(path: string, signal?: AbortSignal) => {
-    const resp = await fetch(`/api/v1${path}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal,
-    });
-    if (!resp.ok) {
-      const body = await resp.json().catch(() => null);
-      throw new ApiError(
-        resp.status,
-        body?.error?.code ?? "",
-        body?.error?.message ?? `${resp.status} ${resp.statusText}`
-      );
-    }
+    const resp = await request(token, path, { signal });
     if (resp.headers.get("Content-Type")?.startsWith("text/plain")) {
       return (await resp.text()) as T;
     }
+    return (await resp.json()) as T;
+  };
+}
+
+// poster returns a JSON POST for /api/v1 paths that sends the token, as getter does.
+export function poster(token: string): Post {
+  return async <T>(path: string, body: unknown, headers: Record<string, string> = {}) => {
+    const resp = await request(token, path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
     return (await resp.json()) as T;
   };
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { getter } from "./api";
+import { NewWorkItem } from "./Actions";
+import { getter, poster } from "./api";
 import { Board } from "./Board";
 import { SandboxPage } from "./Logs";
 import { Link, usePath, useTitle } from "./nav";
@@ -42,7 +43,10 @@ export function App() {
     setToken("");
     setRefusedOnce(true);
   }, []);
-  const api = useMemo(() => ({ get: getter(token), refused, paused }), [token, refused, paused]);
+  const api = useMemo(
+    () => ({ get: getter(token), post: poster(token), refused, paused }),
+    [token, refused, paused]
+  );
 
   return (
     <>
@@ -51,6 +55,7 @@ export function App() {
           <span className="brand">factory</span>
           <Link to="/">Board</Link>
           <Link to="/workers">Workers</Link>
+          <Link to="/new">New work item</Link>
           {token ? (
             <span className="actions">
               <button type="button" aria-pressed={paused} onClick={() => setPaused(!paused)}>
@@ -101,6 +106,7 @@ function Page() {
   const work = /^\/work\/([^/]+)\/?$/.exec(path);
   if (work) return <WorkItemPage key={work[1]} id={decodeURIComponent(work[1])} />;
   if (path === "/workers" || path === "/workers/") return <Workers />;
+  if (path === "/new" || path === "/new/") return <NewWorkItem />;
   if (path === "/") return <Board />;
   return <NotFound path={path} />;
 }

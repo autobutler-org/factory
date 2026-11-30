@@ -72,6 +72,8 @@ type item struct {
 	Priority    int      `json:"priority"`
 	Repos       []string `json:"repos"`
 	StateReason string   `json:"state_reason"`
+	// AllowedTransitions is on GET /api/v1/work/{id} only.
+	AllowedTransitions []string `json:"allowed_transitions"`
 }
 
 type enqueued struct {
@@ -252,8 +254,12 @@ func TestWorkRoutes(t *testing.T) {
 	b := c.enqueue(`{"title":"b","repos":["o/b"],"state":"design"}`).Item
 
 	var got item
-	if resp := c.do(http.MethodGet, "/api/v1/work/"+a.ID, "", &got); resp.StatusCode != http.StatusOK || got.ID != a.ID {
+	if resp := c.do(http.MethodGet, "/api/v1/work/"+a.ID, "", &got); resp.StatusCode != http.StatusOK || got.ID != a.ID ||
+		strings.Join(got.AllowedTransitions, ",") != "in_progress,design,blocked,wont_fix" {
 		t.Fatalf("get: %d %+v", resp.StatusCode, got)
+	}
+	if c.do(http.MethodGet, "/api/v1/work/"+b.ID, "", &got); strings.Join(got.AllowedTransitions, ",") != "ready,blocked,wont_fix" {
+		t.Errorf("allowed from design = %v", got.AllowedTransitions)
 	}
 	var e apiError
 	if resp := c.do(http.MethodGet, "/api/v1/work/00000000-0000-0000-0000-000000000000", "", &e); resp.StatusCode != http.StatusNotFound || e.Error.Code != "not_found" {
@@ -290,6 +296,10 @@ func TestWorkRoutes(t *testing.T) {
 	}
 	if resp := c.do(http.MethodPost, "/api/v1/work/"+a.ID+"/transitions", `{"to":"in_progress"}`, &e); resp.StatusCode != http.StatusConflict || e.Error.Code != "unfinished_dependencies" {
 		t.Errorf("start with a dependency: %d %q", resp.StatusCode, e.Error.Code)
+	}
+	// The read offers only the moves the server would take: no start while b is unfinished.
+	if c.do(http.MethodGet, "/api/v1/work/"+a.ID, "", &got); strings.Join(got.AllowedTransitions, ",") != "design,blocked,wont_fix" {
+		t.Errorf("allowed with a dependency = %v, want design,blocked,wont_fix", got.AllowedTransitions)
 	}
 	if resp := c.do(http.MethodDelete, "/api/v1/work/"+a.ID+"/dependencies/"+b.ID, "", nil); resp.StatusCode != http.StatusNoContent {
 		t.Errorf("delete dependency: %d", resp.StatusCode)

@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { LogLine, LogRead } from "./api";
-import { getter } from "./api";
+import { getter, poster } from "./api";
 import { MAX_LINES, SandboxPage, Sandboxes, summarize } from "./Logs";
 import { ApiContext, POLL_MS } from "./poll";
 import { mockAPI, renderWithAPI, Reply } from "./testing";
@@ -90,7 +90,9 @@ test("pausing the pane stops following until it resumes", async () => {
 test("the global Pause updates also pauses following", async () => {
   const fetch = mockAPI({ [TAIL]: read([line("first")], "c1") });
   render(
-    <ApiContext.Provider value={{ get: getter("t"), refused: () => {}, paused: true }}>
+    <ApiContext.Provider
+      value={{ get: getter("t"), post: poster("t"), refused: () => {}, paused: true }}
+    >
       <SandboxPage id={ID} name={NAME} />
     </ApiContext.Provider>
   );
