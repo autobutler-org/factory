@@ -66,3 +66,9 @@ func (s *Service) GetBySource(ctx context.Context, source, externalID string) (d
 	item, err := db.New(s.pool).GetItemBySource(ctx, db.GetItemBySourceParams{Source: &source, ExternalID: &externalID})
 	return item, notFound(err, "work item "+source+":"+externalID)
 }
+
+// PullItem returns the item that recorded the pull request url in repo.
+func (s *Service) PullItem(ctx context.Context, repo, url string) (db.WorkItem, error) {
+	item, err := db.New(s.pool).GetPullRequestItem(ctx, db.GetPullRequestItemParams{Repo: repo, Url: url})
+	return item, notFound(err, "the work item of pull request "+url)
+}

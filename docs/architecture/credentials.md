@@ -18,7 +18,8 @@ defaults ([operations.md](../operations.md#secrets)). The design of the worker r
 | Database URL | Secret `factory/factory-database`; the server and its migrate init container | Until rotated | Updating the Secret and the database role, then restarting the server | Postgres. |
 | In-cluster Postgres password | Secret `factory/factory-postgres` (only with `postgres.enabled`) | Until rotated | [operations.md](../operations.md#in-cluster-postgres) | The in-cluster Postgres. |
 | The server's Kubernetes ServiceAccount token | The kubelet, in the server pod (mounted only with the launcher on) | One hour; the kubelet replaces it | The kubelet | Creating and deleting worker Jobs, reading their pods and logs, exec, and TokenReviews (`system:auth-delegator`). |
-| Tracker webhook secrets | **Pending** #7, #8 | | | Verifying `/webhooks/{source}`. |
+| GitHub webhook secret, `FACTORY_GITHUB_WEBHOOK_SECRET` | The server's environment; GitHub's webhook settings | Until rotated | Changing it in GitHub and in the server's environment together, then restarting the server; deliveries signed with the old secret in between are refused with `401` and can be redelivered from GitHub | Verifying `X-Hub-Signature-256` on `POST /webhooks/github` ([api.md](../api.md#webhooks)). Never logged or stored. |
+| Other tracker webhook secrets | **Pending** #8 | | | Verifying `/webhooks/{source}`. |
 | People's sign-in sessions and CLI tokens | **Pending** #15 | | | OIDC authorization code flow (UI), device flow (`factory login`). |
 | Script API tokens | **Pending** #15 | | | Scoped, revocable tokens for machine clients that enqueue work. |
 | Metrics bearer token | **None.** `/metrics` is served without a credential | | | The managed add-on scrapes it inside the cluster, and its labels carry no IDs or names ([observability.md](../observability.md)). An optional token stays open under #13. |

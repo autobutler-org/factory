@@ -14,3 +14,9 @@ UPDATE inbound_events
 SET processed_at = now(), result = @result::text, error = @error
 WHERE source = @source AND delivery_id = @delivery_id
 RETURNING *;
+
+-- name: GetPullRequestItem :one
+-- The item that recorded a pull request.
+SELECT i.* FROM work_items i
+JOIN work_outputs o ON o.work_item_id = i.id
+WHERE o.kind = 'pull_request' AND o.repo = @repo AND o.url = @url;

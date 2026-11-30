@@ -214,4 +214,6 @@ their next heartbeat. Steps of the new graph run from the start, which is safe b
 - One telemetry span per step (#13). The UI's work item page lists the graph's steps in plan order; a drawn graph is
   still to come (#14).
 - A wait step only accepts its event while it is `ready`. The poller reads the current status, so checks that
-  finished before the chain reached `await_checks` count on the next poll; a webhook adapter (#7) must do the same.
+  finished before the chain reached `await_checks` count on the next poll. The GitHub webhook adapter (#7) does not
+  complete wait steps: a check or review event that arrives before its step is ready would be lost, so the poll
+  stays the only completer until an adapter can read the current status the way the poller does.

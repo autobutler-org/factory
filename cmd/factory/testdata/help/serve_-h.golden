@@ -21,6 +21,12 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
       --github-app-key-file, or leave both unset
   --github-app-key-file FILE
       the GitHub App's PEM private key file
+  --github-label-prefix PREFIX
+      prefix of the GitHub issue labels that name a state: design, ready and
+      blocked (default factory:)
+  --github-webhook-orgs OWNERS
+      comma-separated repository owners whose GitHub webhooks POST
+      /webhooks/github takes; needs FACTORY_GITHUB_WEBHOOK_SECRET
   --launcher
       run the launcher and the server-side steps
   --launcher-allowed-images STRING
@@ -84,4 +90,8 @@ Environment:
                        when set, spans are exported there over OTLP/HTTP, with
                        the other OTEL_EXPORTER_OTLP_* settings. Unset, nothing
                        is exported (docs/observability.md).
+  FACTORY_GITHUB_WEBHOOK_SECRET
+                       the GitHub webhook's secret. When set, POST
+                       /webhooks/github takes deliveries from the owners in
+                       --github-webhook-orgs.
 --- stderr

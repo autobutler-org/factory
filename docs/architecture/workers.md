@@ -262,7 +262,9 @@ every open pull request output of the items in `in_progress`, `in_review`, `bloc
 - **Several repositories.** Each pull request is read and recorded on its own; the item completes only when all of
   its outputs have landed, so one repository's merge leaves the item `in_review` while another's is open.
 - **Idempotent.** `ObservePull` changes nothing when the output already has the observed status, and
-  `CompleteWait` accepts a step only while it waits, so a webhook adapter (#7) can call the same functions.
+  `CompleteWait` accepts a step only while it waits, so a webhook adapter (#7) can call the same functions. Where
+  GitHub's webhook can reach the server, the GitHub adapter records merges and closes through `ObservePull` too
+  ([api.md](../api.md#github-events)); whichever of it and the poll sees one second changes nothing.
 - **Errors.** A pull request the code host cannot answer for (an outage, a revoked installation, a rate limit) is
   logged with GitHub's message and polled again next time; the others are still polled.
 

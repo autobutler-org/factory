@@ -82,3 +82,20 @@ func TestGetBySource(t *testing.T) {
 		t.Fatalf("missing item: err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestPullItem(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newService(t)
+	item := mustCreate(t, svc, work.NewItem{Title: "one", Repos: []string{"o/r"}})
+	pull := work.OutputInput{Repo: "o/r", Kind: work.KindPullRequest, URL: "https://github.com/o/r/pull/1", Status: work.OutputOpen}
+	if _, err := svc.RecordOutput(ctx, item.ID, pull, user); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.PullItem(ctx, "o/r", pull.URL)
+	if err != nil || got.ID != item.ID {
+		t.Fatalf("PullItem = %v, %v; want %s", got.ID, err, item.ID)
+	}
+	if _, err := svc.PullItem(ctx, "o/r", "https://github.com/o/r/pull/2"); !errors.Is(err, work.ErrNotFound) {
+		t.Fatalf("unrecorded pull request: err = %v, want ErrNotFound", err)
+	}
+}

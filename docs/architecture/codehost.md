@@ -162,7 +162,9 @@ so it never enters the sandbox. That swap is not built.
 ## Not here yet
 
 - Landing a commit directly, without a pull request, for repositories whose config allows it.
-- The GitHub webhook adapter that matches code host events to outputs (#7). Until it exists, and as a reconcile pass
-  after, the launcher polls.
+- Wait steps completed by webhook. The GitHub webhook adapter (`internal/adapters/github`, #7) records a pull
+  request opened, merged or closed through the same `work.Service.ObservePull` the poller uses, but checks and
+  approvals still reach `await_checks` and `await_approval` only through the launcher's poll, which also stays as the
+  reconcile pass for deliveries that never arrive.
 - Merge when green beyond one `merge` step; the worker's `open_pr` and `merge` steps are in [worker.md](worker.md).
 - Code hosts other than GitHub, and GitHub Enterprise issue links in `PullBody`.
