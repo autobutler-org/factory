@@ -39,10 +39,12 @@ const (
 )
 
 type env struct {
-	t      *testing.T
-	pool   *pgxpool.Pool
-	svc    *work.Service
-	gh     *fakegh.Server
+	t    *testing.T
+	pool *pgxpool.Pool
+	svc  *work.Service
+	gh   *fakegh.Server
+	// hosts is the fake GitHub of each repository; gh is the first's.
+	hosts  map[string]*fakegh.Server
 	api    string
 	origin string
 	// agentDir holds the fake agent, its wrapper, and the scripts the
@@ -70,12 +72,26 @@ func run(t *testing.T, dir string, name string, args ...string) {
 
 func newEnv(t *testing.T, gate string, maxAttempts int) *env {
 	t.Helper()
-	e := &env{t: t, agentDir: t.TempDir(), origin: t.TempDir()}
+	return newEnvRepos(t, maxAttempts, repo, gate)
+}
+
+// newEnvRepos is newEnv for an item that spans several repositories, given as
+// pairs of name and gate. Each gets its own origin, config and fake GitHub;
+// MARKER in a gate is a path the gate touches, the same for every repository.
+func newEnvRepos(t *testing.T, maxAttempts int, repoGates ...string) *env {
+	t.Helper()
+	e := &env{t: t, agentDir: t.TempDir(), origin: t.TempDir(), hosts: map[string]*fakegh.Server{}}
 	e.marker = filepath.Join(t.TempDir(), "gate-ran")
 
 	e.pool = dbtest.NewDB(t)
 	e.svc = work.New(e.pool).WithPolicy(lease.Policy{Lease: time.Minute, StuckAfter: time.Hour, MaxAttempts: maxAttempts, RetryDelay: 0})
-	e.gh = fakegh.New(t, repo, ghToken)
+	var repos []string
+	for i := 0; i < len(repoGates); i += 2 {
+		repos = append(repos, repoGates[i])
+		e.hosts[repoGates[i]] = fakegh.New(t, repoGates[i], ghToken)
+		e.seed(repoGates[i], repoGates[i+1])
+	}
+	e.gh = e.hosts[repos[0]]
 	mint := func(context.Context, string) (codehost.Token, error) {
 		return codehost.Token{Token: ghToken, ExpiresAt: time.Now().Add(time.Hour)}, nil
 	}
@@ -85,25 +101,6 @@ func newEnv(t *testing.T, gate string, maxAttempts int) *env {
 	}))
 	t.Cleanup(srv.Close)
 	e.api = srv.URL
-
-	// The origin: o/quark with a gate in .factory/config.toml on main.
-	bare := filepath.Join(e.origin, repo+".git")
-	if err := os.MkdirAll(bare, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	run(t, bare, "git", "init", "-q", "--bare", "-b", "main")
-	seed := t.TempDir()
-	run(t, seed, "git", "init", "-q", "-b", "main")
-	if err := os.MkdirAll(filepath.Join(seed, ".factory"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	e.config = fmt.Sprintf("gate = %q\n", strings.ReplaceAll(gate, "MARKER", e.marker))
-	if err := os.WriteFile(filepath.Join(seed, ".factory", "config.toml"), []byte(e.config), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	run(t, seed, "git", "add", "-A")
-	run(t, seed, "git", "commit", "-q", "-m", "seed")
-	run(t, seed, "git", "push", "-q", bare, "main")
 
 	// The agent: cmd/fakeagent, behind a wrapper that runs the review script
 	// for a review prompt, the fixgate script for a fix-gate prompt, and the
@@ -127,13 +124,39 @@ FAKEAGENT_SCRIPT=$(cat "` + e.agentDir + `/$script") exec "` + e.agentDir + `/fa
 
 	res, err := e.svc.Upsert(t.Context(), work.NewItem{
 		Source: "jira", ExternalID: "F-1", ExternalURL: "https://jira.test/browse/F-1",
-		Title: "add hello", Body: "Add hello.txt.", Repos: []string{repo},
+		Title: "add hello", Body: "Add hello.txt.", Repos: repos,
 	}, work.Actor{Kind: work.ActorAdapter, ID: "e2e"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.item = res.Item
 	return e
+}
+
+// seed creates name's origin with gate in .factory/config.toml on main.
+func (e *env) seed(name, gate string) {
+	t := e.t
+	t.Helper()
+	bare := filepath.Join(e.origin, name+".git")
+	if err := os.MkdirAll(bare, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	run(t, bare, "git", "init", "-q", "--bare", "-b", "main")
+	seed := t.TempDir()
+	run(t, seed, "git", "init", "-q", "-b", "main")
+	if err := os.MkdirAll(filepath.Join(seed, ".factory"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	config := fmt.Sprintf("gate = %q\n", strings.ReplaceAll(gate, "MARKER", e.marker))
+	if e.config == "" {
+		e.config = config
+	}
+	if err := os.WriteFile(filepath.Join(seed, ".factory", "config.toml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(t, seed, "git", "add", "-A")
+	run(t, seed, "git", "commit", "-q", "-m", "seed")
+	run(t, seed, "git", "push", "-q", bare, "main")
 }
 
 func (e *env) script(name, body string) {
@@ -152,7 +175,7 @@ func (e *env) worker(ctx context.Context, name string) error {
 		Harnesses: []harness.Harness{&harness.ClaudeCode{Bin: filepath.Join(e.agentDir, "agent")}},
 		GitURL:    "file://" + e.origin,
 		Host: func(repo string, tokens func(context.Context) (string, error)) codehost.Host {
-			return codehost.GitHub{API: e.gh.URL, Repo: repo, Tokens: tokens}
+			return codehost.GitHub{API: e.hosts[repo].URL, Repo: repo, Tokens: tokens}
 		},
 		Output: io.Discard,
 		Log:    slog.New(slog.NewTextHandler(e.t.Output(), nil)),
@@ -354,5 +377,54 @@ func TestE2ECrashIsRetriedUpToTheLimit(t *testing.T) {
 	}
 	if s := e.step(repo + "/implement"); s.Attempts != 2 {
 		t.Errorf("implement attempts = %d, want 2", s.Attempts)
+	}
+}
+
+// TestE2ETwoRepositoriesOpenTwoPullRequests runs one item that spans two
+// repositories: each chain runs its own repository's gate and ends with its
+// own pull request, and the item records both.
+func TestE2ETwoRepositoriesOpenTwoPullRequests(t *testing.T) {
+	const lepton = "o/lepton"
+	e := newEnvRepos(t, 3, repo, "test -f hello.txt && touch MARKER-quark", lepton, "test -f hello.txt && touch MARKER-lepton")
+	if err := e.worker(t.Context(), "sandbox-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.transitions(); !slices.Equal(got, []string{"ready", "in_progress", "in_review"}) {
+		t.Errorf("states = %v, want ready, in_progress, in_review", got)
+	}
+	outputs, err := e.svc.Outputs(t.Context(), e.item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outputs) != 2 {
+		t.Fatalf("outputs = %+v, want two", outputs)
+	}
+	var pulls []fakegh.Pull
+	for _, name := range []string{repo, lepton} {
+		got, _ := e.hosts[name].Snapshot()
+		if len(got) != 1 {
+			t.Fatalf("%s pulls = %+v, want one", name, got)
+		}
+		p := got[0]
+		if !slices.ContainsFunc(outputs, func(o db.WorkOutput) bool {
+			return o.Url == p.URL && o.Kind == "pull_request" && o.Status == "open"
+		}) {
+			t.Errorf("%s pull %s is not recorded in %+v", name, p.URL, outputs)
+		}
+		if _, err := os.Stat(e.marker + "-" + strings.TrimPrefix(name, "o/")); err != nil {
+			t.Errorf("%s's own gate did not run: %v", name, err)
+		}
+		out, err := exec.CommandContext(t.Context(), "git", "--git-dir", filepath.Join(e.origin, name+".git"), "show", p.Head+":hello.txt").Output()
+		if err != nil || string(out) != "hello\n" {
+			t.Errorf("%s pushed hello.txt = %q, %v", name, out, err)
+		}
+		if s := e.step(name + "/open_pr"); s.State != "succeeded" {
+			t.Errorf("%s/open_pr = %s", name, s.State)
+		}
+		pulls = append(pulls, p)
+	}
+	// The pull request opened second names the one opened first.
+	if !strings.Contains(pulls[0].Body, pulls[1].URL) && !strings.Contains(pulls[1].Body, pulls[0].URL) {
+		t.Errorf("neither pull request references the other: %q, %q", pulls[0].Body, pulls[1].Body)
 	}
 }
