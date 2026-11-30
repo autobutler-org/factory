@@ -197,7 +197,8 @@ test("sign out sends the CSRF token, then shows the sign-in page", async () => {
 
   routes["/me"] = signInFirst;
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
-  expect(await screen.findByRole("status")).toHaveTextContent("You signed out.");
+  // "Checking sign-in…" is a status too, so wait for the message itself.
+  expect(await screen.findByText("You signed out.")).toHaveAttribute("role", "status");
   const logout = fetch.mock.calls.find(([url]) => String(url) === "/auth/logout");
   expect(logout?.[1]).toMatchObject({ method: "POST", headers: { "X-CSRF-Token": "csrf-1" } });
   expect(screen.getByRole("heading", { level: 1, name: "Sign in" })).toBeInTheDocument();
