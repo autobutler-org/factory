@@ -20,18 +20,21 @@
 // Every error has one shape, {"error": {"code", "message", "request_id", ...}},
 // with a stable machine-readable code. The package also adds request IDs,
 // access logs and a request body limit, and authenticates and authorizes
-// every /api/v1 request: a person or script's credential (an API token, or
-// the shared token, the bootstrap admin) resolves to an auth.Principal, each
+// every /api/v1 request: a person or script's credential (an API token, the
+// shared token, the bootstrap admin, or with Config.SignIn a sign-in
+// session's cookie, whose writes also carry a CSRF token) resolves to an
+// auth.Principal, each
 // route requires one scope (routes), and changes are recorded in
 // work_events as that principal. It manages API tokens for admins
-// (/api/v1/tokens) through the work service.
+// (/api/v1/tokens) through the work service, and with Config.SignIn serves
+// the OIDC sign-in routes /auth/login, /auth/callback and /auth/logout.
 //
 // With Config.IdentifyWorker set (workload identity, #15), a cluster worker
 // registers with its pod's projected ServiceAccount token and gets a
 // credential bound to its worker and sandbox key. That credential reaches
 // only the worker protocol routes, only for its own worker and chain, and
-// neither the shared token nor an API token may act as a worker. Sign-in for
-// people is the rest of #15. The package does not listen or manage the
+// neither the shared token, an API token nor a session may act as a worker.
+// The package does not listen or manage the
 // server's lifetime; cmd/factory does.
 package api
 
@@ -58,6 +61,7 @@ import (
 	"github.com/autobutler-org/factory/internal/doctor"
 	"github.com/autobutler-org/factory/internal/lease"
 	"github.com/autobutler-org/factory/internal/sandbox"
+	"github.com/autobutler-org/factory/internal/signin"
 	"github.com/autobutler-org/factory/internal/work"
 )
 
@@ -100,6 +104,10 @@ type Config struct {
 	// when the worker registers. Nil leaves workers on Token, for a worker
 	// outside Kubernetes against a server without the launcher.
 	IdentifyWorker func(ctx context.Context, token string) (sandbox.Identity, error)
+	// SignIn, when set, turns on OIDC sign-in for people: /auth/login,
+	// /auth/callback and /auth/logout, and a session cookie accepted on
+	// /api/v1, with a CSRF token on writes. Nil leaves only bearer tokens.
+	SignIn *signin.Provider
 	// Sandboxes is the runtime the launcher starts worker sandboxes with,
 	// read for the sandbox routes. Nil means the launcher is off, and those
 	// routes get 503.
@@ -127,7 +135,10 @@ var safeRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 // New returns the API's handler.
 func New(cfg Config) http.Handler {
-	h := handlers{cfg: cfg, adapters: map[string]adapters.Adapter{}, limiter: adapters.NewLimiter(cmp.Or(cfg.WebhookRate, adapters.DefaultRate))}
+	h := handlers{
+		cfg: cfg, adapters: map[string]adapters.Adapter{}, limiter: signin.NewLimiter(signInRate),
+		webhookLimiter: adapters.NewLimiter(cmp.Or(cfg.WebhookRate, adapters.DefaultRate)),
+	}
 	for _, a := range cfg.Adapters {
 		h.adapters[a.Source()] = a
 	}
@@ -149,6 +160,8 @@ func New(cfg Config) http.Handler {
 	for _, rt := range h.routes() {
 		v1.Handle(rt.pattern, h.require(rt.scope, rt.handler))
 	}
+	// Every principal may ask who it is; it needs no scope.
+	v1.HandleFunc("GET /api/v1/me", h.me)
 	v1.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "not_found", "no route for "+r.Method+" "+r.URL.Path, nil)
 	})
@@ -167,14 +180,20 @@ func New(cfg Config) http.Handler {
 			"upload their gate output, and get code host tokens for them; "+r.Method+" "+r.URL.Path+" is not one of those", nil)
 	})
 	mux.Handle("/api/v1/", h.authenticate(v1, workers))
+	if cfg.SignIn != nil {
+		mux.HandleFunc("GET /auth/login", h.login)
+		mux.HandleFunc("GET /auth/callback", h.callback)
+		mux.HandleFunc("POST /auth/logout", h.logout)
+	}
 
 	return h.observe(mux)
 }
 
 type handlers struct {
-	cfg      Config
-	adapters map[string]adapters.Adapter
-	limiter  *adapters.Limiter
+	cfg            Config
+	adapters       map[string]adapters.Adapter
+	webhookLimiter *adapters.Limiter
+	limiter        *signin.Limiter
 }
 
 // route is one /api/v1 route and the scope, its endpoint class, a person or
@@ -312,22 +331,26 @@ func (h handlers) authenticate(people, workers http.Handler) http.Handler {
 			}
 			workers.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
 		case shared:
-			people.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, sharedPrincipal())))
+			people.ServeHTTP(w, withCaller(r, sharedPrincipal(), "shared", ""))
 		case hasBearer && strings.HasPrefix(presented, work.TokenPrefix):
 			p, err := h.cfg.Work.TokenPrincipal(r.Context(), presented)
 			if err != nil {
 				h.refuseToken(w, r, err)
 				return
 			}
-			people.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, p)))
+			people.ServeHTTP(w, withCaller(r, p, "token", ""))
 		case identity && hasBearer && r.Method == http.MethodPost && r.URL.Path == "/api/v1/workers":
 			h.registerPod(w, r, presented)
+		case !hasBearer && h.cfg.SignIn != nil && hasCookie(r, sessionCookie):
+			h.session(w, r, people)
 		case h.cfg.Token == "":
-			people.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, localPrincipal())))
+			people.ServeHTTP(w, withCaller(r, localPrincipal(), "local", ""))
 		default:
-			w.Header().Set("WWW-Authenticate", `Bearer realm="factory"`)
-			writeError(w, r, http.StatusUnauthorized, "unauthorized", "send an API token as \"Authorization: Bearer <token>\": "+
-				"one an admin created with 'factory tokens create', or the server's FACTORY_API_TOKEN", nil)
+			msg := "send an API token as \"Authorization: Bearer <token>\": one an admin created with 'factory tokens create', or the server's FACTORY_API_TOKEN"
+			if h.cfg.SignIn != nil {
+				msg = "sign in at /auth/login, or " + msg
+			}
+			h.unauthorized(w, r, "", msg)
 		}
 	})
 }
@@ -347,8 +370,18 @@ func (h handlers) refuseToken(w http.ResponseWriter, r *http.Request, err error)
 		h.fail(w, r, err)
 		return
 	}
-	w.Header().Set("WWW-Authenticate", `Bearer realm="factory", error="invalid_token"`)
-	writeError(w, r, http.StatusUnauthorized, "unauthorized", msg, nil)
+	h.unauthorized(w, r, `, error="invalid_token"`, msg)
+}
+
+// unauthorized answers 401 with msg, and where people sign in when sign-in
+// is on.
+func (h handlers) unauthorized(w http.ResponseWriter, r *http.Request, challenge, msg string) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="factory"`+challenge)
+	var extra map[string]any
+	if h.cfg.SignIn != nil {
+		extra = map[string]any{"sign_in_url": loginPath}
+	}
+	writeError(w, r, http.StatusUnauthorized, "unauthorized", msg, extra)
 }
 
 // The principals that are not API tokens. The shared token is the bootstrap
@@ -365,11 +398,23 @@ func localPrincipal() auth.Principal {
 
 type callerKey struct{}
 
+// authenticated is a person or script a request authenticated as, how
+// (via: session, token, shared or local), and, for a session, the CSRF
+// token its writes carry.
+type authenticated struct {
+	auth.Principal
+	via, csrf string
+}
+
+func withCaller(r *http.Request, p auth.Principal, via, csrf string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), callerKey{}, authenticated{p, via, csrf}))
+}
+
 // caller is the person or script a request authenticated as; the zero
 // Principal, which may do nothing, for one that did not.
 func caller(r *http.Request) auth.Principal {
-	p, _ := r.Context().Value(callerKey{}).(auth.Principal)
-	return p
+	a, _ := r.Context().Value(callerKey{}).(authenticated)
+	return a.Principal
 }
 
 // require lets the request through only when its caller holds scope.

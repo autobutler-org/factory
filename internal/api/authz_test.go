@@ -109,6 +109,9 @@ func TestEachRoleAgainstEachEndpointClass(t *testing.T) {
 			}
 		})
 	}
+	if status, _ := call(t, srv, "", http.MethodGet, "/api/v1/me"); status != http.StatusUnauthorized {
+		t.Errorf("GET /api/v1/me without a credential: %d, want 401", status)
+	}
 	if status, _ := call(t, srv, "", http.MethodGet, "/api/v1/no-such-route"); status != http.StatusUnauthorized {
 		t.Errorf("an unknown /api/v1 route without a credential: %d, want 401", status)
 	}

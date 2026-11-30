@@ -18,6 +18,7 @@ import (
 	"github.com/autobutler-org/factory/internal/lease"
 	"github.com/autobutler-org/factory/internal/sandbox"
 	"github.com/autobutler-org/factory/internal/server"
+	"github.com/autobutler-org/factory/internal/signin"
 	"github.com/autobutler-org/factory/internal/telemetry"
 	"github.com/autobutler-org/factory/internal/work"
 )
@@ -42,6 +43,9 @@ in-cluster config.`,
                        without a token acts as the local admin. With
                        --launcher it cannot act as a worker: workers register
                        with their pod's ServiceAccount token.
+  FACTORY_OIDC_CLIENT_SECRET
+                       the OIDC client secret, with --oidc-issuer. Environment
+                       only.
   OTEL_EXPORTER_OTLP_ENDPOINT
                        when set, spans are exported there over OTLP/HTTP, with
                        the other OTEL_EXPORTER_OTLP_* settings. Unset, nothing
@@ -70,6 +74,7 @@ func serveSetup(fs *flag.FlagSet) runner {
 		webhookSecretEnv+"), and whose repositories enqueued work may name. Unset, enqueued work may name any repository")
 	labelPrefix := fs.String("github-label-prefix", "factory:", "`prefix` of the GitHub issue labels that name a state: design, ready and blocked")
 	launch := addLauncherFlags(fs)
+	signIn := addSignInFlags(fs)
 	return func(ctx context.Context, _ []string, s streams) int {
 		stderr := s.err
 		policy := lease.Policy{Lease: *leaseFor, StuckAfter: *stuckAfter, MaxAttempts: *maxAttempts, RetryDelay: *retryDelay}
@@ -104,6 +109,11 @@ func serveSetup(fs *flag.FlagSet) runner {
 			fmt.Fprintf(stderr, "factory serve: %v\nRun 'factory serve --help' for usage.\n", err)
 			return 2
 		}
+		signInConfig, signInOn, err := signIn.config()
+		if err != nil {
+			fmt.Fprintf(stderr, "factory serve: %v\nRun 'factory serve --help' for usage.\n", err)
+			return 2
+		}
 		app, commitIdentity, err := githubApp(*appID, *appKeyFile, *githubAPI)
 		if err != nil {
 			fmt.Fprintf(stderr, "factory serve: %v\n", err)
@@ -113,6 +123,13 @@ func serveSetup(fs *flag.FlagSet) runner {
 		if *launch.enabled {
 			if jobs, err = newJobs(jobsConfig); err != nil {
 				fmt.Fprintf(stderr, "factory serve: %v\n", err)
+				return 1
+			}
+		}
+		var provider *signin.Provider
+		if signInOn {
+			if provider, err = signin.New(ctx, signInConfig); err != nil {
+				fmt.Fprintf(stderr, "factory serve: %v. Check --oidc-issuer and that this server can reach it.\n", err)
 				return 1
 			}
 		}
@@ -165,8 +182,8 @@ func serveSetup(fs *flag.FlagSet) runner {
 		}
 		apiConfig := api.Config{
 			Work: svc, Ready: ready, Token: token, Logger: logger, MintToken: mintToken, CommitIdentity: commitIdentity,
-			UI: server.UI(server.Public()), Version: version, Doctor: serverChecks(ready, app, jobs, svc), Adapters: inputs,
-			RepoOwners: owners, Resolvers: referenceResolvers(app, owners, *githubAPI),
+			UI: server.UI(server.Public()), Version: version, Doctor: serverChecks(ready, app, jobs, svc), SignIn: provider,
+			Adapters: inputs, RepoOwners: owners, Resolvers: referenceResolvers(app, owners, *githubAPI),
 		}
 		if jobs != nil {
 			// Assigned only when set: a nil *Jobs in the interface would not be nil.
@@ -200,6 +217,9 @@ func serveSetup(fs *flag.FlagSet) runner {
 		}
 		if token == "" {
 			logger.Warn("FACTORY_API_TOKEN is not set: a request without an API token acts as the local admin, on loopback only", "addr", listener.Addr().String())
+		}
+		if provider != nil {
+			logger.Info("sign-in on", "issuer", signInConfig.Issuer, "redirect_url", signInConfig.RedirectURL)
 		}
 		logger.Info("serving", "addr", listener.Addr().String())
 

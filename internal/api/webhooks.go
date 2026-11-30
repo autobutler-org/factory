@@ -39,7 +39,7 @@ func (h handlers) webhook(w http.ResponseWriter, r *http.Request) {
 			"check that the webhook's secret is the one the factory has for "+source, nil)
 		return
 	}
-	if !h.limiter.Allow(source, time.Now()) {
+	if !h.webhookLimiter.Allow(source, time.Now()) {
 		writeError(w, r, http.StatusTooManyRequests, "rate_limited", source+" sent more deliveries than the factory takes in a minute; send this one again later", nil)
 		return
 	}

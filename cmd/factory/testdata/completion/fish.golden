@@ -112,6 +112,10 @@ complete -c factory -n "__factory_at 'serve'" -l launcher-service-account
 complete -c factory -n "__factory_at 'serve'" -l launcher-tolerations
 complete -c factory -n "__factory_at 'serve'" -l lease
 complete -c factory -n "__factory_at 'serve'" -l max-attempts
+complete -c factory -n "__factory_at 'serve'" -l oidc-client-id
+complete -c factory -n "__factory_at 'serve'" -l oidc-issuer
+complete -c factory -n "__factory_at 'serve'" -l oidc-roles
+complete -c factory -n "__factory_at 'serve'" -l public-url
 complete -c factory -n "__factory_at 'serve'" -l retry-delay
 complete -c factory -n "__factory_at 'serve'" -l stuck-after
 complete -c factory -n "__factory_at 'work'" -a enqueue

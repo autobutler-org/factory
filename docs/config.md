@@ -22,6 +22,11 @@ wins over the environment.
 | `--github-label-prefix` | `FACTORY_GITHUB_LABEL_PREFIX` | `factory:` | Prefix of the issue labels that name a state: the prefix plus `design`, `ready` or `blocked`. |
 | none | `FACTORY_API_TOKEN` | unset | The shared token, the bootstrap admin: with it set, every `/api/v1` route needs it or an API token ([api.md](api.md#authentication-and-roles)). Environment only, so it does not show up in process listings. With `--launcher` it cannot act as a worker ([workload identity](architecture/workers.md#workload-identity)). |
 | none | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Where to export spans over OTLP/HTTP (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` also turns it on). The other `OTEL_EXPORTER_OTLP_*` settings, such as `_HEADERS`, apply. Unset, nothing is exported and nothing connects ([observability.md](observability.md#traces)). |
+| `--oidc-issuer` | `FACTORY_OIDC_ISSUER` | unset | OIDC issuer URL people sign in with ([Sign-in](#sign-in)). Unset leaves sign-in off. |
+| `--oidc-client-id` | `FACTORY_OIDC_CLIENT_ID` | none, required with `--oidc-issuer` | The factory's client ID at the issuer. |
+| none | `FACTORY_OIDC_CLIENT_SECRET` | none, required with `--oidc-issuer` | The client secret. Environment only, so it does not show up in process listings. |
+| `--oidc-roles` | `FACTORY_OIDC_ROLES` | none, required with `--oidc-issuer` | Comma-separated `group=role` pairs, such as `factory-admins=admin,factory-devs=operator`, mapping a group in the ID token's `groups` claim to `viewer`, `operator` or `admin`. |
+| `--public-url` | `FACTORY_PUBLIC_URL` | none, required with `--oidc-issuer` | The URL people reach the factory at, such as `https://factory.example.com`. The redirect URI is it plus `/auth/callback`. |
 | `--launcher` | `FACTORY_LAUNCHER` | `false` | Run the launcher: start worker sandboxes as Kubernetes Jobs and run server-side steps (`merge`). Needs in-cluster config. |
 | `--launcher-namespace` | `FACTORY_LAUNCHER_NAMESPACE` | `factory-workers` | Namespace the worker Jobs run in. |
 | `--launcher-image` | `FACTORY_LAUNCHER_IMAGE` | none, required with `--launcher` | Default worker image, for every chain whose repository names no `image`. |
@@ -42,11 +47,21 @@ wins over the environment.
 When `FACTORY_API_TOKEN` is unset, a request without an API token acts as the local admin. The server then refuses
 any `--addr` that is not a loopback address, and logs a warning at startup that it is bound to loopback only. With it
 set, the shared token creates API tokens with roles and scopes (`factory tokens create`) for people and scripts;
-sign-in for people is the rest of #15. Workers the
+with `--oidc-issuer`, people sign in instead ([Sign-in](#sign-in)). Workers the
 launcher starts already authenticate as their pods, verified with a TokenReview, which needs the server's
 ServiceAccount bound to the ClusterRole `system:auth-delegator` (the chart does it). `--launcher-api-token-secret` is
 gone: workers get no shared token. Every credential is listed in
 [architecture/credentials.md](architecture/credentials.md).
+
+### Sign-in
+
+With `--oidc-issuer`, `--oidc-client-id`, `--oidc-roles`, `--public-url` and `FACTORY_OIDC_CLIENT_SECRET` set,
+people sign in to the web UI with the OIDC authorization code flow ([api.md](api.md#sign-in)); setting some but not
+all of them is a usage error. The server reads the issuer's discovery document at startup and refuses to start
+when it cannot, naming `--oidc-issuer`. Nothing is specific to one provider: any issuer with discovery, the code
+flow with PKCE, and a `groups` claim in its ID tokens works. Sign-in cookies are `Secure`, so browsers send them only
+over HTTPS (and to `localhost`): put TLS in front of the server before turning sign-in on. Without `--oidc-issuer`
+nothing about authentication changes; API tokens and the shared token work either way.
 
 Without a GitHub App, `POST /api/v1/work/{id}/codehost-token` answers `503 codehost_not_configured`. The token flow
 is in [architecture/codehost.md](architecture/codehost.md#tokens).

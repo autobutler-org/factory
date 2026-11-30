@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,8 @@ func TestServeRefusesBeforeListening(t *testing.T) {
 	t.Setenv("FACTORY_API_TOKEN", "")
 	t.Setenv(db.DatabaseURLEnv, "")
 	t.Setenv(webhookSecretEnv, "")
+	t.Setenv(oidcSecretEnv, "")
+	oidc := []string{"--oidc-issuer", "https://id.example", "--oidc-client-id", "factory", "--oidc-roles", "admins=admin", "--public-url", "https://factory.example"}
 	tests := []struct {
 		name       string
 		args       []string
@@ -48,6 +51,9 @@ func TestServeRefusesBeforeListening(t *testing.T) {
 		{name: "launcher outside a cluster", args: []string{"--launcher", "--launcher-image", "w:1", "--launcher-server-url", "http://f:8080"}, wantCode: 1, wantStderr: "--launcher=false"},
 		// Without the secret the owners still limit the repos of enqueued work (#18).
 		{name: "webhook orgs without a secret", args: []string{"--github-webhook-orgs", "autobutler-org"}, wantCode: 1, wantStderr: db.ErrNoDatabaseURL.Error()},
+		{name: "issuer without a client", args: []string{"--oidc-issuer", "https://id.example"}, wantCode: 2, wantStderr: "--oidc-client-id"},
+		{name: "client without an issuer", args: []string{"--oidc-client-id", "factory"}, wantCode: 2, wantStderr: "--oidc-issuer"},
+		{name: "sign-in without a secret", args: oidc, wantCode: 2, wantStderr: oidcSecretEnv},
 		{name: "missing key file", args: []string{"--github-app-id", "1", "--github-app-key-file", "/nonexistent/app.pem"}, wantCode: 1, wantStderr: "/nonexistent/app.pem"},
 	}
 	for _, tt := range tests {
@@ -147,5 +153,29 @@ func TestGitHubAppCommitIdentity(t *testing.T) {
 				t.Errorf("githubApp = mint %v, identity %v, %v; want mint %v, identity %v", mint != nil, identity != nil, err, tc.wantMint, tc.wantIdent)
 			}
 		})
+	}
+}
+
+func TestServeRefusesBadSignInSettings(t *testing.T) {
+	t.Setenv(oidcSecretEnv, "s3cret")
+	oidc := []string{"serve", "--oidc-issuer", "https://id.example", "--oidc-client-id", "factory", "--oidc-roles", "admins=admin", "--public-url", "https://factory.example"}
+	for flag, value := range map[string]string{"--oidc-roles": "admins", "--public-url": "factory.example"} {
+		var stdout, stderr bytes.Buffer
+		if code := run(context.Background(), append(slices.Clone(oidc), flag, value), &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), flag) {
+			t.Errorf("%s %s: exit %d, stderr %q; want 2 naming %s", flag, value, code, stderr.String(), flag)
+		}
+	}
+}
+
+func TestServeRefusesAnUnreachableIssuer(t *testing.T) {
+	t.Setenv("FACTORY_API_TOKEN", "t")
+	t.Setenv(oidcSecretEnv, "s3cret")
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{
+		"serve", "--oidc-issuer", "http://127.0.0.1:1", "--oidc-client-id", "factory",
+		"--oidc-roles", "admins=admin", "--public-url", "https://factory.example",
+	}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "--oidc-issuer") || strings.Contains(stderr.String(), "s3cret") {
+		t.Errorf("exit %d, stderr %q; want 1, naming --oidc-issuer and never the secret", code, stderr.String())
 	}
 }
