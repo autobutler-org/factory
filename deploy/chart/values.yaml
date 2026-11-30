@@ -169,13 +169,40 @@ workers:
       - 192.168.0.0/16
 
 # Egress policy for worker pods: DNS, this release's server pods, and HTTPS out; no ingress.
-# Deferred: a policy for the server pods themselves (admitting the load balancer, workers and a scraper).
 networkPolicy:
   enabled: true
   # true renders a CiliumNetworkPolicy with hostname (toFQDNs) rules. The default is false because that CRD only
   # exists on Cilium clusters; the plain NetworkPolicy works on any CNI that enforces NetworkPolicy, at the cost
   # of allowing any public address on 443.
   cilium: false
+  # A NetworkPolicy for the server pods, rendered only when networkPolicy.enabled is true too. Off by default:
+  # what reaches the server besides workers (a load balancer, a metrics scraper, the API server's Service proxy)
+  # depends on the cluster, and a policy that misses one cuts it off. docs/operations.md (Server NetworkPolicy)
+  # says what to list.
+  server:
+    enabled: false
+    # Ingress on 8080 is always allowed from worker pods in workers.namespace. Add a NetworkPolicy peer here for
+    # anything else that must reach the server, for example:
+    #   ingressFrom:
+    #     - ipBlock:
+    #         cidr: 0.0.0.0/0            # a LoadBalancer Service open to the internet
+    #     - namespaceSelector:
+    #         matchLabels:
+    #           kubernetes.io/metadata.name: kube-system
+    #       podSelector:
+    #         matchLabels:
+    #           rsName: ama-metrics      # the metrics scraper; check its labels on your cluster
+    ingressFrom: []
+    # Egress is allowed to cluster DNS, to the in-cluster Postgres when postgres.enabled is true, and to these
+    # ports on these addresses: the Kubernetes API (443 on AKS, often 6443 elsewhere), the code host (443), and an
+    # external Postgres (5432). Narrow cidrs to the API server, database and code host when you know them.
+    egress:
+      cidrs:
+        - 0.0.0.0/0
+      ports:
+        - 443
+        - 5432
+        - 6443
 
 metrics:
   podMonitor:
