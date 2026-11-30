@@ -20,16 +20,18 @@ conventions below. The settings of `serve`, `worker` and `migrate` are in [confi
 
 ## Talking to a server
 
-The commands that call the API (`status`, `work ...`, `workers ...`) take:
+The commands that call the API (`status`, `tokens ...`, `work ...`, `workers ...`) take:
 
 - the server's URL from `--server`, else `FACTORY_SERVER`. Neither set is a usage error that says to set one.
   A config file written by `factory login` comes with sign-in, #15.
-- the bearer token from `FACTORY_API_TOKEN`, the token the server was started with. There is deliberately no flag,
-  so the token stays out of process listings. #15 replaces the shared token with sign-in.
+- the bearer token from `FACTORY_API_TOKEN`: an API token an admin created with `factory tokens create`, or the
+  token the server was started with. There is deliberately no flag, so the token stays out of process listings.
+  Sign-in (`factory login`) is the rest of #15.
 - `--output table` (the default) or `--output json`. JSON is the API's reply, indented, for scripts.
 
-Their errors name the fix: a server that cannot be reached, a missing or refused token, an unknown item, or a route
-an older server does not have.
+Their errors name the fix: a server that cannot be reached, a missing or refused token (revoked or expired ones say
+to ask an admin for another), a token without the scope a command needs, an unknown item, or a route an older
+server does not have.
 
 ## Commands
 
@@ -41,6 +43,9 @@ an older server does not have.
 | `factory migrate up`, `down`, `status` | Apply, roll back one, or report the database migrations. |
 | `factory serve` | Serve the HTTP API and the web UI. |
 | `factory status` | Work counts by state, workers by state, the item waiting in `ready` longest, and the five latest failures (`GET /api/v1/status`). |
+| `factory tokens create <name> --role R \| --scopes S,... [--expires-in D]` | Create an API token (admin) and print it on stdout, once; the summary goes to stderr. Roles and scopes are in [api.md](api.md#authentication-and-roles). |
+| `factory tokens list` | The API tokens: name, scopes, active, expired or revoked, created when and by whom. Never their secrets. |
+| `factory tokens revoke <name>` | Revoke a token; the server refuses it from the next request on. |
 | `factory version` | Print the version, commit, and build date stamped into the binary. |
 | `factory work enqueue --title T [--body B] [--repos R,...] [--state design\|ready] ...` | Enqueue work by value; `--file F` (or `-` for stdin) sends a JSON item as `POST /api/v1/work` takes it. A repeat of a sourced item or an `--idempotency-key` returns the first. `factory work enqueue <url>` enqueues a tracker item by reference (a GitHub issue URL), with only `--state`, `--priority`, `--blocked-by` and `--requires` beside it. `--from-file F.jsonl` (or `-`) enqueues one JSON item per line, 100 to a `POST /api/v1/work:batch`; it prints each result by line, names each refused line on stderr, and then exits 1. |
 | `factory work list [--state S] [--source S] [--repo R] [--claimed-by ID] [--limit N] [--cursor C]` | A table of work items, highest priority first, then oldest. The next page's cursor goes to stderr. `--mine` waits on sign-in (#15). |

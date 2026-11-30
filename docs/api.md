@@ -1,12 +1,50 @@
 # HTTP API
 
-`factory serve` serves JSON over HTTP. Routes under `/api/v1` need `Authorization: Bearer <token>` when
-`FACTORY_API_TOKEN` is set (see [config.md](config.md)). With the launcher on, cluster workers send their own
-credential instead and reach only the worker protocol
+`factory serve` serves JSON over HTTP. Routes under `/api/v1` need `Authorization: Bearer <token>`: an API token or
+the shared `FACTORY_API_TOKEN` ([Authentication and roles](#authentication-and-roles)). With the launcher on, cluster
+workers send their own credential instead and reach only the worker protocol
 ([architecture/workers.md](architecture/workers.md#workload-identity)). `POST /webhooks/{source}` is authenticated by the sender's signature instead ([Webhooks](#webhooks)). Every other path outside `/healthz`, `/readyz` and `/metrics` serves the
-web UI without the token: a file of the build when the path names one, otherwise `index.html`, so the UI's own routes
+web UI without a credential: a file of the build when the path names one, otherwise `index.html`, so the UI's own routes
 (`/work/{id}`, `/workers`, `/new`) load. The UI asks for the token and sends it on its API calls. Every response carries an `X-Request-ID` header; send one
 to have yours used instead.
+
+## Authentication and roles
+
+A person or script sends one of:
+
+- an **API token** (`fat_` and 52 letters and digits), which an admin creates with `factory tokens create` or
+  `POST /api/v1/tokens`. The server keeps only its SHA-256, shows the token once, and records the changes it makes as
+  `token:<name>`.
+- the **shared token**, `FACTORY_API_TOKEN`, the bootstrap admin: it creates the first API tokens. Its changes are
+  recorded as `shared-token`. It stays until sign-in, the rest of #15, replaces it.
+
+A server started without `FACTORY_API_TOKEN` listens on loopback only, and a request there without an API token acts
+as the local admin, recorded as `local`. An API token sent to it is still checked.
+
+Each route needs one **scope**, its endpoint class. A token holds a set of scopes, given directly or by a **role**:
+
+| Scope | Routes | `viewer` | `operator` | `admin` |
+| --- | --- | --- | --- | --- |
+| `work:read` | every `GET` under `/api/v1` but `/api/v1/tokens`: work, events, outputs, graphs, sandboxes and their logs, gate output, workers, status, doctor, delivery metrics | yes | yes | yes |
+| `work:enqueue` | `POST /api/v1/work` and `POST /api/v1/work:batch` | no | yes | yes |
+| `work:write` | every other write: `PATCH` an item, transitions, dependencies, replan, completing a wait step, recording an output, replaying an adapter delivery, recording a deployment or change failure, and the claim, stage, result, release, heartbeat, gate output upload and code host token routes a worker outside the cluster uses | no | yes | yes |
+| `admin` | `POST`, `GET` and `DELETE` under `/api/v1/tokens` | no | no | yes |
+
+A token scoped to `work:enqueue` alone, for a script that only files work, gets `403 insufficient_scope` everywhere
+else. Neither the shared token nor an API token may act as a worker while the launcher is on
+(`403 workload_identity_required`). A missing, unknown, malformed, revoked or expired token gets `401 unauthorized`
+with a message that says how to get one that works; the server never echoes the token.
+
+### API tokens
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `POST /api/v1/tokens` | `{"name": "deploy-bot", "role": "operator"}` or `{"name", "scopes": ["work:enqueue"]}`, and `"expires_at"?: "2027-01-01T00:00:00Z"` | `201` with the token's row and `"token": "fat_..."`, shown this once |
+| `GET /api/v1/tokens` | | `200 {"tokens": [{"id", "name", "scopes", "created_by", "created_at", "expires_at", "revoked_at"}]}` by name, revoked and expired ones included, never a secret or hash |
+| `DELETE /api/v1/tokens/{name}` | | `200` with the revoked row; the token is refused from the next request on. Revoking again keeps the first time. |
+
+A name is lowercase letters, digits, `.`, `_` and `-`, at most 63, and is never reused, even after a revoke. Give a
+role or scopes, not both; `expires_at` must be in the future and is optional.
 
 ## Health
 
@@ -76,8 +114,8 @@ Read-only views of the worker sandboxes the launcher ran for an item, for the we
 
 **What this exposes, and to whom.** A worker's log carries the agent transcript: the model's text, the commands it
 ran and their output, and the contents of files it read. The worker never logs its own tokens, but a session can
-print anything it can read in the sandbox (#48). Until #15 these routes are open to every holder of the shared API
-token, the same as the rest of `/api/v1`, and the server logs each read in its access log.
+print anything it can read in the sandbox (#48). These routes need `work:read`, so every viewer can read them, and
+the server logs each read in its access log.
 
 ### List an item's sandboxes: `GET /api/v1/work/{id}/sandboxes`
 
@@ -171,8 +209,8 @@ curl -sS -H "Authorization: Bearer $FACTORY_API_TOKEN" http://127.0.0.1:8080/api
 **What this exposes, and to whom.** Gate output is whatever the repository's build and tests print, which can include
 file contents, environment details or anything a test logs. The gate runs without the worker's credentials or the
 model key ([architecture/worker.md](architecture/worker.md#the-session-boundary)), but the factory does not scan
-the output. As with the sandbox logs, every holder of the shared API token can read it until the people half of
-#15; a worker credential cannot read it. The server logs each read in its access log.
+the output. As with the sandbox logs, it needs `work:read`, so every viewer can read it; a worker credential cannot.
+The server logs each read in its access log.
 
 ### Enqueueing work
 
@@ -402,7 +440,8 @@ Every error has the same shape:
 | --- | --- | --- |
 | 400 | `malformed_request` | The body is not JSON, has unknown fields, or has trailing data; or a webhook delivery its adapter cannot read. |
 | 401 | `bad_signature` | A webhook delivery whose signature is missing or does not match the adapter's secret. |
-| 401 | `unauthorized` | Missing or wrong bearer token, or a worker's ServiceAccount token or credential that was refused. |
+| 401 | `unauthorized` | Missing or wrong bearer token; an API token that is malformed, unknown, revoked or expired; or a worker's ServiceAccount token or credential that was refused. |
+| 403 | `insufficient_scope` | The credential lacks the route's scope. Carries `required_scope`; see [Authentication and roles](#authentication-and-roles). |
 | 404 | `not_found` | No such route, item, dependency, step, graph, or input adapter. |
 | 404 | `sandbox_not_found` | The item has no such sandbox: it ended and was removed, with its log. |
 | 409 | `illegal_transition` | The state machine forbids the move. Carries `current_state` and `allowed`. |
@@ -421,7 +460,7 @@ Every error has the same shape:
 | 503 | `codehost_not_configured` | `POST /api/v1/work/{id}/codehost-token` on a server started without a GitHub App. |
 | 429 | `rate_limited` | A source sent more webhook deliveries in a minute than the server takes. |
 | 413 | `body_too_large` | The body is over 1 MiB, or a gate output upload is over 5 MiB. |
-| 422 | `invalid_request` | The body parsed but a value is invalid, including an unknown `blocked_by`. |
+| 422 | `invalid_request` | The body parsed but a value is invalid, including an unknown `blocked_by`, or a token's unknown role or scope, taken name, or past expiry. |
 | 503 | `config_unavailable` | Replanning while the code host cannot be read; retry later. |
 | 502 | `source_unavailable` | Enqueueing by reference while the tracker cannot be read; retry later. |
 | 503 | `not_ready` | From `/readyz` only. |

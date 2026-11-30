@@ -36,10 +36,12 @@ Refuses to start against a database that is behind this binary's migrations.
 Serves Prometheus metrics at /metrics, without the token (docs/observability.md).
 The --launcher flags start worker sandboxes as Kubernetes Jobs and need
 in-cluster config.`,
-		env: `  FACTORY_API_TOKEN    bearer token required on /api/v1. When unset the API is
-                       unauthenticated and --addr must be a loopback address.
-                       With --launcher it cannot act as a worker: workers
-                       register with their pod's ServiceAccount token.
+		env: `  FACTORY_API_TOKEN    the bootstrap admin token: with it set, /api/v1 needs
+                       it or an API token ('factory tokens create'). When
+                       unset, --addr must be a loopback address and a request
+                       without a token acts as the local admin. With
+                       --launcher it cannot act as a worker: workers register
+                       with their pod's ServiceAccount token.
   OTEL_EXPORTER_OTLP_ENDPOINT
                        when set, spans are exported there over OTLP/HTTP, with
                        the other OTEL_EXPORTER_OTLP_* settings. Unset, nothing
@@ -80,8 +82,7 @@ func serveSetup(fs *flag.FlagSet) runner {
 			fmt.Fprintf(stderr, "factory serve: --addr %q is not host:port (%v). Use, for example, --addr 127.0.0.1:8080.\n", *addr, err)
 			return 2
 		}
-		// ponytail: one shared bearer token and no caller identities; #15 adds
-		// sign-in, roles and scoped tokens and replaces this.
+		// The shared token is the bootstrap admin until sign-in (#15).
 		token := os.Getenv(apiTokenEnv)
 		if token == "" && !isLoopback(host) {
 			fmt.Fprintf(stderr, "factory serve: %s is not set, so the API would be unauthenticated on %s. "+
@@ -198,7 +199,7 @@ func serveSetup(fs *flag.FlagSet) runner {
 			return 1
 		}
 		if token == "" {
-			logger.Warn("FACTORY_API_TOKEN is not set: the API is unauthenticated and bound to loopback only", "addr", listener.Addr().String())
+			logger.Warn("FACTORY_API_TOKEN is not set: a request without an API token acts as the local admin, on loopback only", "addr", listener.Addr().String())
 		}
 		logger.Info("serving", "addr", listener.Addr().String())
 

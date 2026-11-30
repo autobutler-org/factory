@@ -23,7 +23,8 @@ const serverEnv = "FACTORY_SERVER"
 // ponytail: the token comes from the environment only, so it stays out of
 // process listings; #15 adds factory login and a config file it writes.
 const clientEnv = `  FACTORY_SERVER       the server's URL when --server is not given
-  FACTORY_API_TOKEN    the API token the server was started with`
+  FACTORY_API_TOKEN    an API token from 'factory tokens create', or the
+                       token the server was started with`
 
 // clientFlags are the flags of every command that calls the API.
 type clientFlags struct {
@@ -86,9 +87,12 @@ func (c *client) explain(err error, notFound string) string {
 	case apiErr.Code == "":
 		return fmt.Sprintf("the server answered %d with no factory error. Check that --server or FACTORY_SERVER points at a factory server; run 'factory doctor'.", apiErr.Status)
 	case apiErr.Status == http.StatusUnauthorized && os.Getenv(apiTokenEnv) == "":
-		return "the server needs an API token: set FACTORY_API_TOKEN to the token it was started with."
+		return "the server needs an API token: set FACTORY_API_TOKEN to one an admin created with 'factory tokens create', " +
+			"or to the token the server was started with."
 	case apiErr.Status == http.StatusUnauthorized:
-		return "the server refused FACTORY_API_TOKEN: set it to the token the server was started with."
+		return "the server refused FACTORY_API_TOKEN: " + apiErr.Message + ". Set it to a current API token."
+	case apiErr.Code == "insufficient_scope":
+		return apiErr.Message + "."
 	case apiErr.Status == http.StatusNotFound:
 		return apiErr.Message + ". " + notFound
 	case apiErr.Code == "internal":

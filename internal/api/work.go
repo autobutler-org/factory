@@ -48,7 +48,7 @@ func (h handlers) patchWork(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	item, err := h.cfg.Work.Patch(r.Context(), r.PathValue("id"), work.Patch{Title: req.Title, Body: req.Body, Priority: req.Priority}, apiActor())
+	item, err := h.cfg.Work.Patch(r.Context(), r.PathValue("id"), work.Patch{Title: req.Title, Body: req.Body, Priority: req.Priority}, actor(r))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -65,7 +65,7 @@ func (h handlers) transition(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	item, err := h.cfg.Work.Transition(r.Context(), r.PathValue("id"), req.To, req.Reason, apiActor())
+	item, err := h.cfg.Work.Transition(r.Context(), r.PathValue("id"), req.To, req.Reason, actor(r))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -92,7 +92,7 @@ func (h handlers) outputs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handlers) putDependency(w http.ResponseWriter, r *http.Request) {
-	if err := h.cfg.Work.AddDependency(r.Context(), r.PathValue("id"), r.PathValue("blocked_by_id"), apiActor()); err != nil {
+	if err := h.cfg.Work.AddDependency(r.Context(), r.PathValue("id"), r.PathValue("blocked_by_id"), actor(r)); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -100,7 +100,7 @@ func (h handlers) putDependency(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handlers) deleteDependency(w http.ResponseWriter, r *http.Request) {
-	if err := h.cfg.Work.RemoveDependency(r.Context(), r.PathValue("id"), r.PathValue("blocked_by_id"), apiActor()); err != nil {
+	if err := h.cfg.Work.RemoveDependency(r.Context(), r.PathValue("id"), r.PathValue("blocked_by_id"), actor(r)); err != nil {
 		h.fail(w, r, err)
 		return
 	}

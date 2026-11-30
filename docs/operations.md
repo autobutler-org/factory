@@ -115,6 +115,24 @@ kubectl -n factory rollout status deployment/factory
 kubectl -n factory get service factory
 ```
 
+## API tokens
+
+The shared token in `factory-api-token` is the bootstrap admin. Use it to give each person and script its own API
+token, with the least role or scopes it needs ([api.md](api.md#authentication-and-roles)):
+
+```sh
+export FACTORY_SERVER=http://127.0.0.1:8080   # after the port-forward below
+factory tokens create alice --role operator
+factory tokens create nightly-enqueue --scopes work:enqueue --expires-in 2160h
+factory tokens list
+factory tokens revoke nightly-enqueue
+```
+
+Each token is printed once; hand it over as that holder's `FACTORY_API_TOKEN`. Their changes are recorded on item
+timelines as `token:<name>`. Revoking takes effect on the next request. To rotate a token, create one under a new
+name, switch the holder to it, then revoke the old one. Rotating the shared token itself is unchanged: update the
+Secret and restart the server; API tokens are not affected.
+
 ## Enqueue a first item
 
 With the server running, port-forward its Service and read the API token from its Secret:
@@ -520,8 +538,9 @@ kubectl -n factory exec factory-postgres-0 -- pg_dump -U factory -d factory --fo
 
 - The load balancer serves plain HTTP with no TLS, so the API and its bearer token cross the network unencrypted.
   This must be resolved before real use.
-- One shared bearer token serves every person and the CLI until the people half of #15. Workers no longer hold it.
-- Every holder of that token can read every worker's log, which carries the agent transcript: command output and
+- People and scripts use API tokens an admin creates, or the shared bootstrap token; there is no sign-in yet (#15).
+  Workers hold neither.
+- Every credential with `work:read`, viewers included, can read every worker's log, which carries the agent transcript: command output and
   file contents the session printed. Logs are not kept after a worker Job is deleted.
 - `/metrics` needs no credential. It carries counts and durations only, no IDs or names, but with the default
   `service.type: LoadBalancer` anyone who reaches the Service can read it.

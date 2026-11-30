@@ -12,7 +12,7 @@ import (
 )
 
 // nextStep matches an error message that says what to do next.
-var nextStep = regexp.MustCompile(`(?i)\b(run|set|pass|use|check|start|install|fix|point|log in)\b`)
+var nextStep = regexp.MustCompile(`(?i)\b(run|set|pass|use|check|start|install|fix|point|log in|ask)\b`)
 
 // golden compares got with testdata/<name>.golden, with a fake server's URL
 // written $SERVER. UPDATE_GOLDEN=1 (make test/golden) rewrites the file

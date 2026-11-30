@@ -25,7 +25,10 @@
 // repository (docs/architecture/codehost.md). RegisterPod and
 // WorkerByCredential issue and look up the credential a worker pod gets
 // when it registers, bound to its worker and sandbox key; the API decides
-// what a credential may reach. PutStepOutput and StepOutput keep and read
+// what a credential may reach. CreateToken, Tokens, RevokeToken and
+// TokenPrincipal store API tokens as hashes and resolve one to the
+// auth.Principal it authenticates; which scope a route needs is the API's.
+// PutStepOutput and StepOutput keep and read
 // the output of a step's gate run, capped at MaxStepOutputBytes and kept for
 // StepOutputRetention. With WithTracer, each attempt at an item is one
 // trace: its context is stored on the planned or claimed event and handed

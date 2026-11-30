@@ -1,0 +1,5 @@
+$ factory tokens revoke dashboard
+exit 0
+--- stdout
+Revoked token dashboard.
+--- stderr

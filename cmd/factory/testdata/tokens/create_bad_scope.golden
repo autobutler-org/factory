@@ -1,0 +1,6 @@
+$ factory tokens create deploy-bot --scopes work:read,work:delete
+exit 2
+--- stdout
+--- stderr
+factory tokens create: scope "work:delete" does not exist; use any of admin, work:enqueue, work:read, work:write
+Run 'factory tokens create --help' for usage.

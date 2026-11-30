@@ -20,7 +20,7 @@ wins over the environment.
 | none | `FACTORY_GITHUB_WEBHOOK_SECRET` | unset | The GitHub webhook's secret. When set, `POST /webhooks/github` takes GitHub's deliveries ([api.md](api.md#github-events)), and `--github-webhook-orgs` is required. Environment only. |
 | `--github-webhook-orgs` | `FACTORY_GITHUB_WEBHOOK_ORGS` | unset | Comma-separated repository owners (organizations or users) the factory takes work for: the only owners whose GitHub webhook deliveries are taken, and whose repositories work enqueued through the API may name in `repos` ([api.md](api.md#enqueueing-work)). Unset, enqueued work may name any repository. |
 | `--github-label-prefix` | `FACTORY_GITHUB_LABEL_PREFIX` | `factory:` | Prefix of the issue labels that name a state: the prefix plus `design`, `ready` or `blocked`. |
-| none | `FACTORY_API_TOKEN` | unset | Bearer token required on every `/api/v1` route. Environment only, so it does not show up in process listings. With `--launcher` it cannot act as a worker ([workload identity](architecture/workers.md#workload-identity)). |
+| none | `FACTORY_API_TOKEN` | unset | The shared token, the bootstrap admin: with it set, every `/api/v1` route needs it or an API token ([api.md](api.md#authentication-and-roles)). Environment only, so it does not show up in process listings. With `--launcher` it cannot act as a worker ([workload identity](architecture/workers.md#workload-identity)). |
 | none | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Where to export spans over OTLP/HTTP (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` also turns it on). The other `OTEL_EXPORTER_OTLP_*` settings, such as `_HEADERS`, apply. Unset, nothing is exported and nothing connects ([observability.md](observability.md#traces)). |
 | `--launcher` | `FACTORY_LAUNCHER` | `false` | Run the launcher: start worker sandboxes as Kubernetes Jobs and run server-side steps (`merge`). Needs in-cluster config. |
 | `--launcher-namespace` | `FACTORY_LAUNCHER_NAMESPACE` | `factory-workers` | Namespace the worker Jobs run in. |
@@ -39,9 +39,10 @@ wins over the environment.
 | `--launcher-model-key-secret` | `FACTORY_LAUNCHER_MODEL_KEY_SECRET` | `factory-model-api-key` | Secret in the worker namespace whose key `api-key` workers get as `ANTHROPIC_API_KEY`. |
 | `--launcher-runtime-class` | `FACTORY_LAUNCHER_RUNTIME_CLASS` | unset | RuntimeClass of worker pods, such as `gvisor`. |
 
-When `FACTORY_API_TOKEN` is unset the API is unauthenticated. The server then refuses any `--addr` that is not a
-loopback address, and logs a warning at startup that it is bound to loopback only. For people this is a stopgap:
-one shared token and no caller identities; sign-in, roles and scoped tokens arrive with the rest of #15. Workers the
+When `FACTORY_API_TOKEN` is unset, a request without an API token acts as the local admin. The server then refuses
+any `--addr` that is not a loopback address, and logs a warning at startup that it is bound to loopback only. With it
+set, the shared token creates API tokens with roles and scopes (`factory tokens create`) for people and scripts;
+sign-in for people is the rest of #15. Workers the
 launcher starts already authenticate as their pods, verified with a TokenReview, which needs the server's
 ServiceAccount bound to the ClusterRole `system:auth-delegator` (the chart does it). `--launcher-api-token-secret` is
 gone: workers get no shared token. Every credential is listed in
