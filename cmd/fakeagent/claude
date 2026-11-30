@@ -1,0 +1,21 @@
+#!/bin/sh
+# The fake agent as `claude`, for the development loops (docs/development.md):
+# `make dev/worker` puts it first on PATH, and the development worker image
+# (Dockerfile.dev) installs it at /opt/fakeagent/bin. It reports a login, and
+# runs cmd/fakeagent, installed beside it, with a script picked by the prompt:
+# a review passes, a gate fix writes fixed.txt, and anything else writes
+# hello.txt, which the seeded repository's gate checks, and the pull request text.
+set -eu
+if [ "${1:-}" = auth ]; then
+	echo '{"loggedIn": true}'
+	exit 0
+fi
+prompt=$(cat)
+case "$prompt" in
+"You are reviewing"*) script='edit .factory/review.md pass' ;;
+"You are working on a factory work item, and the repository's gate command failed"*) script='edit fixed.txt fixed' ;;
+*) script='stdout the fake agent is working
+edit hello.txt hello
+edit .factory/pr.md Add hello' ;;
+esac
+FAKEAGENT_SCRIPT=$script exec "$(dirname "$0")/fakeagent" "$@"

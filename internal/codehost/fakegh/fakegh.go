@@ -4,12 +4,16 @@
 // branch protection, a branch's head commit and file contents, token revocation, and one GraphQL answer for the
 // merge queue and a pull request's status (state, review decision, and the check runs on HeadSHA). List endpoints honor per_page and page. Merge can be told to
 // fail the way GitHub does. Accept adds tokens that expire, and an expired
-// token gets GitHub's 401 Bad credentials.
+// token gets GitHub's 401 Bad credentials. With TrustApp it also answers the
+// GitHub App calls the server makes to mint installation tokens.
 //
-// It is for tests only and never talks to GitHub.
+// Tests start it with New. cmd/fakegh serves a Handler as the development
+// code host (docs/development.md). It never talks to GitHub, and no
+// production binary or image includes it.
 package fakegh
 
 import (
+	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -62,8 +66,11 @@ type Server struct {
 	// URL is the API base URL to hand to the client.
 	URL string
 
-	t           testing.TB
+	// fail reports a call the fake does not expect: a test error under New.
+	fail        func(format string, args ...any)
 	owner, repo string
+	// appKey, when set, verifies the App JWT that mints tokens (TrustApp).
+	appKey *rsa.PublicKey
 
 	mu sync.Mutex
 	// tokens maps each accepted token to when it expires. A zero time
@@ -95,12 +102,28 @@ type Server struct {
 // New starts a fake for repo ("owner/name") that accepts only token. It is
 // closed when the test ends.
 func New(t testing.TB, repo, token string) *Server {
-	owner, _, _ := strings.Cut(repo, "/")
-	s := &Server{t: t, owner: owner, repo: repo, tokens: map[string]time.Time{token: {}}, comments: map[int][]string{}}
+	s := Handler(repo, t.Errorf)
+	s.tokens[token] = time.Time{}
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	s.URL = srv.URL
 	return s
+}
+
+// Handler returns a fake for repo ("owner/name") that is not started and
+// accepts no token until Accept or a minted one. fail is called for each
+// call the fake does not expect. cmd/fakegh serves it.
+func Handler(repo string, fail func(format string, args ...any)) *Server {
+	owner, _, _ := strings.Cut(repo, "/")
+	return &Server{fail: fail, owner: owner, repo: repo, tokens: map[string]time.Time{}, comments: map[int][]string{}}
+}
+
+// Accepts reports whether token is accepted and not expired.
+func (s *Server) Accepts(token string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	expires, ok := s.tokens[token]
+	return ok && (expires.IsZero() || time.Now().Before(expires))
 }
 
 // Accept makes the fake also accept token until expires, after which a
@@ -161,10 +184,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	got := r.Header.Get("Authorization")
 	token, bearer := strings.CutPrefix(got, "Bearer ")
+	if s.appKey != nil && s.appCall(w, r, token) {
+		return
+	}
 	expires, known := s.tokens[token]
 	known = known && bearer
 	if !known {
-		s.t.Errorf("%s %s: Authorization = %q, want the worker's token", r.Method, r.URL, got)
+		s.fail("%s %s: Authorization = %q, want the worker's token", r.Method, r.URL, got)
 	}
 	if !known || (!expires.IsZero() && !time.Now().Before(expires)) {
 		s.calls = append(s.calls, "401 "+r.Method+" "+r.URL.Path)
@@ -288,7 +314,7 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) unexpected(w http.ResponseWriter, r *http.Request) {
-	s.t.Errorf("unexpected GitHub call %s %s", r.Method, r.URL)
+	s.fail("unexpected GitHub call %s %s", r.Method, r.URL)
 	writeError(w, http.StatusNotFound, "Not Found", "https://docs.github.com/rest")
 }
 
@@ -427,9 +453,9 @@ func (s *Server) merge(w http.ResponseWriter, r *http.Request, number string) {
 // FailMerge makes every later merge call return status (405, 409, or 422)
 // with GitHub's JSON error body for it.
 func (s *Server) FailMerge(status int) {
-	s.t.Helper()
 	if _, ok := mergeErrors[status]; !ok {
-		s.t.Fatalf("FailMerge(%d): GitHub's merge fails with 405, 409, or 422", status)
+		s.fail("FailMerge(%d): GitHub's merge fails with 405, 409, or 422", status)
+		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
