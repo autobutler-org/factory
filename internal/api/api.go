@@ -437,8 +437,8 @@ func actor(r *http.Request) work.Actor { return ctxActor(r.Context()) }
 // ctxActor is actor for code that has only the request's context, such as
 // enqueueing an item from a stored delivery: a replay records the replayer.
 func ctxActor(ctx context.Context) work.Actor {
-	p, _ := ctx.Value(callerKey{}).(auth.Principal)
-	return work.Actor{Kind: work.ActorUser, ID: p.Name}
+	a, _ := ctx.Value(callerKey{}).(authenticated)
+	return work.Actor{Kind: work.ActorUser, ID: a.Name}
 }
 
 type principalKey struct{}
