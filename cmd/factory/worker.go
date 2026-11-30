@@ -50,6 +50,13 @@ func workerSetup(fs *flag.FlagSet) runner {
 		if *workDir == "" {
 			*workDir = filepath.Join(os.TempDir(), "factory-worker")
 		}
+		// git runs in subdirectories, where a relative path means something else.
+		abs, err := filepath.Abs(*workDir)
+		if err != nil {
+			fmt.Fprintf(stderr, "factory worker: --work-dir %q: %v\n", *workDir, err)
+			return 2
+		}
+		*workDir = abs
 		if *url == "" {
 			fmt.Fprint(stderr, "factory worker: set --url (or FACTORY_URL) to the factory server, e.g. --url http://127.0.0.1:8080\nRun 'factory worker --help' for usage.\n")
 			return 2
