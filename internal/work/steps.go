@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -12,6 +13,9 @@ import (
 	"github.com/autobutler-org/factory/internal/lease"
 	"github.com/autobutler-org/factory/internal/plan"
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Graph states.
@@ -58,6 +62,9 @@ type StepClaim struct {
 	Item    db.WorkItem                `json:"item"`
 	Results map[string]json.RawMessage `json:"results"`
 	Outputs []db.WorkOutput            `json:"outputs"`
+	// Trace is the W3C trace context (traceparent) of the step claim's span,
+	// for the worker's spans to continue; empty when tracing is off.
+	Trace map[string]string `json:"trace"`
 }
 
 // StepResult is how a step ended. Outcome is succeeded, failed or blocked;
@@ -190,7 +197,7 @@ func (s *Service) start(ctx context.Context, q *db.Queries, item db.WorkItem, ac
 	if _, err := transition(ctx, q, item, InProgress, "", actor, EventTransition, nil); err != nil {
 		return false, err
 	}
-	_, err = writeGraph(ctx, q, item.ID, g, reads, actor)
+	_, err = writeGraph(ctx, q, item.ID, g, reads, actor, s.startAttempt(ctx, item.ID))
 	return false, err
 }
 
@@ -200,7 +207,8 @@ var planner = Actor{Kind: ActorSystem, ID: "planner"}
 // writeGraph replaces the item's current graph with g: the old one's
 // unfinished steps are canceled and it is marked superseded. The caller holds
 // the item's row lock.
-func writeGraph(ctx context.Context, q *db.Queries, itemID string, g plan.Graph, reads []configRead, actor Actor) (db.WorkGraph, error) {
+// tracing holds the payload fields of the attempt's trace (startAttempt).
+func writeGraph(ctx context.Context, q *db.Queries, itemID string, g plan.Graph, reads []configRead, actor Actor, tracing map[string]any) (db.WorkGraph, error) {
 	if err := g.Validate(); err != nil {
 		return db.WorkGraph{}, err
 	}
@@ -232,10 +240,12 @@ func writeGraph(ctx context.Context, q *db.Queries, itemID string, g plan.Graph,
 			}
 		}
 	}
-	if _, err := writeEvent(ctx, q, itemID, actor, EventPlanned, "", "", map[string]any{
+	payload := map[string]any{
 		"graph_id": graph.ID, "version": graph.Version, "template": graph.Template, "inputs_hash": graph.InputsHash, "steps": len(g.Steps),
 		"configs": reads,
-	}); err != nil {
+	}
+	maps.Copy(payload, tracing)
+	if _, err := writeEvent(ctx, q, itemID, actor, EventPlanned, "", "", payload); err != nil {
 		return db.WorkGraph{}, err
 	}
 	return graph, schedule(ctx, q, graph.ID)
@@ -295,7 +305,15 @@ func (s *Service) claimStep(ctx context.Context, q *db.Queries, itemID, stepID, 
 	if err != nil {
 		return StepClaim{}, fmt.Errorf("claim step: %w", err) // pgx.ErrNoRows: no longer claimable
 	}
-	if _, err := writeEvent(ctx, q, itemID, Actor{Kind: ActorWorker, ID: workerID}, EventStepClaimed, "", "", stepPayload(step, map[string]any{"worker_id": workerID})); err != nil {
+	traceContext, err := s.stepSpan(ctx, q, step, itemID, workerID)
+	if err != nil {
+		return StepClaim{}, err
+	}
+	extra := map[string]any{"worker_id": workerID}
+	if sc := trace.SpanContextFromContext(propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier(traceContext))); sc.IsValid() {
+		extra["trace_id"] = sc.TraceID().String()
+	}
+	if _, err := writeEvent(ctx, q, itemID, Actor{Kind: ActorWorker, ID: workerID}, EventStepClaimed, "", "", stepPayload(step, extra)); err != nil {
 		return StepClaim{}, err
 	}
 	item, err := q.GetItem(ctx, itemID)
@@ -316,7 +334,7 @@ func (s *Service) claimStep(ctx context.Context, q *db.Queries, itemID, stepID, 
 	if err != nil {
 		return StepClaim{}, fmt.Errorf("list outputs: %w", err)
 	}
-	return StepClaim{Step: step, Item: item, Results: results, Outputs: outputs}, nil
+	return StepClaim{Step: step, Item: item, Results: results, Outputs: outputs, Trace: traceContext}, nil
 }
 
 func stepPayload(step db.WorkStep, extra map[string]any) map[string]any {
@@ -405,6 +423,9 @@ func (s *Service) ReportStepResult(ctx context.Context, stepID, workerID string,
 	if err := r.validate(); err != nil {
 		return db.WorkStep{}, err
 	}
+	ctx, span := s.tracer.Start(ctx, "result", trace.WithAttributes(
+		attribute.String("factory.step.id", stepID), attribute.String("factory.worker.id", workerID), attribute.String("factory.step.outcome", r.Outcome)))
+	defer span.End()
 	return s.asStepClaimant(ctx, stepID, workerID, func(q *db.Queries, item db.WorkItem, step db.WorkStep, actor Actor) (db.WorkStep, error) {
 		return s.finishStep(ctx, q, item, step, r, actor, EventStepResult)
 	})
@@ -602,7 +623,7 @@ func (s *Service) Replan(ctx context.Context, itemID string, actor Actor) (Graph
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
-		graph, err := writeGraph(ctx, q, itemID, g, reads, actor)
+		graph, err := writeGraph(ctx, q, itemID, g, reads, actor, s.startAttempt(ctx, itemID))
 		if err != nil {
 			return err
 		}

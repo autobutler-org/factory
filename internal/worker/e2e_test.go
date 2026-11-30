@@ -28,9 +28,14 @@ import (
 	"github.com/autobutler-org/factory/internal/db/dbtest"
 	"github.com/autobutler-org/factory/internal/harness"
 	"github.com/autobutler-org/factory/internal/lease"
+	"github.com/autobutler-org/factory/internal/telemetry"
 	"github.com/autobutler-org/factory/internal/work"
 	"github.com/autobutler-org/factory/internal/worker"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -54,6 +59,9 @@ type env struct {
 	// config is the .factory/config.toml on origin's main.
 	config string
 	item   db.WorkItem
+	// spans receives the server's and the workers' spans.
+	spans   *tracetest.InMemoryExporter
+	tracing telemetry.Tracing
 }
 
 // run is a command for the test, bounded by the test's context.
@@ -83,8 +91,11 @@ func newEnvRepos(t *testing.T, maxAttempts int, repoGates ...string) *env {
 	e := &env{t: t, agentDir: t.TempDir(), origin: t.TempDir(), hosts: map[string]*fakegh.Server{}}
 	e.marker = filepath.Join(t.TempDir(), "gate-ran")
 
+	e.spans = tracetest.NewInMemoryExporter()
+	e.tracing = telemetry.Tracing{Provider: sdktrace.NewTracerProvider(sdktrace.WithSyncer(e.spans)), Propagator: propagation.TraceContext{}}
 	e.pool = dbtest.NewDB(t)
-	e.svc = work.New(e.pool).WithPolicy(lease.Policy{Lease: time.Minute, StuckAfter: time.Hour, MaxAttempts: maxAttempts, RetryDelay: 0})
+	e.svc = work.New(e.pool).WithPolicy(lease.Policy{Lease: time.Minute, StuckAfter: time.Hour, MaxAttempts: maxAttempts, RetryDelay: 0}).
+		WithTracer(e.tracing.Provider.Tracer(telemetry.TracerName))
 	var repos []string
 	for i := 0; i < len(repoGates); i += 2 {
 		repos = append(repos, repoGates[i])
@@ -95,10 +106,14 @@ func newEnvRepos(t *testing.T, maxAttempts int, repoGates ...string) *env {
 	mint := func(context.Context, string) (codehost.Token, error) {
 		return codehost.Token{Token: ghToken, ExpiresAt: time.Now().Add(time.Hour)}, nil
 	}
-	srv := httptest.NewServer(api.New(api.Config{
+	tel, err := telemetry.New("e2e", e.tracing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(tel.Handler(api.New(api.Config{
 		Work: e.svc, Ready: func(context.Context) error { return nil }, MintToken: mint,
 		Logger: slog.New(slog.DiscardHandler),
-	}))
+	})))
 	t.Cleanup(srv.Close)
 	e.api = srv.URL
 
@@ -169,7 +184,8 @@ func (e *env) script(name, body string) {
 // worker runs one worker process until it exits.
 func (e *env) worker(ctx context.Context, name string) error {
 	return worker.Run(ctx, worker.Config{
-		Client:    &worker.Client{URL: e.api},
+		Client:    &worker.Client{URL: e.api, Propagator: e.tracing.Propagator},
+		Tracer:    e.tracing.Provider.Tracer(telemetry.TracerName),
 		Name:      name,
 		WorkDir:   e.t.TempDir(),
 		Harnesses: []harness.Harness{&harness.ClaudeCode{Bin: filepath.Join(e.agentDir, "agent")}},
@@ -262,6 +278,50 @@ func TestE2EOneItemToReview(t *testing.T) {
 	e.inReview()
 	if s := e.step(repo + "/await_checks-1"); s.State != "ready" {
 		t.Errorf("await_checks-1 = %s, want ready for the adapter", s.State)
+	}
+	e.oneTrace()
+}
+
+// oneTrace checks that the item's attempt is one trace: the server's claim
+// and claim_step spans, the worker's span for each step it ran, and the
+// server's spans for the worker's calls.
+func (e *env) oneTrace() {
+	t := e.t
+	t.Helper()
+	var root trace.TraceID
+	for _, s := range e.spans.GetSpans() {
+		if s.Name == "claim" {
+			root = s.SpanContext.TraceID()
+		}
+	}
+	if !root.IsValid() {
+		t.Fatal("no claim span")
+	}
+	names := map[string]int{}
+	for _, s := range e.spans.GetSpans() {
+		if s.SpanContext.TraceID() == root {
+			names[s.Name]++
+		}
+	}
+	for _, want := range []string{"claim", "claim_step", "workspace", "implement", "gate", "open_pr", "review", "POST", "result"} {
+		if names[want] == 0 {
+			t.Errorf("no %s span in the attempt's trace; it has %v", want, names)
+		}
+	}
+	var planned struct {
+		TraceID string `json:"trace_id"`
+	}
+	events, err := e.svc.Events(t.Context(), e.item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range events {
+		if ev.Type == work.EventPlanned {
+			_ = json.Unmarshal(ev.Payload, &planned)
+		}
+	}
+	if planned.TraceID != root.String() {
+		t.Errorf("planned event trace_id %q, want %s", planned.TraceID, root)
 	}
 }
 

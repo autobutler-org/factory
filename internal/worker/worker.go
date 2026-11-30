@@ -31,6 +31,10 @@
 // token only runs in a clone reset to state the worker wrote (the session
 // boundary in docs/architecture/worker.md).
 //
+// Each step is a span named by its kind, continuing the trace context the
+// claim hands over, with an event per stage report (Config.Tracer); the
+// step's log lines carry work_item_id and, when traced, trace_id.
+//
 // The package does not decide what runs next (the server's graph does),
 // does not plan, and does not start sandboxes. cmd/factory parses the flags
 // and calls Run.
@@ -50,6 +54,11 @@ import (
 
 	"github.com/autobutler-org/factory/internal/codehost"
 	"github.com/autobutler-org/factory/internal/harness"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 const (
@@ -88,6 +97,11 @@ type Config struct {
 	Output io.Writer
 	// Log is the worker's logger. Nil discards.
 	Log *slog.Logger
+	// Tracer records a span per step, under the trace context the claim
+	// hands over, with an event per stage report. Nil records none. Set
+	// Client.Propagator too, so the server's spans for the step's calls join
+	// the trace.
+	Tracer trace.Tracer
 	// Contained says the worker has a container of its own (a sandbox Job):
 	// Run then refuses to start unless a child cannot read its memory, and
 	// kills every other process in the container before any git command
@@ -131,6 +145,9 @@ func (c *current) drop(held []string) (string, bool) {
 func Run(ctx context.Context, cfg Config) error {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Tracer == nil {
+		cfg.Tracer = noop.NewTracerProvider().Tracer("")
 	}
 	if cfg.IdleLimit <= 0 {
 		cfg.IdleLimit = DefaultIdleLimit
@@ -211,9 +228,16 @@ func Run(ctx context.Context, cfg Config) error {
 			log.Info("nothing left to claim; exiting")
 			return nil
 		}
-		sl := log.With("step_id", claim.Step.ID, "key", claim.Step.Key, "kind", claim.Step.Kind)
+		spanCtx, span := cfg.Tracer.Start(
+			propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier(claim.Trace)), claim.Step.Kind,
+			trace.WithAttributes(attribute.String("factory.work_item.id", claim.Item.ID), attribute.String("factory.step.key", claim.Step.Key),
+				attribute.String("factory.worker.id", id)))
+		sl := log.With("work_item_id", claim.Item.ID, "step_id", claim.Step.ID, "key", claim.Step.Key, "kind", claim.Step.Kind)
+		if sc := span.SpanContext(); sc.IsValid() {
+			sl = sl.With("trace_id", sc.TraceID().String())
+		}
 		sl.Info("claimed")
-		stepCtx, cancel := context.WithCancelCause(ctx)
+		stepCtx, cancel := context.WithCancelCause(spanCtx)
 		cur.set(claim.Step.ID, cancel)
 		out := e.run(stepCtx, claim)
 		cause := context.Cause(stepCtx)
@@ -221,9 +245,13 @@ func Run(ctx context.Context, cfg Config) error {
 		cancel(nil)
 		switch {
 		case errors.Is(cause, errLost):
+			span.SetStatus(codes.Error, "lost the claim")
+			span.End()
 			sl.Warn("lost the step's claim; not reporting on it")
 			continue
 		case ctx.Err() != nil:
+			span.SetStatus(codes.Error, "released on shutdown")
+			span.End()
 			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 			err := cfg.Client.Release(rctx, claim.Step.ID, id, "worker shutting down")
 			rcancel()
@@ -236,12 +264,18 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		r := out.report()
 		sl.Info("step finished", "outcome", r.Outcome, "reason", r.Reason, "retryable", r.Retryable)
-		if err := cfg.Client.Report(ctx, claim.Step.ID, id, r); err != nil {
-			if errors.Is(err, ErrLost) {
-				sl.Warn("the claim ended before the result was reported", "err", err)
+		span.SetAttributes(attribute.String("factory.step.outcome", r.Outcome))
+		if r.Outcome != "succeeded" {
+			span.SetStatus(codes.Error, r.Reason)
+		}
+		reportErr := cfg.Client.Report(spanCtx, claim.Step.ID, id, r)
+		span.End()
+		if reportErr != nil {
+			if errors.Is(reportErr, ErrLost) {
+				sl.Warn("the claim ended before the result was reported", "err", reportErr)
 				continue
 			}
-			return err
+			return reportErr
 		}
 	}
 }
@@ -317,6 +351,7 @@ type executor struct {
 
 // stage reports progress on the step; a failure is logged, not fatal.
 func (e *executor) stage(ctx context.Context, claim Claim, stage string, outputs ...Output) {
+	trace.SpanFromContext(ctx).AddEvent("stage", trace.WithAttributes(attribute.String("factory.stage", stage)))
 	if err := e.cfg.Client.Stage(ctx, claim.Step.ID, e.workerID, stage, outputs); err != nil {
 		e.cfg.Log.Warn("could not report the stage", "step_id", claim.Step.ID, "stage", stage, "err", err)
 	}

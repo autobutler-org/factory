@@ -203,7 +203,9 @@ func (s *Service) claim(ctx context.Context, q *db.Queries, id, workerID string)
 		return db.WorkItem{}, notFound(err, "work item "+id)
 	}
 	actor := Actor{Kind: ActorWorker, ID: workerID}
-	if _, err := transition(ctx, q, item, InProgress, "", actor, EventClaimed, map[string]any{"worker_id": workerID}); err != nil {
+	payload := s.startAttempt(ctx, id)
+	payload["worker_id"] = workerID
+	if _, err := transition(ctx, q, item, InProgress, "", actor, EventClaimed, payload); err != nil {
 		return db.WorkItem{}, err
 	}
 	if err := endGraph(ctx, q, id, GraphHandedOver); err != nil {

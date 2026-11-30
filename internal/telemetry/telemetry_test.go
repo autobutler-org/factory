@@ -126,7 +126,7 @@ func TestCatalog(t *testing.T) {
 	ctx := context.Background()
 	pool := dbtest.NewDB(t)
 	svc := work.New(pool)
-	tel, err := New("test")
+	tel, err := New("test", NoTracing())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestCatalog(t *testing.T) {
 func TestCatchUpWaitsForEventsToSettle(t *testing.T) {
 	ctx := context.Background()
 	pool := dbtest.NewDB(t)
-	tel, err := New("test")
+	tel, err := New("test", NoTracing())
 	if err != nil {
 		t.Fatal(err)
 	}
