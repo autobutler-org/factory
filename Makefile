@@ -105,6 +105,71 @@ serve/postgres: ## Start the development Postgres from compose.yaml in the backg
 clean/postgres: ## Stop the development Postgres and keep its data
 	docker compose down
 
+##@ Development Loops (docs/development.md)
+
+DEV_DIR := build/dev
+DEV_PORT ?= 8080
+FAKEGH_PORT ?= 8081
+# The no-cluster loop listens on loopback only, so a fixed token is enough.
+DEV_API_TOKEN ?= factory-dev
+DEV_APP_KEY := $(DEV_DIR)/github-app.pem
+# Fails with the fix when a TCP port on loopback is taken.
+define dev_port_free
+	if (exec 3<>/dev/tcp/127.0.0.1/$(1)) 2>/dev/null; then
+		echo "Port $(1) is in use. Stop what listens there (\`lsof -i :$(1)\`), or pick another with $(2)=<port>."
+		exit 1
+	fi
+endef
+
+# The development GitHub App's key: factory serve signs with it, fakegh verifies.
+$(DEV_APP_KEY):
+	if ! command -v openssl >/dev/null 2>&1; then
+		echo "openssl is not installed. Install it (\`brew install openssl\` or \`apt-get install openssl\`), then re-run."
+		exit 1
+	fi
+	mkdir -p $(DEV_DIR)
+	openssl genrsa -out $@ 2048 2>/dev/null
+
+.PHONY: dev/serve
+dev/serve: $(DEV_APP_KEY) ## Run the compose Postgres, fakegh and factory serve (rebuilt on change) with a development token
+	$(call dev_port_free,$(DEV_PORT),DEV_PORT)
+	$(call dev_port_free,$(FAKEGH_PORT),FAKEGH_PORT)
+	$(MAKE) serve/postgres build/go
+	$(GO) build -o $(DEV_DIR)/fakegh ./cmd/fakegh
+	FACTORY_DATABASE_URL='$(TEST_DATABASE_URL)' $(EXE) migrate up
+	$(DEV_DIR)/fakegh --addr 127.0.0.1:$(FAKEGH_PORT) --root $(DEV_DIR)/git --app-key-file $(DEV_APP_KEY) --token $(DEV_API_TOKEN) &
+	fakegh=$$!
+	trap "kill $$fakegh 2>/dev/null" EXIT
+	until (exec 3<>/dev/tcp/127.0.0.1/$(FAKEGH_PORT)) 2>/dev/null; do
+		if ! kill -0 $$fakegh 2>/dev/null; then
+			echo "fakegh exited; its error is above. Fix it, or \`rm -rf $(DEV_DIR)/git\` to reseed, then run \`make dev/serve\` again."
+			exit 1
+		fi
+		sleep 0.2
+	done
+	echo "factory serve on http://127.0.0.1:$(DEV_PORT) with FACTORY_API_TOKEN=$(DEV_API_TOKEN); fakegh on http://127.0.0.1:$(FAKEGH_PORT) serving dev/hello."
+	echo "Enqueue an item (docs/development.md has the curl), then run \`make dev/worker\` in another terminal."
+	FACTORY_ADDR=127.0.0.1:$(DEV_PORT) FACTORY_API_TOKEN='$(DEV_API_TOKEN)' FACTORY_DATABASE_URL='$(TEST_DATABASE_URL)' \
+	FACTORY_GITHUB_APP_ID=1 FACTORY_GITHUB_APP_KEY_FILE=$(DEV_APP_KEY) FACTORY_GITHUB_API_URL=http://127.0.0.1:$(FAKEGH_PORT) \
+		$(GO) tool air \
+		--build.cmd "$(MAKE) build/go" \
+		--build.entrypoint "$(EXE)" \
+		--build.args_bin serve \
+		--build.exclude_dir ".github,build,docs,tmp,web,internal/server/public"
+
+.PHONY: dev/worker
+dev/worker: ## Run factory worker on the host against make dev/serve, with the fake agent, until no step is left
+	if ! curl -fsS -o /dev/null http://127.0.0.1:$(DEV_PORT)/healthz; then
+		echo "No factory server answers on 127.0.0.1:$(DEV_PORT). Run \`make dev/serve\` in another terminal first."
+		exit 1
+	fi
+	$(MAKE) build/go
+	$(GO) build -o $(DEV_DIR)/bin/fakeagent ./cmd/fakeagent
+	install -m 0755 cmd/fakeagent/claude $(DEV_DIR)/bin/claude
+	PATH="$(CURDIR)/$(DEV_DIR)/bin:$$PATH" FACTORY_API_TOKEN='$(DEV_API_TOKEN)' $(EXE) worker \
+		--url http://127.0.0.1:$(DEV_PORT) --sandbox dev-worker --harnesses claude-code --work-dir $(DEV_DIR)/work \
+		--git-url http://127.0.0.1:$(FAKEGH_PORT)/git --github-api-url http://127.0.0.1:$(FAKEGH_PORT)
+
 ##@ Build
 
 .PHONY: build

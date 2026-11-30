@@ -19,7 +19,7 @@ internal/work/      the work item service and state machine, step graphs, step l
 internal/lease/     lease protocol rules (policy, claimant check, retry or give up); no SQL
 internal/plan/      the pure planner: work item to step graph, and which step may run next; no SQL
 internal/api/       the HTTP API handlers and middleware (docs/api.md); no SQL, no state rules
-internal/codehost/  the code host (GitHub): pull requests, checks, merge, App tokens; codehost.Fake and fakegh/ for tests (#10)
+internal/codehost/  the code host (GitHub): pull requests, checks, merge, App tokens; codehost.Fake and fakegh/ for tests and cmd/fakegh (#10)
 internal/sandbox/   starts, tracks, and destroys worker sandboxes (Kubernetes Jobs), execs into them (#9), reads their logs (#50), verifies their pods' tokens (#15)
 internal/doctor/    the checks `factory doctor` reports (server side, worker image, version); pass, fail or skip with a fix
 internal/apiclient/ the HTTP client of the factory API that the worker and the CLI share; errors as *apiclient.Error
@@ -27,7 +27,8 @@ internal/worker/    the step executor `factory worker` runs: protocol client, he
 internal/harness/   drives agent CLIs (Claude Code, Grok) for a session; harness.Fake for tests
 internal/repoconfig/ parses a repository's .factory/config.toml
 internal/secretscan/ finds credential-shaped literals in the lines a branch adds
-cmd/fakeagent/      a scripted stand-in for an agent CLI, for tests
+cmd/fakeagent/      a scripted stand-in for an agent CLI, for tests; claude is the wrapper the development loops put on PATH
+cmd/fakegh/         the development code host: fakegh's API, a GitHub App that mints tokens, and git over HTTP (docs/development.md)
 internal/launcher/  the server's launcher: polls the code host to complete wait steps (#55), plans ready items, starts one sandbox per runnable chain, runs merge (#17)
 internal/server/    serves the embedded web UI from public/ (make build/web output; only stub.txt is committed)
 sql/queries/        the SQL sqlc compiles into internal/db
@@ -36,7 +37,7 @@ compose.yaml        the development Postgres, on loopback
 Dockerfile          the server image (distroless, non-root); Dockerfile.worker is the agent dev container
 deploy/chart/       the Helm chart; values-autobutler.yaml matches our cluster (docs/operations.md)
 web/                the web UI (React, Vite, TypeScript; Vitest, ESLint, Prettier), built into internal/server/public (#14)
-docs/               api.md, cli.md (CLI conventions and commands), config.md, operations.md, decisions/ (numbered decision records), and architecture/ (work.md: states and rules; graph.md: the step graph and default template; workers.md: lease protocols, worker HTTP contract and the launcher; worker.md: what `factory worker` does per step kind; codehost.md: the code host and its tokens; credentials.md: every credential, who holds it, how it rotates)
+docs/               api.md, cli.md (CLI conventions and commands), config.md, development.md (the local loops), operations.md, decisions/ (numbered decision records), and architecture/ (work.md: states and rules; graph.md: the step graph and default template; workers.md: lease protocols, worker HTTP contract and the launcher; worker.md: what `factory worker` does per step kind; codehost.md: the code host and its tokens; credentials.md: every credential, who holds it, how it rotates)
 build/              build output (./build/factory); not source
 .claude/skills/     interface design skills vendored from schmeide/template (MIT; LICENSE and UPSTREAM_COMMIT inside)
 .github/workflows/  ci.yml (build, race tests, test-db and e2e on Postgres, web), check.yml (make check/go,
@@ -70,6 +71,8 @@ comment so `make help` lists it.
 | `make tidy`      | `go mod tidy`                                                                 |
 | `make check/chart` | `helm lint` and `helm template` of `deploy/chart` with default and example values |
 | `make build/image`, `make build/image/worker` | the server and worker images, with the version stamped in (needs Docker) |
+| `make dev/serve` | the no-cluster loop's server: compose Postgres, `fakegh`, and `factory serve` rebuilt on change (docs/development.md) |
+| `make dev/worker` | `factory worker` on the host against `make dev/serve`, with the fake agent |
 
 - The Go version is pinned once, on the `go` line of `go.mod`. The Makefile reads it into `GOTOOLCHAIN`.
 - Dev tools (golangci-lint, gofumpt, gci, goimports, govulncheck, air) are `tool` directives in `go.mod` and

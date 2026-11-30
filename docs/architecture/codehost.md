@@ -26,7 +26,9 @@ belongs to, but code finds an item's pull requests through `work_outputs`, not b
 `codehost.Host` is one repository on the code host, seen with one worker's token. `codehost.GitHub` implements it over
 the REST and GraphQL APIs with the standard library, and asks for the token before each call so a long piece of
 work keeps a fresh one. `codehost.Fake` implements it in memory, and `internal/codehost/fakegh` is a fake GitHub API
-server for tests.
+server for tests. With `TrustApp` the fake also answers the GitHub App calls that mint installation tokens, verifying
+the App JWT; `cmd/fakegh` serves it, with the repository over git's smart HTTP protocol, as the development code host
+([development.md](../development.md)).
 
 | Method | Does |
 | --- | --- |
