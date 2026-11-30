@@ -138,6 +138,21 @@ result here.
 - Worker sandboxes ask for less (250m CPU and 512Mi to start) than in our cluster, and at most two run at once.
 - `fakegh` gives every branch the same head commit and reports no checks; see [What the fakes do](#what-the-fakes-do).
 
+## In CI
+
+Two jobs in [`ci.yml`](../.github/workflows/ci.yml) run these loops on every pull request they cover
+([`path-filters.yml`](../.github/path-filters.yml)):
+
+- `dev-loop` runs `make dev/serve`, the curl above, and `make dev/worker`, and checks the item is `in_review` with a
+  pull request in `fakegh`.
+- `kind` installs the pinned kind, kubectl and helm, with no Go, and runs `make dev/up` in `fake` mode, the curl, and
+  waits for `in_review` and the pull request. Then it runs `make dev/up` again, makes a server change and times
+  `make dev/reload` until the server reports the new build, and checks `make dev/down` leaves no cluster, container
+  or Docker volume. On failure it uploads `kind-diagnostics`: the server's, `fakegh`'s and each worker pod's logs,
+  the pods', Jobs' and quota's descriptions, the cluster's events, and the item with its events, graph, outputs and
+  sandboxes. Start a stuck item there: the item's events say which step it reached, and the worker pod's log and
+  description say why it went no further.
+
 ## Troubleshooting
 
 | Symptom | Fix |

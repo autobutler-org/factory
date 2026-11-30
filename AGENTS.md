@@ -141,6 +141,13 @@ Write plainly, in American spelling.
   pull request, comment, or issue. `pr-title.yml` rejects a pull request that carries one.
 - **How was this tested?** lists the commands actually run.
 
+## Running it locally
+
+[docs/development.md](docs/development.md) runs the whole factory on one machine with `fakegh` and the fake agent:
+`make dev/serve` and `make dev/worker` with no cluster, and `make dev/up` in a kind cluster, which CI's `kind` job runs
+on every pull request that touches the chart, the images or the code that runs worker Jobs. An agent here does not
+start them itself (see Scope); it proves a change with tests and that CI job.
+
 ## Scope
 
 - Build what the issue asks for. No flags, config keys, packages, or abstractions nobody requested.

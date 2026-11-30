@@ -225,6 +225,8 @@ jobs:
           tar -xzf "helm-v$helm-linux-amd64.tar.gz"
           install -m 0755 linux-amd64/helm "$bin/helm"
           echo "$bin" >> "$GITHUB_PATH"
+      - name: Record Docker's volumes, to check make dev/down leaves none
+        run: docker volume ls -q | sort > "$RUNNER_TEMP/volumes-before"
       - run: make dev/up
       - name: Enqueue an item and wait for it to reach in_review
         run: |
@@ -242,6 +244,28 @@ jobs:
           pulls=$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8081/repos/dev/hello/pulls | jq length)
           echo "item $id is $state; fakegh has $pulls open pull request(s)"
           [[ $state == in_review && $pulls == 1 ]]
+      - name: make dev/up again
+        run: make dev/up
+      - name: make dev/reload with a server change
+        run: |
+          echo '// A change for make dev/reload to pick up.' >> cmd/factory/main.go
+          start=$(date +%s)
+          make dev/reload
+          took=$(($(date +%s) - start))
+          git checkout cmd/factory/main.go
+          token=$(cat build/dev/kind/api-token)
+          version=$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8080/api/v1/admin/doctor | jq -r .version)
+          echo "make dev/reload took ${took}s; the server reports version $version"
+          echo "make dev/reload took ${took}s on this runner" >> "$GITHUB_STEP_SUMMARY"
+          [[ $version == *-dirty ]]
+      - name: make dev/down leaves no cluster, container or volume
+        run: |
+          make dev/down
+          if kind get clusters | grep -qx factory-dev; then echo "the cluster is still there"; exit 1; fi
+          left=$(docker ps -aq --filter label=io.x-k8s.kind.cluster=factory-dev)
+          [[ -z $left ]] || { echo "containers left: $left"; exit 1; }
+          new=$(comm -13 "$RUNNER_TEMP/volumes-before" <(docker volume ls -q | sort))
+          [[ -z $new ]] || { echo "volumes left: $new"; exit 1; }
       - name: Collect diagnostics
         if: failure()
         run: |
