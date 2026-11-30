@@ -138,7 +138,15 @@ dev/serve: $(DEV_APP_KEY) ## Run the compose Postgres, fakegh and factory serve 
 	$(GO) build -o $(DEV_DIR)/fakegh ./cmd/fakegh
 	FACTORY_DATABASE_URL='$(TEST_DATABASE_URL)' $(EXE) migrate up
 	$(DEV_DIR)/fakegh --addr 127.0.0.1:$(FAKEGH_PORT) --root $(DEV_DIR)/git --app-key-file $(DEV_APP_KEY) --token $(DEV_API_TOKEN) &
-	trap "kill $$! 2>/dev/null" EXIT
+	fakegh=$$!
+	trap "kill $$fakegh 2>/dev/null" EXIT
+	until (exec 3<>/dev/tcp/127.0.0.1/$(FAKEGH_PORT)) 2>/dev/null; do
+		if ! kill -0 $$fakegh 2>/dev/null; then
+			echo "fakegh exited; its error is above. Fix it, or \`rm -rf $(DEV_DIR)/git\` to reseed, then run \`make dev/serve\` again."
+			exit 1
+		fi
+		sleep 0.2
+	done
 	echo "factory serve on http://127.0.0.1:$(DEV_PORT) with FACTORY_API_TOKEN=$(DEV_API_TOKEN); fakegh on http://127.0.0.1:$(FAKEGH_PORT) serving dev/hello."
 	echo "Enqueue an item (docs/development.md has the curl), then run \`make dev/worker\` in another terminal."
 	FACTORY_ADDR=127.0.0.1:$(DEV_PORT) FACTORY_API_TOKEN='$(DEV_API_TOKEN)' FACTORY_DATABASE_URL='$(TEST_DATABASE_URL)' \

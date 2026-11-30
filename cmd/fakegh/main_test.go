@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -119,6 +120,41 @@ func TestSeedKeepsAnExistingRepository(t *testing.T) {
 	after, _ := gitCmd(t, ".", "--git-dir", bare, "rev-parse", "main")
 	if before != after {
 		t.Errorf("main moved from %s to %s on a second start", before, after)
+	}
+}
+
+// TestRunWithARelativeRoot starts the command as make dev/serve does, with a
+// relative --root, and clones from it.
+func TestRunWithARelativeRoot(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	t.Chdir(t.TempDir())
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan int, 1)
+	var stderr bytes.Buffer
+	go func() { done <- run(ctx, []string{"--addr", addr, "--root", "build/git", "--token", "tok"}, &stderr) }()
+	url := "http://x-access-token:tok@" + addr + "/git/" + repo + ".git"
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		out, err := gitCmd(t, ".", "clone", "-q", url, "c")
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("clone: %v: %s\nfakegh: %s", err, out, stderr.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Errorf("run = %d, want 0 after a shutdown: %s", code, stderr.String())
 	}
 }
 

@@ -99,6 +99,12 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		}
 		s.TrustApp(&key.PublicKey)
 	}
+	// git runs the seed from a scratch directory and http-backend from its
+	// own, so the root must not be relative.
+	if *root, err = filepath.Abs(*root); err != nil {
+		fmt.Fprintf(stderr, "fakegh: --root: %v\n", err)
+		return 1
+	}
 	if err := seed(ctx, s, gitBin, *root, *repo); err != nil {
 		fmt.Fprintf(stderr, "fakegh: seed %s in %s: %v\n", *repo, *root, err)
 		return 1
