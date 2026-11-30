@@ -24,7 +24,9 @@ RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
 COPY --from=web /src/internal/server/public ./internal/server/public
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+# The build cache mount keeps a rebuild (make dev/reload) incremental; it is not part of the image.
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath \
     -ldflags "-X main.version=$VERSION -X main.commit=$COMMIT -X main.date=$DATE" \
     -o /out/factory ./cmd/factory

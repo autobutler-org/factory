@@ -258,6 +258,7 @@ jobs:
           echo "make dev/reload took ${took}s; the server reports version $version"
           echo "make dev/reload took ${took}s on this runner" >> "$GITHUB_STEP_SUMMARY"
           [[ $version == *-dirty ]]
+          (( took < 120 )) || { echo "make dev/reload took over two minutes (#35)"; exit 1; }
       - name: make dev/down leaves no cluster, container or volume
         run: |
           make dev/down
