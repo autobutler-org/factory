@@ -31,6 +31,7 @@ jobs:
     outputs:
       go: ${{ steps.filter.outputs.go }}
       web: ${{ steps.filter.outputs.web }}
+      observability: ${{ steps.filter.outputs.observability }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: filter
@@ -65,6 +66,18 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make check/vuln
+
+  observability:
+    needs: changes
+    if: needs.changes.outputs.observability != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make check/observability
 
   chart:
     runs-on: ubuntu-latest

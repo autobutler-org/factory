@@ -38,13 +38,14 @@ compose.yaml        the development Postgres, on loopback
 Dockerfile          the server image (distroless, non-root); Dockerfile.worker is the agent dev container
 Dockerfile.dev      development-only images for the kind loop: fakegh, and the worker with the fake agent; never released
 deploy/chart/       the Helm chart; values-autobutler.yaml matches our cluster (docs/operations.md), values-dev.yaml the kind cluster
+deploy/observability/ Grafana dashboards and Prometheus alert rules; its test checks them against docs/observability.md
 dev/                the kind loop: kind.sh (what the dev/* targets run), the kind config, namespaces and quota, fakegh's manifest
 web/                the web UI (React, Vite, TypeScript; Vitest, ESLint, Prettier), built into internal/server/public (#14)
 docs/               api.md, cli.md (CLI conventions and commands), config.md, development.md (the local loops), operations.md, observability.md (the metric catalog), decisions/ (numbered decision records), and architecture/ (work.md: states and rules; graph.md: the step graph and default template; workers.md: lease protocols, worker HTTP contract and the launcher; worker.md: what `factory worker` does per step kind; codehost.md: the code host and its tokens; credentials.md: every credential, who holds it, how it rotates)
 build/              build output (./build/factory); not source
 .claude/skills/     interface design skills vendored from schmeide/template (MIT; LICENSE and UPSTREAM_COMMIT inside)
 .github/workflows/  ci.yml (build, race tests, test-db and e2e on Postgres, web), check.yml (make check/go,
-                    govulncheck, chart), images.yml (builds both images; pushes them and the chart on v* tags,
+                    govulncheck, chart, observability), images.yml (builds both images; pushes them and the chart on v* tags,
                     then calls deploy.yml), deploy.yml (upgrades our cluster to a tag), pr-title.yml (title and attribution; re-runs on edits), auto-assign-author.yml;
                     path-filters.yml says which paths each job reads, so Go-only changes skip the web job and the reverse
 ```
@@ -73,6 +74,7 @@ comment so `make help` lists it.
 | `make fix/web`   | ESLint autofixes and Prettier on `web/`; rewrites files                       |
 | `make tidy`      | `go mod tidy`                                                                 |
 | `make check/chart` | `helm lint` and `helm template` of `deploy/chart` with default and example values |
+| `make check/observability` | checks the dashboards and alert rules in `deploy/observability` against the metric catalog |
 | `make build/image`, `make build/image/worker` | the server and worker images, with the version stamped in (needs Docker) |
 | `make dev/serve` | the no-cluster loop's server: compose Postgres, `fakegh`, and `factory serve` rebuilt on change (docs/development.md) |
 | `make dev/worker` | `factory worker` on the host against `make dev/serve`, with the fake agent |

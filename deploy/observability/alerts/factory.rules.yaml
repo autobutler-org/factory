@@ -1,0 +1,90 @@
+# factory's alert rules, in the Prometheus rule file format. docs/observability.md says how to load them into the
+# managed Prometheus workspace, and docs/operations.md what each one means and what to do about it.
+#
+# Every replica serves the same gauges and counts every event, so each expression takes the max across replicas
+# (max without (instance, pod)) before it sums. The gauges report zero for an empty state, so a comparison never
+# runs against a missing series. The adapter rules show nothing until the adapter metrics land with #7.
+groups:
+  - name: factory-work
+    rules:
+      - alert: FactoryReadyWorkWaiting
+        expr: max without (instance, pod) (factory_work_oldest_age_seconds{state="ready"}) > 3600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Work has waited in ready for over an hour without a worker taking it.
+          description: The oldest ready item has waited {{ $value | humanizeDuration }}.
+
+      - alert: FactoryNoClusterWorkers
+        expr: >-
+          sum(max without (instance, pod) (factory_work_items{state="ready"})) > 0
+          and on ()
+          sum(max without (instance, pod) (factory_workers{kind="cluster", state="active"})) == 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: Work is ready but no cluster worker is active.
+          description: Ready items exist and no cluster worker has been active for 15 minutes.
+
+      - alert: FactoryFailureRatioHigh
+        expr: >-
+          sum(max without (instance, pod) (increase(factory_work_transitions_total{to="failed"}[6h])))
+          /
+          sum(max without (instance, pod) (increase(factory_work_transitions_total{to=~"failed|completed"}[6h])))
+          > 0.25
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than a quarter of the items that ended in the last 6 hours failed.
+          description: '{{ $value | humanizePercentage }} of the items that ended in the last 6 hours failed.'
+
+      - alert: FactoryLeaseExpirationsSpiking
+        expr: sum(max without (instance, pod) (increase(factory_lease_expirations_total[1h]))) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 3 claims lost their lease in the last hour.
+          description: '{{ $value }} leases expired in the last hour: workers are dying or cannot reach the server.'
+
+      - alert: FactoryStuckRevocationsSpiking
+        expr: sum(max without (instance, pod) (increase(factory_stuck_revocations_total[1h]))) > 2
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 2 claims were revoked as stuck in the last hour.
+          description: '{{ $value }} claims went without a stage report for --stuck-after and were revoked.'
+
+      - alert: FactoryItemsWaitingOnPeople
+        expr: max without (instance, pod) (factory_work_oldest_age_seconds{state=~"blocked|in_review"}) > 259200
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: An item has been {{ $labels.state }} for more than 3 days.
+          description: The oldest {{ $labels.state }} item has been there {{ $value | humanizeDuration }}.
+
+  - name: factory-adapters
+    rules:
+      - alert: FactoryAdapterErrors
+        expr: >-
+          sum by (source) (max without (instance, pod)
+          (increase(factory_adapter_deliveries_total{result=~"rejected|bad_signature|error"}[30m]))) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 5 {{ $labels.source }} deliveries failed or were rejected in 30 minutes.
+          description: Bad signatures, unparseable payloads or errors from {{ $labels.source }}.
+
+      - alert: FactoryAdapterSilent
+        expr: sum by (source) (max without (instance, pod) (increase(factory_adapter_deliveries_total[24h]))) == 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: No deliveries from {{ $labels.source }} for 24 hours.
+          description: >-
+            {{ $labels.source }} has sent nothing for a day. Check the webhook in the tracker and the
+            source's secret.

@@ -4,7 +4,7 @@ What `factory serve` reports about itself, so dashboards and alerts can be built
 this: the `work_events` table is the durable business record of what happened to each item, and telemetry is the
 operational view of rates, durations and failures right now. Delivery metrics (DORA) are #23.
 
-Dashboards and alert rules are not built yet; they are the rest of #13.
+Dashboards and alert rules are in [`deploy/observability`](../deploy/observability) ([below](#dashboards-and-alerts)).
 
 ## Metrics
 
@@ -28,6 +28,7 @@ missing, has other labels, or when the server exports a `factory_` metric this t
 | Metric | Type | Labels | What it measures |
 | --- | --- | --- | --- |
 | `factory_work_items` | gauge | `state`, `source` | Work items in each state, read from the database at each scrape. Every state is reported for every source seen, zero included. |
+| `factory_work_oldest_age_seconds` | gauge | `state` | How long the item longest in `state` has been in it, read from the database at each scrape; 0 when the state is empty. The alerts on work waiting in `ready`, `blocked` or `in_review` use it. |
 | `factory_work_transitions_total` | counter | `from`, `to`, `source`, `actor_kind` | State changes. |
 | `factory_work_time_in_state_seconds` | histogram | `state` | How long an item was in `state`, observed when it leaves it. |
 | `factory_work_claim_wait_seconds` | histogram | `source` | How long an item waited in `ready` before it was taken (`ready` to `in_progress`). |
@@ -72,12 +73,15 @@ The histograms use one set of bucket bounds, in seconds: 1, 5, 15, 30 seconds; 1
 ### Not emitted yet
 
 These are in the catalog of #13 but have nothing to count yet. Each lands with the code it measures, under these
-names:
+names and labels. The Adapters dashboard and the adapter alerts in `deploy/observability` already use them and show
+no data until they land. The scenario test skips the rows marked pending; the check of `deploy/observability` reads
+them.
 
-- `factory_adapter_deliveries_total` (counter; `source`, `result`) and `factory_adapter_processing_seconds`
-  (histogram; `source`): pending the input adapters, #7.
-- `factory_exec_sessions_total` (counter): pending exec into a sandbox for people, #12. The server opens no exec
-  sessions today.
+| Metric | Type | Labels | What it measures |
+| --- | --- | --- | --- |
+| `factory_adapter_deliveries_total` | counter | `source`, `result` | **Pending #7.** Webhook deliveries by source and result. |
+| `factory_adapter_processing_seconds` | histogram | `source` | **Pending #7.** How long a delivery took to process. |
+| `factory_exec_sessions_total` | counter | | **Pending #12.** Exec sessions opened into a sandbox. The server opens none today. |
 
 ### How the numbers are made
 
@@ -131,6 +135,32 @@ but does not hand it over yet: there is no local executor to continue it (#12).
 
 Every other request gets a server span of its own, named by its method, in a trace of its own unless it carries a
 `traceparent` header. Heartbeats and claims are not part of an attempt's trace.
+
+## Dashboards and alerts
+
+[`deploy/observability`](../deploy/observability) holds them as code:
+
+- `dashboards/factory-overview.json`, "Factory overview": work by state, throughput, the time from `ready` to
+  `completed` (as claim wait plus time in `in_progress` and `in_review`, since the catalog has no single histogram
+  for it), failure rate, queue depth and claim wait, live workers, attempts and revocations, stage duration, and the
+  items waiting longest on people.
+- `dashboards/factory-adapters.json`, "Adapters": deliveries by source and result, processing time, rejects. No data
+  until #7.
+- `alerts/factory.rules.yaml`: the alert rules, in the Prometheus rule file format. [operations.md](operations.md#what-each-alert-means)
+  says what each one means and what to do.
+
+The expressions follow two rules: take `max without (instance, pod)` before summing, since every replica serves the
+same gauges and counts every event; and compare gauges directly, since they report zero rather than vanish.
+
+Not built: the alert on a local claim untouched past a threshold waits for local claims (#12), which will need a
+gauge of the oldest untouched claim. The thresholds (an hour in `ready`, a quarter failed over 6 hours, 3 lease
+expirations or 2 stuck revocations an hour, 3 days `blocked` or `in_review`, 5 adapter failures in 30 minutes, a day
+without deliveries) are first guesses; change them in the rules file.
+
+`make check/observability` (part of `make test`, and its own job in CI) checks them: every file parses, every panel
+and rule has what Grafana and Prometheus need, and every expression has balanced brackets and quotes and names only
+metrics and labels from this document. It is not a PromQL parser, so an expression can still be wrong in ways only
+Prometheus sees. Loading them is in [operations.md](operations.md#dashboards-and-alerts).
 
 ## Logs
 

@@ -368,6 +368,46 @@ That is more than the upgrade needs. The chart writes in `factory` and `factory-
 StorageClass, and the checks read pods and proxy to the Service. Narrowing it to those namespaces is
 [iac#128](https://github.com/autobutler-org/iac/issues/128).
 
+## Dashboards and alerts
+
+The dashboards and alert rules are in [`deploy/observability`](../deploy/observability); what they read is in
+[observability.md](observability.md). They are Azure resources outside the cluster (the Managed Grafana instance and
+the managed Prometheus workspace, provisioned in `autobutler-org/iac`), so the chart does not install them and has no
+switch for them. Load them by hand until iac does. Nobody has loaded them into our Grafana or workspace yet, so the
+commands below are what should work, not what was run.
+
+Dashboards, with the `amg` extension of the Azure CLI and a role on the Grafana instance that may edit dashboards:
+
+```sh
+az grafana dashboard import -g <resource group> -n <grafana name> \
+  --definition deploy/observability/dashboards/factory-overview.json --overwrite true
+az grafana dashboard import -g <resource group> -n <grafana name> \
+  --definition deploy/observability/dashboards/factory-adapters.json --overwrite true
+```
+
+Each dashboard has a `Prometheus` variable; pick the managed Prometheus data source there. The Adapters dashboard
+shows no data until the adapter metrics land with #7.
+
+Alert rules: managed Prometheus takes rules as Azure Prometheus rule groups, not as rule files. Convert
+`deploy/observability/alerts/factory.rules.yaml` with Azure's
+[az-prom-rules-converter](https://github.com/Azure/prometheus-collector/tree/main/tools/az-prom-rules-converter) into
+an ARM template scoped to the workspace and the cluster, and deploy it with `az deployment group create`, or write the
+same rules into iac's `azurerm_monitor_alert_prometheus_rule_group`. Route the alerts with an action group there. When
+a rule changes here, load it again.
+
+### What each alert means
+
+| Alert | Means | What to do |
+| --- | --- | --- |
+| `FactoryReadyWorkWaiting` | An item has been in `ready` for over an hour. | Check the launcher is on and starting Jobs (`kubectl -n factory-workers get jobs`), and the server log for `launcher`. An item whose dependencies are unfinished, or that waits out its retry delay, also sits in `ready`; `GET /api/v1/work?state=ready` shows which. |
+| `FactoryNoClusterWorkers` | Ready work exists and no cluster worker has been active for 15 minutes. | The launcher is off or its Jobs fail to start: check `launcher.enabled`, `kubectl -n factory-workers get pods`, the worker image pull, and the namespace's ResourceQuota. |
+| `FactoryFailureRatioHigh` | Over a quarter of the items that ended in 6 hours failed. | Read the failed items' reasons (`GET /api/v1/status` lists the latest, and each item's events say why). A broken gate, an expired model key or a code host outage fails many items at once. |
+| `FactoryLeaseExpirationsSpiking` | Claims lose their lease: workers stop heartbeating. | Worker pods are being killed (node pressure, evictions, OOM) or cannot reach the server; check the worker Jobs' pods and the network policy. |
+| `FactoryStuckRevocationsSpiking` | Claims are revoked for going without a stage report for `--stuck-after`. | Sessions hang. Read the step's worker log ([Worker Jobs](#worker-jobs)); a model API outage or a session waiting for input looks like this. |
+| `FactoryItemsWaitingOnPeople` | An item has been `blocked` or `in_review` for over 3 days. | A person has to act: unblock it, review and merge its pull request, or mark it `wont_fix`. |
+| `FactoryAdapterErrors` | A tracker's deliveries are failing or rejected (#7). | Bad signatures mean the webhook secret differs between the tracker and the factory; `error` means the server failed to apply them, and its log says why. |
+| `FactoryAdapterSilent` | A tracker has sent nothing for 24 hours (#7). | Check the webhook still exists and delivers in the tracker's settings. A quiet tracker can also just be quiet. |
+
 ## In-cluster Postgres
 
 Azure will not create the managed flexible server for our subscription, so for now Postgres runs in the cluster
@@ -473,7 +513,9 @@ kubectl -n factory exec factory-postgres-0 -- pg_dump -U factory -d factory --fo
 - `/metrics` needs no credential. It carries counts and durations only, no IDs or names, but with the default
   `service.type: LoadBalancer` anyone who reaches the Service can read it.
 - No traces are exported: the chart does not set `OTEL_EXPORTER_OTLP_ENDPOINT` until a destination is chosen
-  ([observability.md](observability.md#traces)). No dashboards or alerts yet (#13).
+  ([observability.md](observability.md#traces)).
+- Dashboards and alert rules are loaded by hand, not by the chart or iac yet
+  ([Dashboards and alerts](#dashboards-and-alerts)), and have not been tried against our Grafana yet.
 - The server pods' NetworkPolicy is off by default and untried on a live cluster
   ([Server NetworkPolicy](#server-networkpolicy)).
 - The in-cluster Postgres has no backups and one replica ([In-cluster Postgres](#in-cluster-postgres)).

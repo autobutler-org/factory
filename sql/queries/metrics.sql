@@ -53,3 +53,9 @@ LEFT JOIN LATERAL (
 WHERE e.id > @after_id AND e.at < now() - make_interval(secs => @settle_seconds::float8)
 ORDER BY e.id
 LIMIT @max_rows;
+
+-- name: OldestItemAgeByState :many
+-- How long the item longest in each state has been in it.
+SELECT state, extract(epoch FROM now() - min(state_changed_at))::float8 AS seconds
+FROM work_items
+GROUP BY state;

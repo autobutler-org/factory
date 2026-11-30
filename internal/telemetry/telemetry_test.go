@@ -30,7 +30,8 @@ var (
 	backticked = regexp.MustCompile("`([a-z_]+)`")
 )
 
-// readCatalog parses the catalog table of docs/observability.md.
+// readCatalog parses the catalog table of docs/observability.md, without
+// the rows marked pending.
 func readCatalog(t *testing.T) map[string]catalogEntry {
 	t.Helper()
 	raw, err := os.ReadFile("../../docs/observability.md")
@@ -40,7 +41,7 @@ func readCatalog(t *testing.T) map[string]catalogEntry {
 	catalog := map[string]catalogEntry{}
 	for line := range strings.SplitSeq(string(raw), "\n") {
 		m := catalogRow.FindStringSubmatch(line)
-		if m == nil {
+		if m == nil || strings.Contains(line, "**Pending") {
 			continue
 		}
 		labels := []string{}
@@ -235,6 +236,7 @@ func TestCatalog(t *testing.T) {
 		{"factory_work_items", map[string]string{"state": "ready", "source": "github"}, 2},
 		{"factory_work_items", map[string]string{"state": "in_progress", "source": "factory"}, 1},
 		{"factory_work_items", map[string]string{"state": "failed", "source": "factory"}, 0},
+		{"factory_work_oldest_age_seconds", map[string]string{"state": "failed"}, 0},
 		{"factory_workers", map[string]string{"kind": "cluster", "state": "active"}, 1},
 		{"factory_workers", map[string]string{"kind": "local", "state": "gone"}, 0},
 		{"factory_work_transitions_total", map[string]string{"from": "ready", "to": "in_progress", "source": "github", "actor_kind": "worker"}, 3},

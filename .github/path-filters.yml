@@ -19,6 +19,15 @@ go:
   # Migrations and the embedded web build are read by go:embed.
   - internal/**
   - cmd/**
+# The observability job: make check/observability reads the dashboards, the
+# rules, and the catalog and alert docs it checks them against.
+observability:
+  - *ci
+  - go.mod
+  - go.sum
+  - deploy/observability/**
+  - docs/observability.md
+  - docs/operations.md
 # The web jobs: make check/web and test/web. make build embeds web/ too.
 web:
   - *ci
