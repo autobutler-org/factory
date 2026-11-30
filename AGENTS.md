@@ -40,8 +40,8 @@ docs/               api.md, cli.md (CLI conventions and commands), config.md, op
 build/              build output (./build/factory); not source
 .claude/skills/     interface design skills vendored from schmeide/template (MIT; LICENSE and UPSTREAM_COMMIT inside)
 .github/workflows/  ci.yml (build, race tests, test-db and e2e on Postgres, web), check.yml (make check/go,
-                    govulncheck, chart), images.yml (builds both images; pushes them on v* tags, then
-                    calls deploy.yml), deploy.yml (upgrades our cluster to a tag), pr-title.yml (title and attribution; re-runs on edits), auto-assign-author.yml;
+                    govulncheck, chart), images.yml (builds both images; pushes them and the chart on v* tags,
+                    then calls deploy.yml), deploy.yml (upgrades our cluster to a tag), pr-title.yml (title and attribution; re-runs on edits), auto-assign-author.yml;
                     path-filters.yml says which paths each job reads, so Go-only changes skip the web job and the reverse
 ```
 

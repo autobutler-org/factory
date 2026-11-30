@@ -16,6 +16,8 @@ In the release namespace (`factory`):
   NetworkPolicy, and, with `postgres.persistence.retainStorageClass.create=true`, a cluster-scoped StorageClass
   `factory-postgres`. See [In-cluster Postgres](#in-cluster-postgres).
 - A `PodMonitor` (`azmonitoring.coreos.com/v1`), only with `metrics.podMonitor.enabled=true`. Off by default.
+- A NetworkPolicy for the server pods, only with `networkPolicy.server.enabled=true`. Off by default. See
+  [Server NetworkPolicy](#server-networkpolicy).
 
 In the worker namespace (`workers.namespace`, default `factory-workers`):
 
@@ -218,6 +220,34 @@ The base tag pins the worker binary as well. The server and the worker promise e
 versions yet, so rebuild each derived image from the new base tag when you cut a factory release, and bump the tag in
 the repository's config.
 
+## Server NetworkPolicy
+
+With `networkPolicy.enabled` and `networkPolicy.server.enabled` both true, the chart puts the server pods in default
+deny and allows:
+
+- Ingress on 8080 from worker pods (`app.kubernetes.io/name: factory-worker` in `workers.namespace`), and from each
+  peer in `networkPolicy.server.ingressFrom`.
+- Egress to cluster DNS (`k8s-app: kube-dns` in `kube-system`), to the in-cluster Postgres pods on 5432 when
+  `postgres.enabled` is true, and to `networkPolicy.server.egress.ports` (443, 5432, 6443) on
+  `networkPolicy.server.egress.cidrs` (`0.0.0.0/0`). That covers the Kubernetes API (443 on AKS, 6443 on most
+  self-managed clusters), the code host and an external Postgres wherever they are. Narrow the CIDRs once you know
+  their addresses; an API server or database left out stops the server (readiness fails, launcher errors).
+
+It is off by default, and off in our cluster's values, because what else must reach the server depends on the
+cluster. Before turning it on, list in `ingressFrom` every source that applies:
+
+- A `LoadBalancer` Service: the clients' addresses as an `ipBlock` (`0.0.0.0/0` for one open to the internet). With
+  `externalTrafficPolicy: Cluster` the source may be a node address instead.
+- The metrics scraper, once `/metrics` exists (#13): on AKS, the managed Prometheus pods in `kube-system` (check
+  their labels with `kubectl -n kube-system get pods --show-labels | grep ama-metrics`).
+- The API server's Service proxy, which the deploy workflow's `/readyz` check uses. On AKS it arrives through the
+  konnectivity agent in `kube-system`; on other clusters, from the control plane's addresses.
+
+`kubectl port-forward` and the kubelet's probes are not affected. On Cilium, check after enabling that the server
+still reaches the API server (`kubectl -n factory logs deploy/factory` shows launcher errors if not): Cilium gives
+the API server a reserved identity that CIDR rules may not select. The policy has not yet been enabled on a live
+cluster.
+
 ## Turning the launcher off
 
 ```sh
@@ -232,15 +262,26 @@ in place.
 Push a tag `vX.Y.Z` on `main`. The `images` workflow builds both images for linux/amd64 and linux/arm64 and pushes
 `ghcr.io/autobutler-org/factory` and `ghcr.io/autobutler-org/factory-worker` tagged `X.Y.Z`, `vX.Y.Z` and
 `latest`, with the version stamped into the binary. Pull requests build both images without pushing. Once both are
-pushed, the same run deploys the tag to our cluster ([Deploying a release](#deploying-a-release)). The chart is not
-published as a package yet; install it from this repository at the same tag. Locally, `make build/image` and
-`make build/image/worker` build the two images.
+pushed, the same run packages `deploy/chart` with chart version and `appVersion` `X.Y.Z` and pushes it as an OCI
+artifact to `oci://ghcr.io/autobutler-org/charts/factory`, then deploys the tag to our cluster
+([Deploying a release](#deploying-a-release)). Locally, `make build/image` and `make build/image/worker` build the
+two images.
+
+Install or upgrade from the published chart instead of a checkout:
+
+```sh
+helm upgrade --install factory oci://ghcr.io/autobutler-org/charts/factory --version X.Y.Z -n factory -f values.yaml
+```
+
+Its default image tag is `X.Y.Z`, the images of the same release. The first push creates the `charts/factory` package
+on ghcr.io with the organization's default visibility; make it public, like the images, if clusters pull it without
+credentials. The deploy workflow still installs from the checked-out tag, which holds the same chart.
 
 ## Deploying a release
 
 The `deploy` workflow ([`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml)) upgrades the `factory`
 release in the `factory` namespace of the `autobutler-factory` AKS cluster. `images.yml` calls it after both images
-for a `v*` tag are published; it never runs before they exist. It:
+and the chart for a `v*` tag are published; it never runs before they exist. It:
 
 1. Checks out the tag, so the chart and [`deploy/chart/values-autobutler.yaml`](../deploy/chart/values-autobutler.yaml)
    are the tagged ones.
@@ -427,5 +468,6 @@ kubectl -n factory exec factory-postgres-0 -- pg_dump -U factory -d factory --fo
   file contents the session printed. Logs are not kept after a worker Job is deleted.
 - The server has no `/metrics` endpoint yet (#13), so the PodMonitor has nothing to scrape.
 - No dashboards or alerts.
-- No NetworkPolicy for the server pods yet.
+- The server pods' NetworkPolicy is off by default and untried on a live cluster
+  ([Server NetworkPolicy](#server-networkpolicy)).
 - The in-cluster Postgres has no backups and one replica ([In-cluster Postgres](#in-cluster-postgres)).

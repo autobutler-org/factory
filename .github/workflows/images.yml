@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   # Every base branch: build both images to prove they still build, push nothing.
   pull_request:
-  # A release tag builds both images, pushes them to ghcr.io, then deploys (deploy.yml).
+  # A release tag builds both images, pushes them and the chart to ghcr.io, then deploys (deploy.yml).
   push:
     tags:
       - v*
@@ -129,9 +129,36 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
-  # After both images for the tag are published: upgrade the cluster to it.
-  deploy:
+  # After both images for the tag are published: package deploy/chart at the tag and push it to
+  # oci://ghcr.io/autobutler-org/charts/factory. On a tag v1.2.3 the chart version and appVersion are
+  # both 1.2.3, so the chart's default image tag is the 1.2.3 just pushed.
+  chart:
     needs: publish
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+      - name: Package and push
+        run: |
+          version="${TAG#v}"
+          echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          helm package deploy/chart --version "$version" --app-version "$version" --destination build/chart
+          helm push "build/chart/factory-$version.tgz" oci://ghcr.io/autobutler-org/charts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  # After both images and the chart for the tag are published: upgrade the cluster to it.
+  deploy:
+    needs: [publish, chart]
     if: github.ref_type == 'tag'
     permissions:
       contents: read
