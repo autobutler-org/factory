@@ -17,7 +17,9 @@ In the release namespace (`factory`):
 - With `postgres.enabled=true`, an in-cluster Postgres: a StatefulSet, a headless Service `factory-postgres`, a
   NetworkPolicy, and, with `postgres.persistence.retainStorageClass.create=true`, a cluster-scoped StorageClass
   `factory-postgres`. See [In-cluster Postgres](#in-cluster-postgres).
-- A `PodMonitor` (`azmonitoring.coreos.com/v1`), only with `metrics.podMonitor.enabled=true`. Off by default.
+- A `PodMonitor` (`azmonitoring.coreos.com/v1`), only with `metrics.podMonitor.enabled=true`: Azure's managed
+  Prometheus scrapes the server's `/metrics` through it ([observability.md](observability.md)). Off by default, since
+  only clusters with the managed metrics add-on have the CRD; on in our cluster's values.
 - A NetworkPolicy for the server pods, only with `networkPolicy.server.enabled=true`. Off by default. See
   [Server NetworkPolicy](#server-networkpolicy).
 
@@ -468,8 +470,9 @@ kubectl -n factory exec factory-postgres-0 -- pg_dump -U factory -d factory --fo
 - One shared bearer token serves every person and the CLI until the people half of #15. Workers no longer hold it.
 - Every holder of that token can read every worker's log, which carries the agent transcript: command output and
   file contents the session printed. Logs are not kept after a worker Job is deleted.
-- The server has no `/metrics` endpoint yet (#13), so the PodMonitor has nothing to scrape.
-- No dashboards or alerts.
+- `/metrics` needs no credential. It carries counts and durations only, no IDs or names, but with the default
+  `service.type: LoadBalancer` anyone who reaches the Service can read it.
+- No traces, dashboards or alerts yet (#13).
 - The server pods' NetworkPolicy is off by default and untried on a live cluster
   ([Server NetworkPolicy](#server-networkpolicy)).
 - The in-cluster Postgres has no backups and one replica ([In-cluster Postgres](#in-cluster-postgres)).

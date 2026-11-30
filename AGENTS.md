@@ -22,6 +22,7 @@ internal/api/       the HTTP API handlers and middleware (docs/api.md); no SQL, 
 internal/codehost/  the code host (GitHub): pull requests, checks, merge, App tokens; codehost.Fake and fakegh/ for tests and cmd/fakegh (#10)
 internal/sandbox/   starts, tracks, and destroys worker sandboxes (Kubernetes Jobs), execs into them (#9), reads their logs (#50), verifies their pods' tokens (#15)
 internal/doctor/    the checks `factory doctor` reports (server side, worker image, version); pass, fail or skip with a fix
+internal/telemetry/ OpenTelemetry metrics: the /metrics handler (Prometheus exporter), HTTP server metrics, the work gauges, and counters derived from work_events (docs/observability.md)
 internal/apiclient/ the HTTP client of the factory API that the worker and the CLI share; errors as *apiclient.Error
 internal/worker/    the step executor `factory worker` runs: protocol client, heartbeat, and each step kind (#11)
 internal/harness/   drives agent CLIs (Claude Code, Grok) for a session; harness.Fake for tests
@@ -39,7 +40,7 @@ Dockerfile.dev      development-only images for the kind loop: fakegh, and the w
 deploy/chart/       the Helm chart; values-autobutler.yaml matches our cluster (docs/operations.md), values-dev.yaml the kind cluster
 dev/                the kind loop: kind.sh (what the dev/* targets run), the kind config, namespaces and quota, fakegh's manifest
 web/                the web UI (React, Vite, TypeScript; Vitest, ESLint, Prettier), built into internal/server/public (#14)
-docs/               api.md, cli.md (CLI conventions and commands), config.md, development.md (the local loops), operations.md, decisions/ (numbered decision records), and architecture/ (work.md: states and rules; graph.md: the step graph and default template; workers.md: lease protocols, worker HTTP contract and the launcher; worker.md: what `factory worker` does per step kind; codehost.md: the code host and its tokens; credentials.md: every credential, who holds it, how it rotates)
+docs/               api.md, cli.md (CLI conventions and commands), config.md, development.md (the local loops), operations.md, observability.md (the metric catalog), decisions/ (numbered decision records), and architecture/ (work.md: states and rules; graph.md: the step graph and default template; workers.md: lease protocols, worker HTTP contract and the launcher; worker.md: what `factory worker` does per step kind; codehost.md: the code host and its tokens; credentials.md: every credential, who holds it, how it rotates)
 build/              build output (./build/factory); not source
 .claude/skills/     interface design skills vendored from schmeide/template (MIT; LICENSE and UPSTREAM_COMMIT inside)
 .github/workflows/  ci.yml (build, race tests, test-db and e2e on Postgres, web), check.yml (make check/go,

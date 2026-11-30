@@ -21,7 +21,7 @@ defaults ([operations.md](../operations.md#secrets)). The design of the worker r
 | Tracker webhook secrets | **Pending** #7, #8 | | | Verifying `/webhooks/{source}`. |
 | People's sign-in sessions and CLI tokens | **Pending** #15 | | | OIDC authorization code flow (UI), device flow (`factory login`). |
 | Script API tokens | **Pending** #15 | | | Scoped, revocable tokens for machine clients that enqueue work. |
-| Metrics bearer token | **Pending** #13 | | | Optional, for `/metrics`. |
+| Metrics bearer token | **None.** `/metrics` is served without a credential | | | The managed add-on scrapes it inside the cluster, and its labels carry no IDs or names ([observability.md](../observability.md)). An optional token stays open under #13. |
 
 ## What a worker sandbox holds
 

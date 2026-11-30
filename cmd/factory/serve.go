@@ -18,6 +18,7 @@ import (
 	"github.com/autobutler-org/factory/internal/lease"
 	"github.com/autobutler-org/factory/internal/sandbox"
 	"github.com/autobutler-org/factory/internal/server"
+	"github.com/autobutler-org/factory/internal/telemetry"
 	"github.com/autobutler-org/factory/internal/work"
 )
 
@@ -32,6 +33,7 @@ func serveCommand() command {
 		summary: "Serve the HTTP API and the web UI.",
 		about: `Serve the HTTP API until interrupted, then shut down gracefully.
 Refuses to start against a database that is behind this binary's migrations.
+Serves Prometheus metrics at /metrics, without the token (docs/observability.md).
 The --launcher flags start worker sandboxes as Kubernetes Jobs and need
 in-cluster config.`,
 		env: `  FACTORY_API_TOKEN    bearer token required on /api/v1. When unset the API is
@@ -147,8 +149,19 @@ func serveSetup(fs *flag.FlagSet) runner {
 			// The launcher's workers authenticate as their pods (#15).
 			apiConfig.IdentifyWorker = jobs.Identify
 		}
+		tel, err := telemetry.New(version)
+		if err != nil {
+			fmt.Fprintf(stderr, "factory serve: %v\n", err)
+			return 1
+		}
+		defer func() { _ = tel.Shutdown(context.WithoutCancel(ctx)) }()
+		workMetrics, err := tel.Work(pool)
+		if err != nil {
+			fmt.Fprintf(stderr, "factory serve: %v\n", err)
+			return 1
+		}
 		srv := &http.Server{
-			Handler:           api.New(apiConfig),
+			Handler:           tel.Handler(api.New(apiConfig)),
 			ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout:       30 * time.Second,
 			WriteTimeout:      60 * time.Second,
@@ -171,6 +184,12 @@ func serveSetup(fs *flag.FlagSet) runner {
 			reap(ctx, svc, max(policy.Lease/5, time.Second), logger)
 		}()
 		defer func() { <-reaperDone }()
+		metricsDone := make(chan struct{})
+		go func() {
+			defer close(metricsDone)
+			workMetrics.Follow(ctx, logger)
+		}()
+		defer func() { <-metricsDone }()
 
 		// The server's own worker runs server-side steps only with the
 		// launcher on, so a server without it behaves as before.

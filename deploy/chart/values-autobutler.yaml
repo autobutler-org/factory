@@ -91,5 +91,5 @@ networkPolicy:
 
 metrics:
   podMonitor:
-    # Managed Prometheus picks up azmonitoring.coreos.com/v1 PodMonitors, but there is no /metrics yet (#13).
-    enabled: false
+    # Managed Prometheus picks up azmonitoring.coreos.com/v1 PodMonitors and scrapes the server's /metrics.
+    enabled: true
