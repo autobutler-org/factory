@@ -20,8 +20,10 @@ export GOTOOLCHAIN := go$(GO_VERSION)+auto
 export GOPROXY ?= https://proxy.golang.org,direct
 GO := $(shell command -v go)
 
-# Every target but help needs go.
-ifneq ($(filter-out help,$(or $(MAKECMDGOALS),help)),)
+# Every target but these needs go. The kind loop builds Go inside its images,
+# so it needs only Docker, kind, kubectl and helm on the host.
+NO_GO_GOALS := help build/image build/image/worker dev/doctor dev/up dev/down dev/reload dev/logs
+ifneq ($(filter-out $(NO_GO_GOALS),$(or $(MAKECMDGOALS),help)),)
 ifeq ($(GO),)
 $(error go is not on PATH. Install Go from https://go.dev/dl (any Go 1.21 or newer downloads the pinned go$(GO_VERSION) toolchain), then run `make setup`)
 endif
@@ -170,6 +172,38 @@ dev/worker: ## Run factory worker on the host against make dev/serve, with the f
 		--url http://127.0.0.1:$(DEV_PORT) --sandbox dev-worker --harnesses claude-code --work-dir $(DEV_DIR)/work \
 		--git-url http://127.0.0.1:$(FAKEGH_PORT)/git --github-api-url http://127.0.0.1:$(FAKEGH_PORT)
 
+# The kind loop: dev/kind.sh does the work. MODE is fake, real-agent or real (docs/development.md).
+# dev/doctor wants at least the minor version of each tool pinned here; CI installs exactly these.
+MODE ?= fake
+# renovate: datasource=github-releases depName=kubernetes-sigs/kind
+KIND_VERSION ?= 0.33.0
+# renovate: datasource=github-releases depName=kubernetes/kubernetes
+KUBECTL_VERSION ?= 1.37.2
+# renovate: datasource=github-releases depName=helm/helm
+HELM_VERSION ?= 4.3.2
+DEV_KIND := MODE=$(MODE) KIND_VERSION=$(KIND_VERSION) KUBECTL_VERSION=$(KUBECTL_VERSION) HELM_VERSION=$(HELM_VERSION) \
+	DEV_PORT=$(DEV_PORT) FAKEGH_PORT=$(FAKEGH_PORT) DEV_APP_KEY=$(DEV_APP_KEY) MAKE=$(MAKE) dev/kind.sh
+
+.PHONY: dev/doctor
+dev/doctor: ## Check Docker, kind, kubectl, helm, memory and ports for make dev/up, with the fix for each failure
+	$(DEV_KIND) doctor
+
+.PHONY: dev/up
+dev/up: $(DEV_APP_KEY) ## Run the whole factory in the kind cluster factory-dev (MODE=fake|real-agent|real); safe to repeat
+	$(DEV_KIND) up
+
+.PHONY: dev/down
+dev/down: ## Delete the kind cluster factory-dev and its port-forwards
+	$(DEV_KIND) down
+
+.PHONY: dev/reload
+dev/reload: ## Rebuild and load the images into factory-dev and restart the server
+	$(DEV_KIND) reload
+
+.PHONY: dev/logs
+dev/logs: ## Follow the server's log and the newest worker Job's in factory-dev
+	$(DEV_KIND) logs
+
 ##@ Build
 
 .PHONY: build
@@ -314,7 +348,7 @@ check/migrations: ## Fail if a migration lacks its up or down file, or the numbe
 	done
 
 .PHONY: check/chart
-check/chart: ## Lint the Helm chart and render it with the default and example values
+check/chart: ## Lint the Helm chart and render it with the default, our cluster's and the kind cluster's values
 	if ! command -v helm >/dev/null 2>&1; then
 		echo "helm is not installed. Install Helm from https://helm.sh/docs/intro/install/, then re-run this check."
 		exit 1
@@ -325,6 +359,8 @@ check/chart: ## Lint the Helm chart and render it with the default and example v
 	helm template factory deploy/chart --namespace factory -f deploy/chart/values-autobutler.yaml >/dev/null
 	helm template factory deploy/chart --namespace factory -f deploy/chart/values-autobutler.yaml \
 		--set networkPolicy.server.enabled=true >/dev/null
+	helm lint --quiet deploy/chart -f deploy/chart/values-dev.yaml
+	helm template factory deploy/chart --namespace factory -f deploy/chart/values-dev.yaml >/dev/null
 
 .PHONY: check/vuln
 check/vuln: ## Fail on reachable known vulnerabilities (needs network, so not part of make check)

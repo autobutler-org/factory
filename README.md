@@ -19,7 +19,7 @@ make test/e2e   # the worker's end-to-end tests, against the same Postgres
 ```
 
 [docs/development.md](docs/development.md) runs the whole factory locally with a fake code host and a fake agent:
-`make dev/serve` and `make dev/worker` with no cluster.
+`make dev/serve` and `make dev/worker` with no cluster, or `make dev/up` for the whole system in a local kind cluster.
 
 Run the server against a migrated database with `factory migrate up` then `factory serve`, and a worker with
 `factory worker --url ...`; [docs/config.md](docs/config.md) lists the settings and [docs/api.md](docs/api.md) the

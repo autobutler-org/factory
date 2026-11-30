@@ -1,0 +1,95 @@
+# fakegh (cmd/fakegh) in the kind cluster, for MODE=fake and MODE=real-agent (docs/development.md): the GitHub App
+# the server mints tokens from (deploy/chart/values-dev.yaml, github.apiUrl) and the code host the development
+# worker image clones from and pushes to (Dockerfile.dev). It accepts the API token as a token too, so
+# `curl -H "Authorization: Bearer $token"` reads it through the port-forward. Its state is lost when the pod restarts.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fakegh
+  namespace: factory
+  labels:
+    app.kubernetes.io/name: fakegh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fakegh
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fakegh
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: fakegh
+          image: factory-fakegh:dev
+          imagePullPolicy: Never
+          args:
+            - --addr=0.0.0.0:8080
+            - --root=/var/lib/fakegh
+            - --app-key-file=/var/run/fakegh/private-key.pem
+            - --token=$(FAKEGH_TOKEN)
+          env:
+            - name: FAKEGH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: factory-api-token
+                  key: token
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            tcpSocket:
+              port: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/fakegh
+            - name: tmp
+              mountPath: /tmp
+            - name: app-key
+              mountPath: /var/run/fakegh
+              readOnly: true
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: app-key
+          secret:
+            secretName: factory-github-app
+            items:
+              - key: private-key.pem
+                path: private-key.pem
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fakegh
+  namespace: factory
+  labels:
+    app.kubernetes.io/name: fakegh
+spec:
+  selector:
+    app.kubernetes.io/name: fakegh
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

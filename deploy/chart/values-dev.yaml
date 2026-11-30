@@ -1,0 +1,71 @@
+# Values for the local kind cluster `factory-dev` (docs/development.md). `make dev/up` installs the chart with these:
+# it builds and loads the images, creates the namespaces, the quota and the Secrets, and in the fake modes deploys
+# fakegh (dev/fakegh.yaml). Never use these values on a real cluster.
+
+# Built on the host and loaded with `kind load`; Never, so an image that was not loaded fails at once with
+# ErrImageNeverPull instead of trying a registry.
+image:
+  repository: factory
+  tag: dev
+  pullPolicy: Never
+
+# Postgres in the cluster, on kind's default (local-path) StorageClass. Its data is lost with `make dev/down`.
+postgres:
+  enabled: true
+  passwordSecretName: factory-postgres
+  persistence:
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# fakegh in the `factory` namespace is the GitHub App and the code host. `make dev/up MODE=real` sets the real App
+# instead and clears apiUrl.
+github:
+  appId: "1"
+  privateKeySecretName: factory-github-app
+  apiUrl: http://fakegh.factory.svc.cluster.local:8080
+
+# Reach it with the port-forward `make dev/up` starts.
+service:
+  type: ClusterIP
+
+launcher:
+  enabled: true
+  maxSandboxes: 2
+  pendingTimeout: 3m
+  pollInterval: 10s
+  # The worker node carries the label and taint of the real worker pool (dev/kind.yaml).
+  nodeSelector:
+    factory.autobutler.org/workers: "true"
+  tolerations:
+    - key: factory.autobutler.org/workers
+      value: "true"
+      effect: NoSchedule
+  # Small enough for a laptop and a CI runner; the ResourceQuota in dev/cluster.yaml allows two of these.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+      ephemeral-storage: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+      ephemeral-storage: 4Gi
+
+workers:
+  namespace: factory-workers
+  # The development worker image (Dockerfile.dev, target worker-fake): the worker image with the fake agent as
+  # `claude` and fakegh as its code host. MODE=real-agent and MODE=real set another.
+  image:
+    repository: factory-worker-dev
+    tag: fake
+
+# kind's default CNI does not enforce the worker egress policy the way Cilium does in our cluster, and that policy
+# would not let workers reach fakegh, which is in the cluster. docs/development.md lists the differences.
+networkPolicy:
+  enabled: false

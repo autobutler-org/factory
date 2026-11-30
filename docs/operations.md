@@ -3,6 +3,8 @@
 How to install and run factory on Kubernetes with the Helm chart in [`deploy/chart`](../deploy/chart). The
 values for our cluster are in
 [`deploy/chart/values-autobutler.yaml`](../deploy/chart/values-autobutler.yaml).
+[`deploy/chart/values-dev.yaml`](../deploy/chart/values-dev.yaml) are for a local kind cluster only
+([development.md](development.md)).
 
 ## What gets installed
 
