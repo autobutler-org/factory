@@ -36,12 +36,13 @@ Each route needs one **scope**, its endpoint class. A token holds a set of scope
 | `work:read` | every `GET` under `/api/v1` but `/api/v1/tokens`: work, events, outputs, graphs, sandboxes and their logs, gate output, workers, status, doctor, delivery metrics | yes | yes | yes |
 | `work:enqueue` | `POST /api/v1/work` and `POST /api/v1/work:batch` | no | yes | yes |
 | `work:write` | every other write: `PATCH` an item, transitions, dependencies, replan, completing a wait step, recording an output, replaying an adapter delivery, recording a deployment or change failure, and the claim, stage, result, release, heartbeat, gate output upload and code host token routes a worker outside the cluster uses | no | yes | yes |
-| `admin` | `POST`, `GET` and `DELETE` under `/api/v1/tokens`, and `POST /api/v1/work/{id}/steal` | no | no | yes |
+| `admin` | `POST`, `GET` and `DELETE` under `/api/v1/tokens`, `POST /api/v1/work/{id}/steal`, and exec sessions (`GET /api/v1/work/{id}/exec`) | no | no | yes |
 
 A token scoped to `work:enqueue` alone, for a script that only files work, gets `403 insufficient_scope` everywhere
 else. Neither the shared token nor an API token may act as a worker while the launcher is on
 (`403 workload_identity_required`). A missing, unknown, malformed, revoked or expired token gets `401 unauthorized`
-with a message that says how to get one that works; the server never echoes the token.
+with a message that says how to get one that works; the server never echoes the token. Every `insufficient_scope`
+refusal is also logged at warning level with the principal, the route and the scope it lacked.
 
 `GET /api/v1/me` answers any authenticated caller, whatever its scopes: `200 {"name", "scopes", "via"}`, where `via` is
 `session`, `sign-in` (an ID token from `factory login`), `token`, `shared` or `local`. A session also gets
@@ -126,6 +127,7 @@ role or scopes, not both; `expires_at` must be in the future and is optional.
 | `POST /api/v1/work/{id}/claim` | none, or `{}` | `200` item: a person's local claim of a `ready` item; see [Local claims](#local-claims) |
 | `POST /api/v1/work/{id}/release` | none, or `{"reason"?}` | `200` item, back in `ready`: the caller gives back its own local claim |
 | `POST /api/v1/work/{id}/steal` | | `200` item: the caller (admin) takes an `in_progress` item from whoever works it; see [Local claims](#local-claims) |
+| `GET /api/v1/work/{id}/exec?command=&sandbox=&tty=` | | A WebSocket exec session in the item's sandbox (admin); see [Exec sessions](#exec-sessions) |
 | `POST /api/v1/work/{id}/replan` | | `200` with the new graph, planned with each repository's `.factory/config.toml` read again; `409 not_replannable` unless the item is `in_progress` or `in_review`; `422 invalid_request` when a config is missing or unusable; `503 config_unavailable` when the code host cannot be read |
 
 `allowed_transitions` is in state table order, and leaves out a move the server would refuse for the item's
@@ -160,6 +162,30 @@ graph is handed over, so a cluster worker finds its step missing from its next h
 caller already holds, is `409 not_stealable`.
 
 With a `worker_id`, `claim` and `release` are the item protocol of a worker outside the cluster, unchanged.
+
+## Exec sessions
+
+`GET /api/v1/work/{id}/exec` (the `admin` scope) opens a shell, or runs a command, in the sandbox of the worker that
+holds the item, and bridges it to the caller over a WebSocket (#12). The server runs it through
+`sandbox.Runtime.Exec`, the Kubernetes exec API under its own ServiceAccount (`pods/exec`), so people need no cluster
+credentials.
+
+- **Query.** `command` once per word (none means `/bin/sh`); `tty=true` for a terminal (stderr then arrives as
+  stdout); `sandbox=<name>` to choose when several sandboxes work the item.
+- **Which sandbox.** Only the sandbox of a cluster worker that holds a running step of the item's current graph,
+  and only while that sandbox runs and serves the item (its key starts with the item's ID). A `ready` item, one
+  between steps, one held under a local claim, or a sandbox that is pending or serves another item is
+  `409 no_sandbox`, with the reason. Several holders and no `sandbox` is `422 invalid_request` naming them. Without
+  the launcher, `503 sandboxes_not_configured`.
+- **History.** Once the sandbox is chosen, an `exec_started` event records the caller, `sandbox`, `command` and
+  `tty`; when the session ends, however it ends, `exec_ended` records `sandbox`, `duration_seconds`, `exit_code` (-1
+  when the command did not exit on its own) and `error`. What is typed and printed is not recorded. Both are also
+  logged.
+- **Protocol.** After the handshake every message is binary and its first byte is its channel: `0` input, client
+  to server (a lone `0` closes the command's input); `1` stdout and `2` stderr, server to client; `3` the last
+  message, `{"exit_code": n, "error"?: "..."}` as JSON. The client closing the connection ends the session. A
+  session lasts at most an hour. The terminal size is not sent, so a TTY keeps the remote default.
+- **Refusals** before the handshake are ordinary JSON errors with their status.
 
 ## Workers
 
@@ -534,6 +560,7 @@ Every error has the same shape:
 | 409 | `output_conflict` | The output already belongs to another item. |
 | 409 | `not_claimant`, `lease_expired`, `worker_not_active` | Worker protocol; see [architecture/workers.md](architecture/workers.md#errors). |
 | 409 | `not_waiting` | Completing a step that is not a wait step waiting for its event. |
+| 409 | `no_sandbox` | An exec session into an item no cluster worker's running sandbox is working now. |
 | 409 | `not_stealable` | Stealing an item that is not `in_progress`, or that the caller already holds. |
 | 409 | `not_replannable` | Replanning an item that is not `in_progress` or `in_review`. |
 | 403 | `repo_not_allowed` | A code host token was asked for a repository the claim does not cover. |

@@ -1,0 +1,29 @@
+$ factory work exec -h
+exit 0
+--- stdout
+usage: factory work exec [flags] <id> [-- command...]
+
+Open a shell, or run the command after --, in the sandbox of the cluster
+worker running a step of the item. The server opens the session under its own
+service account and records who, when, which sandbox and the command on the
+item's timeline, and when it ended. In a terminal the session gets one (its
+size is fixed at the remote default); otherwise input is piped through. The
+exit code is the command's. A session ends after an hour. Needs the admin
+role.
+
+Flags:
+  --output FORMAT
+      output format: table or json (default table)
+  --sandbox NAME
+      the sandbox name to enter, when several work the item; without it the
+      refusal names them
+  --server URL
+      the factory server's URL, such as http://127.0.0.1:8080 (default
+      $FACTORY_SERVER)
+
+Environment:
+  FACTORY_SERVER       the server's URL when --server is not given
+  FACTORY_API_TOKEN    an API token from 'factory tokens create', or the
+                       token the server was started with. When unset, the
+                       sign-in 'factory login' stored for the server is used
+--- stderr

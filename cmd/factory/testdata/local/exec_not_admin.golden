@@ -1,0 +1,5 @@
+$ factory work exec busy -- ls
+exit 1
+--- stdout
+--- stderr
+factory work exec: GET /api/v1/work/busy/exec needs the admin scope, which token:dev does not hold. Ask an admin for a token that does ('factory tokens create --scopes admin', or a role that includes it).

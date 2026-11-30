@@ -29,7 +29,9 @@
 // work_events as that principal. It manages API tokens for admins
 // (/api/v1/tokens) through the work service, and with Config.SignIn serves
 // the OIDC sign-in routes /auth/login, /auth/callback and /auth/logout.
-// GET /auth/cli tells `factory login` which issuer and client to use.
+// GET /auth/cli tells `factory login` which issuer and client to use. It
+// bridges admins' exec sessions into a worker's sandbox over a WebSocket
+// (exec.go, #12).
 //
 // With Config.IdentifyWorker set (workload identity, #15), a cluster worker
 // registers with its pod's projected ServiceAccount token and gets a
@@ -210,7 +212,7 @@ type route struct {
 
 // routes is every /api/v1 route people and scripts reach. Reads need
 // work:read; creating work, work:enqueue; changing it, work:write; managing
-// tokens, stealing work, admin.
+// tokens, stealing work and exec sessions, admin.
 func (h handlers) routes() []route {
 	read, enqueue, write, admin := auth.ScopeRead, auth.ScopeEnqueue, auth.ScopeWrite, auth.ScopeAdmin
 	return []route{
@@ -227,6 +229,7 @@ func (h handlers) routes() []route {
 		{"POST /api/v1/work/{id}/claim", write, h.claimItem},
 		{"POST /api/v1/work/{id}/release", write, h.release},
 		{"POST /api/v1/work/{id}/steal", admin, h.steal},
+		{"GET /api/v1/work/{id}/exec", admin, h.exec},
 		{"POST /api/v1/work/{id}/stage", write, h.stage},
 		{"POST /api/v1/work/{id}/result", write, h.result},
 		{"POST /api/v1/work/{id}/outputs", write, h.recordOutput},
@@ -298,6 +301,10 @@ func (r *recorder) WriteHeader(status int) {
 	r.status = status
 	r.ResponseWriter.WriteHeader(status)
 }
+
+// Unwrap lets http.ResponseController reach the connection, which an exec
+// session's WebSocket upgrade hijacks.
+func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func (r *recorder) Write(b []byte) (int, error) {
 	n, err := r.ResponseWriter.Write(b)
@@ -429,6 +436,8 @@ func (h handlers) require(scope auth.Scope, next http.HandlerFunc) http.HandlerF
 	return func(w http.ResponseWriter, r *http.Request) {
 		p := caller(r)
 		if !p.Allows(scope) {
+			h.cfg.Logger.WarnContext(r.Context(), "refused: insufficient scope", "principal", p.Name, "method", r.Method,
+				"path", r.URL.Path, "required_scope", scope)
 			writeError(w, r, http.StatusForbidden, "insufficient_scope", fmt.Sprintf("%s %s needs the %s scope, which %s does not hold. "+
 				"Ask an admin for a token that does ('factory tokens create --scopes %s', or a role that includes it)", r.Method, r.URL.Path, scope, p.Name, scope),
 				map[string]any{"required_scope": scope})
@@ -542,6 +551,7 @@ func classify(err error) (status int, code, message string, extra map[string]any
 		{lease.ErrExpired, http.StatusConflict, "lease_expired"},
 		{work.ErrWorkerNotActive, http.StatusConflict, "worker_not_active"},
 		{work.ErrNotWaiting, http.StatusConflict, "not_waiting"},
+		{work.ErrNoSandbox, http.StatusConflict, "no_sandbox"},
 		{work.ErrNotStealable, http.StatusConflict, "not_stealable"},
 		{work.ErrNotReplannable, http.StatusConflict, "not_replannable"},
 		{work.ErrOutputConflict, http.StatusConflict, "output_conflict"},

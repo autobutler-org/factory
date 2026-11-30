@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/autobutler-org/factory/internal/apiclient"
 	"github.com/autobutler-org/factory/internal/db"
 	"github.com/autobutler-org/factory/internal/plan"
+	"golang.org/x/term"
 )
 
 // The commands a developer works an item locally with (#12).
@@ -311,5 +313,62 @@ func (c *client) printLogs(ctx context.Context, s streams, id, sandbox string, f
 			return 0
 		case <-time.After(logPoll):
 		}
+	}
+}
+
+func workExecCommand() command {
+	return command{
+		name:    "work exec",
+		args:    "<id>",
+		rest:    "[-- command...]",
+		summary: "Open a shell, or run a command, in the sandbox working an item (admin).",
+		about: `Open a shell, or run the command after --, in the sandbox of the cluster
+worker running a step of the item. The server opens the session under its own
+service account and records who, when, which sandbox and the command on the
+item's timeline, and when it ended. In a terminal the session gets one (its
+size is fixed at the remote default); otherwise input is piped through. The
+exit code is the command's. A session ends after an hour. Needs the admin
+role.`,
+		env: clientEnv,
+		setup: func(fs *flag.FlagSet) runner {
+			cf := addClientFlags(fs)
+			sb := fs.String("sandbox", "", "the sandbox `name` to enter, when several work the item; without it the refusal names them")
+			return func(ctx context.Context, args []string, s streams) int {
+				const name = "work exec"
+				c, code := cf.connect(ctx, s, name)
+				if c == nil {
+					return code
+				}
+				id := args[0]
+				opts := apiclient.ExecOptions{Sandbox: *sb, Command: args[1:], Stdin: s.in, Stdout: s.out, Stderr: s.err}
+				if f, ok := s.in.(*os.File); ok && s.interactive {
+					old, err := term.MakeRaw(int(f.Fd()))
+					if err == nil {
+						defer func() { _ = term.Restore(int(f.Fd()), old) }()
+						opts.TTY = true
+					}
+				}
+				res, err := c.Exec(ctx, id, opts)
+				var apiErr *apiclient.Error
+				switch {
+				case errors.As(err, &apiErr) && apiErr.Code == "no_sandbox":
+					fmt.Fprintf(s.err, "factory %s: %s. A sandbox exists only while a cluster worker runs a step of the item: "+
+						"run 'factory work show %s' to see its state, or 'factory work logs %s' for the last sandbox's log.\n", name, apiErr.Message, id, id)
+					return 1
+				case errors.As(err, &apiErr) && apiErr.Code == "invalid_request" && *sb == "":
+					fmt.Fprintf(s.err, "factory %s: %s. Pass --sandbox with one of them.\n", name, apiErr.Message)
+					return 1
+				case errors.Is(err, context.Canceled):
+					return 1
+				case err != nil:
+					return c.fail(s, err, findItem)
+				case res.Error != "":
+					fmt.Fprintf(s.err, "factory %s: the session ended without an exit code: %s. Run 'factory work show %s' "+
+						"to see whether the sandbox still works the item.\n", name, res.Error, id)
+					return 1
+				}
+				return min(max(res.ExitCode, 0), 255)
+			}
+		},
 	}
 }

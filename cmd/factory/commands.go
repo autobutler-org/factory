@@ -21,6 +21,9 @@ type command struct {
 	// Each word is one required argument, or an optional one in brackets,
 	// such as "[<url>]", after the required ones.
 	args string
+	// rest, when set, names what may follow "--", such as "[-- command...]".
+	// Those words are passed to the runner after the positional arguments.
+	rest string
 	// summary is the one line in the command list.
 	summary string
 	// about is the text under the synopsis.
@@ -64,6 +67,7 @@ func commands() []command {
 		workCheckoutCommand(),
 		workClaimCommand(),
 		workEnqueueCommand(),
+		workExecCommand(),
 		workListCommand(),
 		workLogsCommand(),
 		workMoveCommand(),
@@ -167,7 +171,10 @@ func (c command) flags() (*flag.FlagSet, runner) {
 // its positional arguments, checks the argument count, and runs it.
 func (c command) run(ctx context.Context, args []string, s streams) int {
 	fs, run := c.flags()
-	var positional []string
+	var positional, rest []string
+	if i := slices.Index(args, "--"); c.rest != "" && i >= 0 {
+		args, rest = args[:i], args[i+1:]
+	}
 	for {
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
@@ -198,7 +205,7 @@ func (c command) run(ctx context.Context, args []string, s streams) int {
 	case len(positional) < required:
 		return c.usageError(s, "missing "+strings.Join(want[len(positional):required], " "))
 	}
-	return run(ctx, positional, s)
+	return run(ctx, append(positional, rest...), s)
 }
 
 // usageError prints a usage error with the way to the command's help, and
@@ -222,6 +229,9 @@ func (c command) usage() string {
 	}
 	if c.args != "" {
 		synopsis += " " + c.args
+	}
+	if c.rest != "" {
+		synopsis += " " + c.rest
 	}
 	fmt.Fprintf(&b, "usage: %s\n\n%s\n", synopsis, strings.TrimSpace(c.about))
 	if hasFlags {

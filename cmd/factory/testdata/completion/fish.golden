@@ -6,7 +6,7 @@ function __factory_at
     set -l t (commandline -opc)
     set -e t[1]
     set -l typed (string join ' ' (string match -v -- '-*' $t) | string collect)
-    for p in 'adapters replay' 'migrate status' 'tokens create' 'tokens revoke' 'work checkout' 'migrate down' 'work enqueue' 'work release' 'workers list' 'tokens list' 'completion' 'migrate up' 'work claim' 'work steal' 'work list' 'work logs' 'work move' 'work show' 'adapters' 'migrate' 'workers' 'doctor' 'status' 'tokens' 'worker' 'login' 'serve' 'work' ''
+    for p in 'adapters replay' 'migrate status' 'tokens create' 'tokens revoke' 'work checkout' 'migrate down' 'work enqueue' 'work release' 'workers list' 'tokens list' 'completion' 'migrate up' 'work claim' 'work steal' 'work exec' 'work list' 'work logs' 'work move' 'work show' 'adapters' 'migrate' 'workers' 'doctor' 'status' 'tokens' 'worker' 'login' 'serve' 'work' ''
         if test "$typed" = "$p"; or string match -q -- "$p *" "$typed"
             test "$p" = "$argv[1]"
             return
@@ -59,6 +59,9 @@ complete -c factory -n "__factory_at 'work claim'" -l output
 complete -c factory -n "__factory_at 'work claim'" -l server
 complete -c factory -n "__factory_at 'work steal'" -l output
 complete -c factory -n "__factory_at 'work steal'" -l server
+complete -c factory -n "__factory_at 'work exec'" -l output
+complete -c factory -n "__factory_at 'work exec'" -l sandbox
+complete -c factory -n "__factory_at 'work exec'" -l server
 complete -c factory -n "__factory_at 'work list'" -l claimed-by
 complete -c factory -n "__factory_at 'work list'" -l cursor
 complete -c factory -n "__factory_at 'work list'" -l limit
@@ -137,6 +140,7 @@ complete -c factory -n "__factory_at 'serve'" -l stuck-after
 complete -c factory -n "__factory_at 'work'" -a checkout
 complete -c factory -n "__factory_at 'work'" -a claim
 complete -c factory -n "__factory_at 'work'" -a enqueue
+complete -c factory -n "__factory_at 'work'" -a exec
 complete -c factory -n "__factory_at 'work'" -a list
 complete -c factory -n "__factory_at 'work'" -a logs
 complete -c factory -n "__factory_at 'work'" -a move

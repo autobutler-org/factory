@@ -23,6 +23,7 @@ _factory() {
     "migrate up" | "migrate up "*) COMPREPLY=($(compgen -W "--database-url" -- "$cur")) ;;
     "work claim" | "work claim "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
     "work steal" | "work steal "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
+    "work exec" | "work exec "*) COMPREPLY=($(compgen -W "--output --sandbox --server" -- "$cur")) ;;
     "work list" | "work list "*) COMPREPLY=($(compgen -W "--claimed-by --cursor --limit --output --repo --server --source --state" -- "$cur")) ;;
     "work logs" | "work logs "*) COMPREPLY=($(compgen -W "--f --follow --output --server" -- "$cur")) ;;
     "work move" | "work move "*) COMPREPLY=($(compgen -W "--output --reason --server" -- "$cur")) ;;
@@ -36,7 +37,7 @@ _factory() {
     "worker" | "worker "*) COMPREPLY=($(compgen -W "--contained --git-url --github-api-url --harnesses --sandbox --sandbox-key --token-file --url --work-dir" -- "$cur")) ;;
     "login" | "login "*) COMPREPLY=($(compgen -W "--server" -- "$cur")) ;;
     "serve" | "serve "*) COMPREPLY=($(compgen -W "--addr --allow-unauthenticated --database-url --github-api-url --github-app-id --github-app-key-file --github-label-prefix --github-webhook-orgs --launcher --launcher-allowed-images --launcher-capabilities --launcher-image --launcher-limits --launcher-max-sandboxes --launcher-model-key-secret --launcher-namespace --launcher-node-selector --launcher-pending-timeout --launcher-poll-interval --launcher-requests --launcher-runtime-class --launcher-server-url --launcher-service-account --launcher-tolerations --lease --max-attempts --oidc-cli-client-id --oidc-client-id --oidc-issuer --oidc-roles --public-url --retry-delay --stuck-after" -- "$cur")) ;;
-    "work" | "work "*) COMPREPLY=($(compgen -W "checkout claim enqueue list logs move release show steal" -- "$cur")) ;;
+    "work" | "work "*) COMPREPLY=($(compgen -W "checkout claim enqueue exec list logs move release show steal" -- "$cur")) ;;
     "") COMPREPLY=($(compgen -W "adapters completion doctor login migrate serve status tokens version work worker workers" -- "$cur")) ;;
   esac
 }

@@ -28,7 +28,8 @@ const (
 	// completing wait steps, and the claim and report routes a worker run
 	// outside the cluster uses.
 	ScopeWrite Scope = "work:write"
-	// ScopeAdmin manages API tokens and steals work (#12).
+	// ScopeAdmin manages API tokens, steals work and opens exec sessions in
+	// sandboxes (#12).
 	ScopeAdmin Scope = "admin"
 )
 

@@ -1,6 +1,7 @@
 // Package apiclient sends requests, JSON or a raw body, to a factory server's HTTP API
-// (docs/api.md) and turns its error replies into *Error values. The worker's
-// protocol client and the operator CLI both use it. It knows the routes'
+// (docs/api.md) and turns its error replies into *Error values, and runs exec
+// sessions over a WebSocket (Exec). The worker's protocol client and the
+// operator CLI both use it. It knows the routes'
 // shapes but no state rules, and it never retries.
 package apiclient
 
@@ -112,25 +113,30 @@ func (c *Client) Send(ctx context.Context, method, path string, header http.Head
 	case resp.StatusCode == http.StatusNoContent:
 		return false, nil
 	case resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated:
-		var e struct {
-			Error struct {
-				Code         string   `json:"code"`
-				Message      string   `json:"message"`
-				RequestID    string   `json:"request_id"`
-				CurrentState string   `json:"current_state"`
-				Allowed      []string `json:"allowed"`
-				SignInURL    string   `json:"sign_in_url"`
-			} `json:"error"`
-		}
-		_ = json.Unmarshal(data, &e)
-		return false, fmt.Errorf("%s %s: %w", method, path, &Error{
-			Status: resp.StatusCode, Code: e.Error.Code, Message: e.Error.Message, RequestID: e.Error.RequestID,
-			CurrentState: e.Error.CurrentState, Allowed: e.Error.Allowed, SignInURL: e.Error.SignInURL,
-		})
+		return false, fmt.Errorf("%s %s: %w", method, path, decodeError(resp.StatusCode, data))
 	case out != nil:
 		if err := json.Unmarshal(data, out); err != nil {
 			return false, fmt.Errorf("%s %s: decode the reply: %w", method, path, err)
 		}
 	}
 	return true, nil
+}
+
+// decodeError reads an error reply with the given status.
+func decodeError(status int, data []byte) *Error {
+	var e struct {
+		Error struct {
+			Code         string   `json:"code"`
+			Message      string   `json:"message"`
+			RequestID    string   `json:"request_id"`
+			CurrentState string   `json:"current_state"`
+			Allowed      []string `json:"allowed"`
+			SignInURL    string   `json:"sign_in_url"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(data, &e)
+	return &Error{
+		Status: status, Code: e.Error.Code, Message: e.Error.Message, RequestID: e.Error.RequestID,
+		CurrentState: e.Error.CurrentState, Allowed: e.Error.Allowed, SignInURL: e.Error.SignInURL,
+	}
 }

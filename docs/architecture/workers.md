@@ -298,6 +298,17 @@ One read returns at most 5000 lines and 1 MiB of line text (`sandbox.MaxLogLines
 Following is polling rather than a stream: the UI polls everything else, and a long-lived response would run into
 the server's 60 second write timeout.
 
+### Exec sessions
+
+An admin enters a worker's sandbox with `factory work exec` (#12). The server picks the sandbox of the cluster
+worker holding a running step of the item (a pod-registered worker is named after its sandbox), checks with
+`sandbox.Runtime.Status` that it runs and serves the item, records `exec_started`, and calls
+`sandbox.Runtime.Exec`, which uses the Kubernetes exec API (RBAC `pods/exec` create in the worker namespace) on the
+`worker` container. The CLI's side is a WebSocket on `GET /api/v1/work/{id}/exec` ([api.md](../api.md#exec-sessions));
+the upgrade clears the server's read and write timeouts for that connection. The session's context ends when the
+client goes away or after an hour, which cancels the exec stream, and `exec_ended` is written with the duration and
+exit code either way.
+
 ### What a worker sandbox receives
 
 The worker (`factory worker`, #11) runs as the container's command `factory worker`: the Job sets the arguments
