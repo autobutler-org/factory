@@ -8,6 +8,10 @@ Set your git `user.name` and `user.email` to match your GitHub profile. Every co
 Run `make setup` once, then `make help` to see the targets. [AGENTS.md](AGENTS.md) has the layout and the
 coding conventions; they apply to people and agents alike.
 
+To run the whole factory on your machine, with a fake code host and a fake agent, follow
+[docs/development.md](docs/development.md): `make dev/serve` and `make dev/worker` with no cluster, or `make dev/up`
+in a local kind cluster.
+
 ## The workflow
 
 1. Pick or open an issue. One issue becomes one pull request.
