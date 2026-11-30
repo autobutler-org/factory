@@ -31,6 +31,7 @@ jobs:
     outputs:
       go: ${{ steps.filter.outputs.go }}
       web: ${{ steps.filter.outputs.web }}
+      kind: ${{ steps.filter.outputs.kind }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: filter
@@ -193,4 +194,79 @@ jobs:
           path: |
             dev-serve.log
             dev-worker.log
+          if-no-files-found: ignore
+
+  # The whole factory in a kind cluster (docs/development.md), in fake mode:
+  # make dev/up, the documented curl, and the item in review with a pull
+  # request in fakegh. No Go setup: make dev/up needs only Docker, kind,
+  # kubectl and helm. On failure it uploads what a stuck item needs.
+  kind:
+    needs: changes
+    if: needs.changes.outputs.kind != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install kind, kubectl and helm at the Makefile's versions
+        run: |
+          version() { awk -v v="$1" '$1 == v && $2 == "?=" { print $3 }' Makefile; }
+          kind=$(version KIND_VERSION) kubectl=$(version KUBECTL_VERSION) helm=$(version HELM_VERSION)
+          bin="$HOME/.local/bin"
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/kubernetes-sigs/kind/releases/download/v$kind/kind-linux-amd64"
+          curl -fsSL "https://github.com/kubernetes-sigs/kind/releases/download/v$kind/kind-linux-amd64.sha256sum" | sha256sum -c -
+          install -m 0755 kind-linux-amd64 "$bin/kind"
+          curl -fsSLO "https://dl.k8s.io/release/v$kubectl/bin/linux/amd64/kubectl"
+          echo "$(curl -fsSL "https://dl.k8s.io/release/v$kubectl/bin/linux/amd64/kubectl.sha256")  kubectl" | sha256sum -c -
+          install -m 0755 kubectl "$bin/kubectl"
+          curl -fsSLO "https://get.helm.sh/helm-v$helm-linux-amd64.tar.gz"
+          echo "$(curl -fsSL "https://get.helm.sh/helm-v$helm-linux-amd64.tar.gz.sha256sum" | awk '{print $1}')  helm-v$helm-linux-amd64.tar.gz" | sha256sum -c -
+          tar -xzf "helm-v$helm-linux-amd64.tar.gz"
+          install -m 0755 linux-amd64/helm "$bin/helm"
+          echo "$bin" >> "$GITHUB_PATH"
+      - run: make dev/up
+      - name: Enqueue an item and wait for it to reach in_review
+        run: |
+          token=$(cat build/dev/kind/api-token)
+          curl -fsS -X POST http://127.0.0.1:8080/api/v1/work -H "Authorization: Bearer $token" \
+            -H 'Content-Type: application/json' \
+            -d '{"source": "dev", "external_id": "hello-1", "title": "add hello.txt", "repos": ["dev/hello"]}' | tee item.json
+          id=$(jq -r .item.id item.json)
+          for _ in $(seq 120); do
+            state=$(curl -fsS -H "Authorization: Bearer $token" "http://127.0.0.1:8080/api/v1/work/$id" | jq -r .state)
+            echo "$(date -u +%T) $state"
+            [[ $state == in_review || $state == failed || $state == blocked ]] && break
+            sleep 5
+          done
+          pulls=$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8081/repos/dev/hello/pulls | jq length)
+          echo "item $id is $state; fakegh has $pulls open pull request(s)"
+          [[ $state == in_review && $pulls == 1 ]]
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          mkdir -p diag
+          k() { kubectl --context kind-factory-dev "$@"; }
+          k get nodes,pods -A -o wide > diag/pods.txt 2>&1 || true
+          k get events -A --sort-by=.lastTimestamp > diag/events.txt 2>&1 || true
+          k -n factory logs deployment/factory --all-containers > diag/server.log 2>&1 || true
+          k -n factory logs deployment/fakegh > diag/fakegh.log 2>&1 || true
+          k -n factory describe pods > diag/factory-pods.txt 2>&1 || true
+          k -n factory-workers describe jobs,pods,resourcequota > diag/worker-jobs.txt 2>&1 || true
+          for pod in $(k -n factory-workers get pods -o name 2>/dev/null); do
+            k -n factory-workers logs "$pod" > "diag/worker-${pod#pod/}.log" 2>&1 || true
+          done
+          cp build/dev/kind/forward-*.log diag/ 2>/dev/null || true
+          if id=$(jq -r .item.id item.json 2>/dev/null) && [[ -n $id ]]; then
+            token=$(cat build/dev/kind/api-token)
+            for what in "" /events /graph /outputs /sandboxes; do
+              curl -sS -H "Authorization: Bearer $token" "http://127.0.0.1:8080/api/v1/work/$id$what" > "diag/item${what//\//-}.json" || true
+            done
+          fi
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kind-diagnostics
+          path: diag
           if-no-files-found: ignore

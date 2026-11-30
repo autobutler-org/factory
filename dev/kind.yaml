@@ -1,0 +1,19 @@
+# The local cluster `make dev/up` creates (docs/development.md): one control plane, which also runs the server,
+# Postgres and fakegh, and one worker node with the label and taint of the real worker pool, where the launcher's
+# Jobs run.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: factory-dev
+nodes:
+  - role: control-plane
+  - role: worker
+    labels:
+      factory.autobutler.org/workers: "true"
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          taints:
+            - key: factory.autobutler.org/workers
+              value: "true"
+              effect: NoSchedule

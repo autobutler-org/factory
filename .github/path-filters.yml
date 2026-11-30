@@ -23,3 +23,21 @@ go:
 web:
   - *ci
   - web/**
+# The kind job: the whole factory in a local cluster (make dev/up), so the chart,
+# the images, and the code that starts and runs worker Jobs.
+kind:
+  - *ci
+  - dev/**
+  - deploy/chart/**
+  - Dockerfile
+  - Dockerfile.worker
+  - Dockerfile.dev
+  - .dockerignore
+  - go.mod
+  - go.sum
+  - cmd/**
+  - internal/launcher/**
+  - internal/sandbox/**
+  - internal/worker/**
+  - internal/harness/**
+  - internal/codehost/**

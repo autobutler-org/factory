@@ -1,0 +1,47 @@
+# Development images for the kind loop (docs/development.md). They are built on the host by `make dev/up` and loaded
+# into the local cluster; none is ever pushed or released.
+#
+#   fakegh             cmd/fakegh, the fake GitHub API, App and git host, with git for http-backend
+#   worker-real-agent  the worker image (WORKER_IMAGE) pointed at fakegh in the cluster, with Claude Code as it is
+#   worker-fake        worker-real-agent with the fake agent first on PATH as `claude`
+#
+# The worker stages start from the released worker image's build (make build/image/worker) and change only the
+# environment and /opt/fakeagent, so a sandbox runs the same binary and tools as in production.
+
+# Go: keep in step with the go line of go.mod and Dockerfile.worker.
+# renovate: datasource=golang-version depName=go
+ARG GO_VERSION=1.27.4
+ARG WORKER_IMAGE=factory-worker:dev
+
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS build
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/fakegh ./cmd/fakegh \
+    && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/fakeagent ./cmd/fakeagent
+
+FROM debian:trixie-20261104-slim AS fakegh
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends git; \
+    rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/fakegh /usr/local/bin/fakegh
+# git wants a HOME; the root filesystem is read-only in the cluster and /tmp is an emptyDir.
+ENV HOME=/tmp
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/fakegh"]
+
+FROM ${WORKER_IMAGE} AS worker-real-agent
+# The worker reads its flags from FACTORY_<FLAG> (docs/cli.md), and the Job sets neither of these.
+ENV FACTORY_GIT_URL=http://fakegh.factory.svc.cluster.local:8080/git \
+    FACTORY_GITHUB_API_URL=http://fakegh.factory.svc.cluster.local:8080
+
+FROM worker-real-agent AS worker-fake
+# Owned by root, so a session cannot change the agent the worker runs.
+COPY --from=build /out/fakeagent /opt/fakeagent/bin/fakeagent
+COPY cmd/fakeagent/claude /opt/fakeagent/bin/claude
+ENV PATH=/opt/fakeagent/bin:$PATH

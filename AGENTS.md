@@ -35,7 +35,9 @@ sql/queries/        the SQL sqlc compiles into internal/db
 compose.yaml        the development Postgres, on loopback
 .factory/config.toml how the factory works on this repository: the gate is `make check`, a person approves and merges
 Dockerfile          the server image (distroless, non-root); Dockerfile.worker is the agent dev container
-deploy/chart/       the Helm chart; values-autobutler.yaml matches our cluster (docs/operations.md)
+Dockerfile.dev      development-only images for the kind loop: fakegh, and the worker with the fake agent; never released
+deploy/chart/       the Helm chart; values-autobutler.yaml matches our cluster (docs/operations.md), values-dev.yaml the kind cluster
+dev/                the kind loop: kind.sh (what the dev/* targets run), the kind config, namespaces and quota, fakegh's manifest
 web/                the web UI (React, Vite, TypeScript; Vitest, ESLint, Prettier), built into internal/server/public (#14)
 docs/               api.md, cli.md (CLI conventions and commands), config.md, development.md (the local loops), operations.md, decisions/ (numbered decision records), and architecture/ (work.md: states and rules; graph.md: the step graph and default template; workers.md: lease protocols, worker HTTP contract and the launcher; worker.md: what `factory worker` does per step kind; codehost.md: the code host and its tokens; credentials.md: every credential, who holds it, how it rotates)
 build/              build output (./build/factory); not source
@@ -73,6 +75,9 @@ comment so `make help` lists it.
 | `make build/image`, `make build/image/worker` | the server and worker images, with the version stamped in (needs Docker) |
 | `make dev/serve` | the no-cluster loop's server: compose Postgres, `fakegh`, and `factory serve` rebuilt on change (docs/development.md) |
 | `make dev/worker` | `factory worker` on the host against `make dev/serve`, with the fake agent |
+| `make dev/doctor` | checks Docker, kind, kubectl, helm, memory and ports for the kind loop; each failure prints its fix |
+| `make dev/up` | the whole factory in the kind cluster `factory-dev` (`MODE=fake`, `real-agent` or `real`); safe to repeat |
+| `make dev/reload`, `make dev/logs`, `make dev/down` | rebuild, load and restart; follow the server and newest worker Job; delete the cluster |
 
 - The Go version is pinned once, on the `go` line of `go.mod`. The Makefile reads it into `GOTOOLCHAIN`.
 - Dev tools (golangci-lint, gofumpt, gci, goimports, govulncheck, air) are `tool` directives in `go.mod` and

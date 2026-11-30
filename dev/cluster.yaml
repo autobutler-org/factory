@@ -1,0 +1,33 @@
+# What the real cluster has before the chart is installed (docs/operations.md, Prerequisites), for the kind cluster:
+# the two namespaces, both enforcing Pod Security `restricted`, and a ResourceQuota on the worker namespace sized
+# for launcher.maxSandboxes (2) times the worker resources in deploy/chart/values-dev.yaml.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: factory
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: factory-workers
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: workers
+  namespace: factory-workers
+spec:
+  hard:
+    pods: "2"
+    requests.cpu: 500m
+    requests.memory: 1Gi
+    requests.ephemeral-storage: 2Gi
+    limits.cpu: "4"
+    limits.memory: 4Gi
+    limits.ephemeral-storage: 8Gi
