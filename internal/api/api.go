@@ -2,8 +2,10 @@
 // routes under /api/v1, including read-only views of a work item's worker
 // sandboxes and their logs through Config.Sandboxes, and of the gate output
 // kept for a step, which the step's worker uploads (PUT, the one body
-// allowed past MaxBodyBytes). Every other path goes to Config.UI, the web UI, when
-// one is set. Handlers only decode the request, call the work service, and
+// allowed past MaxBodyBytes). POST /webhooks/{source} takes a delivery for one of
+// Config.Adapters, authenticated by its signature rather than the token, and
+// runs it through the guards and the work service (see webhook). Every other
+// path goes to Config.UI, the web UI, when one is set. Handlers only decode the request, call the work service, and
 // encode the result; they hold no SQL and no state rules.
 //
 // Every error has one shape, {"error": {"code", "message", "request_id", ...}},
@@ -21,6 +23,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -36,6 +39,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/autobutler-org/factory/internal/adapters"
 	"github.com/autobutler-org/factory/internal/codehost"
 	"github.com/autobutler-org/factory/internal/doctor"
 	"github.com/autobutler-org/factory/internal/lease"
@@ -86,6 +90,13 @@ type Config struct {
 	// read for the sandbox routes. Nil means the launcher is off, and those
 	// routes get 503.
 	Sandboxes sandbox.Runtime
+	// Adapters are the input adapters POST /webhooks/{source} serves, one
+	// per source. Their deliveries need no token: each adapter checks its
+	// source's signature.
+	Adapters []adapters.Adapter
+	// WebhookRate is how many deliveries a minute each source may send;
+	// zero means adapters.DefaultRate.
+	WebhookRate int
 }
 
 type ctxKey struct{}
@@ -94,12 +105,16 @@ var safeRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 // New returns the API's handler.
 func New(cfg Config) http.Handler {
-	h := handlers{cfg: cfg}
+	h := handlers{cfg: cfg, adapters: map[string]adapters.Adapter{}, limiter: adapters.NewLimiter(cmp.Or(cfg.WebhookRate, adapters.DefaultRate))}
+	for _, a := range cfg.Adapters {
+		h.adapters[a.Source()] = a
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /readyz", h.readyz)
+	mux.HandleFunc("POST /webhooks/{source}", h.webhook)
 	if cfg.UI != nil {
 		mux.Handle("/", cfg.UI)
 	} else {
@@ -163,7 +178,9 @@ func New(cfg Config) http.Handler {
 }
 
 type handlers struct {
-	cfg Config
+	cfg      Config
+	adapters map[string]adapters.Adapter
+	limiter  *adapters.Limiter
 }
 
 // observe assigns a request ID, limits the body, and writes an access log.

@@ -9,6 +9,18 @@ import (
 	"time"
 )
 
+type InboundEvent struct {
+	ID          int64           `json:"id"`
+	Source      string          `json:"source"`
+	DeliveryID  string          `json:"delivery_id"`
+	ReceivedAt  time.Time       `json:"received_at"`
+	Headers     json.RawMessage `json:"headers"`
+	Payload     []byte          `json:"payload"`
+	ProcessedAt *time.Time      `json:"processed_at"`
+	Result      *string         `json:"result"`
+	Error       string          `json:"error"`
+}
+
 type StepOutput struct {
 	StepID    string    `json:"step_id"`
 	Output    []byte    `json:"output"`

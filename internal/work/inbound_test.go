@@ -1,0 +1,84 @@
+package work_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/autobutler-org/factory/internal/work"
+)
+
+func TestReceiveDelivery(t *testing.T) {
+	ctx := context.Background()
+	svc, pool := newService(t)
+	d := work.Delivery{Source: "test", ID: "d1", Headers: map[string][]string{"X-Event": {"issues"}}, Payload: []byte(`{"a":1}`)}
+
+	fresh, err := svc.ReceiveDelivery(ctx, d)
+	if err != nil || !fresh {
+		t.Fatalf("first receive: fresh %v, err %v; want a fresh delivery", fresh, err)
+	}
+	// In flight: a second copy is a replay.
+	if fresh, err := svc.ReceiveDelivery(ctx, d); err != nil || fresh {
+		t.Fatalf("receive while in flight: fresh %v, err %v; want a replay", fresh, err)
+	}
+	if err := svc.FinishDelivery(ctx, "test", "d1", work.InboundApplied, ""); err != nil {
+		t.Fatal(err)
+	}
+	// A new service on the same database is a restarted server: still a replay.
+	if fresh, err := work.New(pool).ReceiveDelivery(ctx, d); err != nil || fresh {
+		t.Fatalf("receive after restart: fresh %v, err %v; want a replay", fresh, err)
+	}
+	// The same delivery ID from another source is another delivery.
+	if fresh, err := svc.ReceiveDelivery(ctx, work.Delivery{Source: "other", ID: "d1", Payload: []byte("{}")}); err != nil || !fresh {
+		t.Fatalf("other source: fresh %v, err %v; want fresh", fresh, err)
+	}
+
+	var result, reason string
+	var headers []byte
+	if err := pool.QueryRow(ctx, `SELECT result, error, headers FROM inbound_events WHERE source = 'test' AND delivery_id = 'd1'`).
+		Scan(&result, &reason, &headers); err != nil {
+		t.Fatal(err)
+	}
+	if result != work.InboundApplied || reason != "" || string(headers) != `{"X-Event": ["issues"]}` {
+		t.Errorf("stored row: result %q, error %q, headers %s", result, reason, headers)
+	}
+}
+
+func TestReceiveDeliveryRetriesAnError(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newService(t)
+	d := work.Delivery{Source: "test", ID: "d1", Payload: []byte("{}")}
+	for _, result := range []string{work.InboundError, work.InboundIgnored} {
+		if _, err := svc.ReceiveDelivery(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.FinishDelivery(ctx, "test", "d1", result, "why"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The error was taken back and then ignored: now it is a replay.
+	if fresh, err := svc.ReceiveDelivery(ctx, d); err != nil || fresh {
+		t.Fatalf("receive after ignored: fresh %v, err %v; want a replay", fresh, err)
+	}
+}
+
+func TestFinishDeliveryUnknown(t *testing.T) {
+	svc, _ := newService(t)
+	err := svc.FinishDelivery(context.Background(), "test", "nope", work.InboundApplied, "")
+	if !errors.Is(err, work.ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestGetBySource(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newService(t)
+	item := mustCreate(t, svc, work.NewItem{Source: "test", ExternalID: "o/r#1", Title: "one"})
+	got, err := svc.GetBySource(ctx, "test", "o/r#1")
+	if err != nil || got.ID != item.ID {
+		t.Fatalf("GetBySource = %v, %v; want %s", got.ID, err, item.ID)
+	}
+	if _, err := svc.GetBySource(ctx, "test", "o/r#2"); !errors.Is(err, work.ErrNotFound) {
+		t.Fatalf("missing item: err = %v, want ErrNotFound", err)
+	}
+}

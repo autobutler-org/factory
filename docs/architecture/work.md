@@ -12,6 +12,7 @@ A work item is one unit of work the factory tracks: an issue from a tracker, or 
 | `work_events` | Append-only history: who (`actor_kind`, `actor_id`) did what (`type`) and when (`at`), with `from_state`, `to_state` and a JSON `payload`. A trigger rejects every `UPDATE` and `DELETE`. |
 | `work_dependencies` | `work_item_id` is blocked by `blocked_by_id`. |
 | `work_outputs` | The pull requests and commits an item produced, one row each, possibly across several repositories. |
+| `inbound_events` | Each webhook delivery an input adapter received (#7): `source` and `delivery_id` (unique together), `received_at`, `headers`, `payload`, and once it is done `processed_at`, `result` (`applied`, `ignored`, `rejected` or `error`) and `error`, why it did not simply apply. It is the replay memory, so a delivery sent twice is applied once across restarts and replicas; see [api.md](../api.md#webhooks). |
 | `work_graphs`, `work_steps`, `work_step_edges` | The plan of the work as a graph of steps; see [graph.md](graph.md). |
 
 `state` is checked by the database as well as by Go. `(source, external_id)` is unique; both are null for work
