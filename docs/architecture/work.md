@@ -8,10 +8,13 @@ A work item is one unit of work the factory tracks: an issue from a tracker, or 
 
 | Table | What it holds |
 | --- | --- |
-| `work_items` | The item: its identity (`id`, and `source` plus `external_id` when it lives in a tracker), `title`, `body`, `repos` (an array of opaque repository names), `state`, `stage`, `state_reason`, `priority` (higher first), `attempts`, and `outputs_done`. |
+| `work_items` | The item: its identity (`id`, and `source` plus `external_id` when it lives in a tracker), `title`, `body`, `repos` (an array of opaque repository names), `state`, `stage`, `state_reason`, `priority` (higher first), `attempts`, `outputs_done`, `kind` (`feature`, `fix` or `chore`; default `feature`) and, for a fix, `fixes_output_id`, the output it repairs. |
 | `work_events` | Append-only history: who (`actor_kind`, `actor_id`) did what (`type`) and when (`at`), with `from_state`, `to_state` and a JSON `payload`. A trigger rejects every `UPDATE` and `DELETE`. |
 | `work_dependencies` | `work_item_id` is blocked by `blocked_by_id`. |
-| `work_outputs` | The pull requests and commits an item produced, one row each, possibly across several repositories. |
+| `work_outputs` | The pull requests and commits an item produced, one row each, possibly across several repositories, with `first_commit_at` (given by the recorder, or when the output was first recorded) and `merged_at` (when it was first seen merged). |
+| `deployments` | Production deployments of a repository (#23): `repo`, `environment`, `sha`, `status` (`success` or `failure`), `started_at`, `finished_at`, `source` and `external_id` (unique together), `external_url`. See [dora.md](../dora.md). |
+| `output_deployments` | Which deployment shipped each output: the first successful production deployment of its repository that finished at or after the output merged. |
+| `change_failures` | Changes that failed in production: `repo`, the `deployment_id` blamed, `detected_at`, `resolved_at` and `resolved_by_deployment_id`, `fix_work_item_id`, `source` and `external_id` (unique together), `note`. |
 | `inbound_events` | Each webhook delivery an input adapter received (#7), and each call to the API input adapter (#18, source `api`): `source` and `delivery_id` (unique together), `received_at`, `headers`, `payload`, `actor` (the API caller; empty for a webhook), and once it is done `processed_at`, `result` (`applied`, `ignored`, `rejected` or `error`) and `error`, why it did not simply apply. It is the replay memory, so a delivery sent twice is applied once across restarts and replicas; see [api.md](../api.md#webhooks). |
 | `work_graphs`, `work_steps`, `work_step_edges` | The plan of the work as a graph of steps; see [graph.md](graph.md). |
 

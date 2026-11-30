@@ -15,9 +15,10 @@ cmd/factory/        the binary: the command table (commands.go) that dispatch an
 internal/           business logic, one package per concern; no package needs HTTP or CLI context
 internal/db/        pgx pool, embedded golang-migrate migrations (migrations/), sqlc output (generated)
 internal/db/dbtest/ NewDB(t): a Postgres schema per test with the real migrations applied
-internal/work/      the work item service and state machine, step graphs, step leases and gate outputs; the only code that changes state
+internal/work/      the work item service and state machine, step graphs, step leases, gate outputs, and deployments and change failures; the only code that changes state
 internal/lease/     lease protocol rules (policy, claimant check, retry or give up); no SQL
 internal/plan/      the pure planner: work item to step graph, and which step may run next; no SQL
+internal/dora/      the pure delivery metrics (#23): DORA's four, lead time segments and rework over rows; no SQL
 internal/api/       the HTTP API handlers and middleware (docs/api.md); no SQL, no state rules
 internal/adapters/  the input adapter framework (#7): the Adapter interface, the Change vocabulary, Apply (through internal/work) and the webhook rate limit; no SQL, no source's payloads
 internal/adapters/github/ the GitHub adapter: X-Hub-Signature-256, and issues, dependency, pull request and review events to Changes; recorded payloads in testdata/
@@ -43,7 +44,7 @@ deploy/chart/       the Helm chart; values-autobutler.yaml matches our cluster (
 deploy/observability/ Grafana dashboards and Prometheus alert rules; its test checks them against docs/observability.md
 dev/                the kind loop: kind.sh (what the dev/* targets run), the kind config, namespaces and quota, fakegh's manifest
 web/                the web UI (React, Vite, TypeScript; Vitest, ESLint, Prettier), built into internal/server/public (#14)
-docs/               adapters.md (input adapters, the GitHub webhook, writing a new adapter), api.md, cli.md (CLI conventions and commands), config.md, development.md (the local loops), operations.md, observability.md (the metric catalog), decisions/ (numbered decision records), and architecture/ (work.md: states and rules; graph.md: the step graph and default template; workers.md: lease protocols, worker HTTP contract and the launcher; worker.md: what `factory worker` does per step kind; codehost.md: the code host and its tokens; credentials.md: every credential, who holds it, how it rotates)
+docs/               adapters.md (input adapters, the GitHub webhook, writing a new adapter), api.md, cli.md (CLI conventions and commands), config.md, development.md (the local loops), dora.md (delivery metrics), operations.md, observability.md (the metric catalog), decisions/ (numbered decision records), and architecture/ (work.md: states and rules; graph.md: the step graph and default template; workers.md: lease protocols, worker HTTP contract and the launcher; worker.md: what `factory worker` does per step kind; codehost.md: the code host and its tokens; credentials.md: every credential, who holds it, how it rotates)
 build/              build output (./build/factory); not source
 .claude/skills/     interface design skills vendored from schmeide/template (MIT; LICENSE and UPSTREAM_COMMIT inside)
 .github/workflows/  ci.yml (build, race tests, test-db and e2e on Postgres, web), check.yml (make check/go,

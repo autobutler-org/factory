@@ -42,7 +42,7 @@ func (q *Queries) BindWorkerCredential(ctx context.Context, arg BindWorkerCreden
 }
 
 const delayAvailability = `-- name: DelayAvailability :one
-UPDATE work_items SET available_at = now() + make_interval(secs => $1::float8) WHERE id = $2 RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires
+UPDATE work_items SET available_at = now() + make_interval(secs => $1::float8) WHERE id = $2 RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id
 `
 
 type DelayAvailabilityParams struct {
@@ -77,6 +77,8 @@ func (q *Queries) DelayAvailability(ctx context.Context, arg DelayAvailabilityPa
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }
@@ -163,7 +165,7 @@ func (q *Queries) GetWorker(ctx context.Context, id string) (Worker, error) {
 }
 
 const incrementAttempts = `-- name: IncrementAttempts :one
-UPDATE work_items SET attempts = attempts + 1, updated_at = now() WHERE id = $1 RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires
+UPDATE work_items SET attempts = attempts + 1, updated_at = now() WHERE id = $1 RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id
 `
 
 func (q *Queries) IncrementAttempts(ctx context.Context, id string) (WorkItem, error) {
@@ -193,6 +195,8 @@ func (q *Queries) IncrementAttempts(ctx context.Context, id string) (WorkItem, e
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }
@@ -424,7 +428,7 @@ UPDATE work_items
 SET claimed_by = $1, claimed_at = now(), stage_reported_at = now(),
     lease_expires_at = now() + make_interval(secs => $2::float8)
 WHERE id = $3
-RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires
+RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id
 `
 
 type SetClaimParams struct {
@@ -460,12 +464,14 @@ func (q *Queries) SetClaim(ctx context.Context, arg SetClaimParams) (WorkItem, e
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }
 
 const setStage = `-- name: SetStage :one
-UPDATE work_items SET stage = $1, stage_reported_at = now(), updated_at = now() WHERE id = $2 RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires
+UPDATE work_items SET stage = $1, stage_reported_at = now(), updated_at = now() WHERE id = $2 RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id
 `
 
 type SetStageParams struct {
@@ -500,6 +506,8 @@ func (q *Queries) SetStage(ctx context.Context, arg SetStageParams) (WorkItem, e
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }

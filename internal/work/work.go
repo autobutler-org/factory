@@ -34,10 +34,16 @@
 // catches a delivery sent again (ReceiveDelivery), records how it ended
 // (FinishDelivery), and finds an item by its tracker ID (GetBySource) or by a
 // pull request it recorded (PullItem). TakeDelivery takes a stored delivery
-// back to apply it again.
+// back to apply it again. For the delivery metrics (#23) it records
+// production deployments (RecordDeployment), attributing merged outputs to
+// them and resolving the change failures they recover, and change failures
+// (RecordChangeFailure, and a fix item that names an output); Metrics reads a
+// repository's rows and hands them to internal/dora, which does the
+// arithmetic.
 package work
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -215,6 +221,11 @@ type NewItem struct {
 	// Requires lists the capabilities (harnesses or labels) a worker needs
 	// to be handed this item.
 	Requires []string
+	// Kind is feature (the default), fix or chore. A fix may name the
+	// output it repairs in FixesOutputID, which records a change failure
+	// against the deployment that shipped it (docs/dora.md).
+	Kind          string
+	FixesOutputID *int64
 }
 
 // UpsertResult is the item an Upsert left behind and what it did.
@@ -242,6 +253,10 @@ func (in NewItem) validate() error {
 		return fmt.Errorf("%w: repos must not contain an empty string", ErrInvalid)
 	case slices.Contains(in.Requires, ""):
 		return fmt.Errorf("%w: requires must not contain an empty string", ErrInvalid)
+	case in.Kind != "" && in.Kind != KindFeature && in.Kind != KindFix && in.Kind != KindChore:
+		return fmt.Errorf("%w: kind must be feature, fix or chore, not %q", ErrInvalid, in.Kind)
+	case in.FixesOutputID != nil && in.Kind != KindFix:
+		return fmt.Errorf("%w: fixes_output_id needs kind fix", ErrInvalid)
 	}
 	return nil
 }
@@ -265,6 +280,7 @@ func (s *Service) Upsert(ctx context.Context, in NewItem, actor Actor) (UpsertRe
 	if requires == nil {
 		requires = []string{}
 	}
+	kind := cmp.Or(in.Kind, KindFeature)
 	key := nilIfEmpty(in.IdempotencyKey)
 	if in.Source != "" {
 		key = nil // the external identity already dedupes
@@ -279,14 +295,23 @@ func (s *Service) Upsert(ctx context.Context, in NewItem, actor Actor) (UpsertRe
 			}
 			blockedBy = append(blockedBy, id)
 		}
+		if in.FixesOutputID != nil {
+			if _, err := q.GetOutput(ctx, *in.FixesOutputID); err != nil {
+				return fmt.Errorf("%w: fixes_output_id: %w", ErrInvalid, notFound(err, fmt.Sprintf("output %d", *in.FixesOutputID)))
+			}
+		}
 		item, err := q.InsertItem(ctx, db.InsertItemParams{
 			Source: nilIfEmpty(in.Source), ExternalID: nilIfEmpty(in.ExternalID), ExternalUrl: nilIfEmpty(in.ExternalURL),
 			Title: in.Title, Body: in.Body, Repos: repos, State: state, Priority: in.Priority, IdempotencyKey: key, Requires: requires,
+			Kind: kind, FixesOutputID: in.FixesOutputID,
 		})
 		switch {
 		case err == nil:
 			res = UpsertResult{Item: item, Created: true, Changed: true}
 			if _, err := writeEvent(ctx, q, item.ID, actor, EventCreated, "", state, map[string]any{"title": in.Title}); err != nil {
+				return err
+			}
+			if err := recordFix(ctx, q, item); err != nil {
 				return err
 			}
 		case !errors.Is(err, pgx.ErrNoRows):
@@ -559,14 +584,17 @@ func (s *Service) Events(ctx context.Context, id string) ([]db.WorkEvent, error)
 }
 
 // OutputInput is a pull request or commit a work item produced. A commit is
-// merged from the start; its Status is ignored.
+// merged from the start; its Status is ignored. FirstCommitAt, when known,
+// is when its first commit was made, which starts its lead time; without
+// it the output's first commit is taken to be when it was first recorded.
 type OutputInput struct {
-	Repo   string `json:"repo"`
-	Kind   string `json:"kind"`
-	Branch string `json:"branch"`
-	URL    string `json:"url"`
-	SHA    string `json:"sha"`
-	Status string `json:"status"`
+	Repo          string     `json:"repo"`
+	Kind          string     `json:"kind"`
+	Branch        string     `json:"branch"`
+	URL           string     `json:"url"`
+	SHA           string     `json:"sha"`
+	Status        string     `json:"status"`
+	FirstCommitAt *time.Time `json:"first_commit_at,omitempty"`
 }
 
 func (o OutputInput) validate() error {
@@ -672,9 +700,9 @@ func recordOutput(ctx context.Context, q *db.Queries, item db.WorkItem, o Output
 	var out db.WorkOutput
 	var err error
 	if o.Kind == KindPullRequest {
-		out, err = q.UpsertPullRequest(ctx, db.UpsertPullRequestParams{WorkItemID: item.ID, Repo: o.Repo, Branch: o.Branch, Url: o.URL, Sha: o.SHA, Status: o.Status})
+		out, err = q.UpsertPullRequest(ctx, db.UpsertPullRequestParams{WorkItemID: item.ID, Repo: o.Repo, Branch: o.Branch, Url: o.URL, Sha: o.SHA, Status: o.Status, FirstCommitAt: o.FirstCommitAt})
 	} else {
-		out, err = q.UpsertCommit(ctx, db.UpsertCommitParams{WorkItemID: item.ID, Repo: o.Repo, Branch: o.Branch, Url: o.URL, Sha: o.SHA})
+		out, err = q.UpsertCommit(ctx, db.UpsertCommitParams{WorkItemID: item.ID, Repo: o.Repo, Branch: o.Branch, Url: o.URL, Sha: o.SHA, FirstCommitAt: o.FirstCommitAt})
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return db.WorkOutput{}, ErrOutputConflict

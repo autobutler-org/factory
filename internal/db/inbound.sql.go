@@ -48,7 +48,7 @@ func (q *Queries) FinishInbound(ctx context.Context, arg FinishInboundParams) (I
 }
 
 const getPullRequestItem = `-- name: GetPullRequestItem :one
-SELECT i.id, i.source, i.external_id, i.external_url, i.title, i.body, i.repos, i.state, i.stage, i.state_reason, i.priority, i.attempts, i.outputs_done, i.created_at, i.updated_at, i.state_changed_at, i.idempotency_key, i.claimed_by, i.claimed_at, i.lease_expires_at, i.stage_reported_at, i.available_at, i.requires FROM work_items i
+SELECT i.id, i.source, i.external_id, i.external_url, i.title, i.body, i.repos, i.state, i.stage, i.state_reason, i.priority, i.attempts, i.outputs_done, i.created_at, i.updated_at, i.state_changed_at, i.idempotency_key, i.claimed_by, i.claimed_at, i.lease_expires_at, i.stage_reported_at, i.available_at, i.requires, i.kind, i.fixes_output_id FROM work_items i
 JOIN work_outputs o ON o.work_item_id = i.id
 WHERE o.kind = 'pull_request' AND o.repo = $1 AND o.url = $2
 `
@@ -86,6 +86,8 @@ func (q *Queries) GetPullRequestItem(ctx context.Context, arg GetPullRequestItem
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }

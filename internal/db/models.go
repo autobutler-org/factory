@@ -9,6 +9,34 @@ import (
 	"time"
 )
 
+type ChangeFailure struct {
+	ID                     int64      `json:"id"`
+	Repo                   string     `json:"repo"`
+	DeploymentID           *int64     `json:"deployment_id"`
+	DetectedAt             time.Time  `json:"detected_at"`
+	ResolvedAt             *time.Time `json:"resolved_at"`
+	ResolvedByDeploymentID *int64     `json:"resolved_by_deployment_id"`
+	FixWorkItemID          *string    `json:"fix_work_item_id"`
+	Source                 string     `json:"source"`
+	ExternalID             string     `json:"external_id"`
+	Note                   string     `json:"note"`
+	CreatedAt              time.Time  `json:"created_at"`
+}
+
+type Deployment struct {
+	ID          int64      `json:"id"`
+	Repo        string     `json:"repo"`
+	Environment string     `json:"environment"`
+	Sha         string     `json:"sha"`
+	Status      string     `json:"status"`
+	StartedAt   *time.Time `json:"started_at"`
+	FinishedAt  time.Time  `json:"finished_at"`
+	Source      string     `json:"source"`
+	ExternalID  string     `json:"external_id"`
+	ExternalUrl string     `json:"external_url"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
 type InboundEvent struct {
 	ID          int64           `json:"id"`
 	Source      string          `json:"source"`
@@ -20,6 +48,11 @@ type InboundEvent struct {
 	Result      *string         `json:"result"`
 	Error       string          `json:"error"`
 	Actor       string          `json:"actor"`
+}
+
+type OutputDeployment struct {
+	OutputID     int64 `json:"output_id"`
+	DeploymentID int64 `json:"deployment_id"`
 }
 
 type StepOutput struct {
@@ -80,19 +113,23 @@ type WorkItem struct {
 	StageReportedAt *time.Time `json:"stage_reported_at"`
 	AvailableAt     time.Time  `json:"available_at"`
 	Requires        []string   `json:"requires"`
+	Kind            string     `json:"kind"`
+	FixesOutputID   *int64     `json:"fixes_output_id"`
 }
 
 type WorkOutput struct {
-	ID         int64     `json:"id"`
-	WorkItemID string    `json:"work_item_id"`
-	Repo       string    `json:"repo"`
-	Kind       string    `json:"kind"`
-	Branch     string    `json:"branch"`
-	Url        string    `json:"url"`
-	Sha        string    `json:"sha"`
-	Status     string    `json:"status"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID            int64      `json:"id"`
+	WorkItemID    string     `json:"work_item_id"`
+	Repo          string     `json:"repo"`
+	Kind          string     `json:"kind"`
+	Branch        string     `json:"branch"`
+	Url           string     `json:"url"`
+	Sha           string     `json:"sha"`
+	Status        string     `json:"status"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+	FirstCommitAt time.Time  `json:"first_commit_at"`
+	MergedAt      *time.Time `json:"merged_at"`
 }
 
 type WorkStep struct {
