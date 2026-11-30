@@ -42,6 +42,8 @@ export const failedItem = {
     created_at: "2026-11-20T09:59:00Z",
     updated_at: "2026-11-20T10:05:00Z",
     state_changed_at: "2026-11-20T10:05:00Z",
+    // Not completed: its pull request is still open.
+    allowed_transitions: ["ready", "wont_fix"],
   },
   events: {
     events: [

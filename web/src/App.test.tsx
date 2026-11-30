@@ -99,6 +99,11 @@ test("a navigation titles the page and moves focus to its heading", async () => 
   const heading = await screen.findByRole("heading", { level: 1, name: "Workers" });
   expect(heading).toHaveFocus();
   expect(document.title).toBe("Workers · factory");
+
+  await userEvent.click(screen.getByRole("link", { name: "New work item" }));
+  expect(window.location.pathname).toBe("/new");
+  expect(await screen.findByRole("heading", { level: 1, name: "New work item" })).toHaveFocus();
+  expect(document.title).toBe("New work item · factory");
 });
 
 test("the token prompt describes the field, and marks it invalid once refused", async () => {

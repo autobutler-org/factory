@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { getter } from "./api";
+import { getter, poster } from "./api";
 import { ApiContext, POLL_MS } from "./poll";
 import { mockAPI, renderWithAPI, Reply } from "./testing";
 import { Workers } from "./Workers";
@@ -59,7 +59,9 @@ test("a failed refresh keeps the data and says it is stale", async () => {
 test("paused updates stop polling and say so", async () => {
   const fetch = mockAPI({ "/workers": workers });
   const ui = (paused: boolean) => (
-    <ApiContext.Provider value={{ get: getter("t0ken"), refused: () => {}, paused }}>
+    <ApiContext.Provider
+      value={{ get: getter("t0ken"), post: poster("t0ken"), refused: () => {}, paused }}
+    >
       <Workers />
     </ApiContext.Provider>
   );

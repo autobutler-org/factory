@@ -449,6 +449,59 @@ func (s *Service) Transition(ctx context.Context, id, to, reason string, actor A
 	return item, err
 }
 
+// guard checks the rules beyond the state table: no start while a dependency
+// is unfinished, and no completion without a merged output or with an open one.
+func guard(ctx context.Context, q *db.Queries, item db.WorkItem, to string) error {
+	if item.State == Ready && to == InProgress {
+		n, err := q.CountUnfinishedDependencies(ctx, item.ID)
+		if err != nil {
+			return fmt.Errorf("count dependencies: %w", err)
+		}
+		if n > 0 {
+			return fmt.Errorf("%d unfinished: %w", n, ErrUnfinishedDependencies)
+		}
+	}
+	if to == Completed {
+		counts, err := q.CountOutputs(ctx, item.ID)
+		if err != nil {
+			return fmt.Errorf("count outputs: %w", err)
+		}
+		if counts.Open > 0 || counts.Merged == 0 {
+			return fmt.Errorf("%d open, %d merged: %w", counts.Open, counts.Merged, ErrOutputsPending)
+		}
+	}
+	return nil
+}
+
+// Detail is an item with the states Transition would move it to now.
+type Detail struct {
+	db.WorkItem
+	AllowedTransitions []string `json:"allowed_transitions"`
+}
+
+// Detail returns one item and the moves Transition would accept now: the
+// state table less what guard refuses. It reads without a lock, so a move
+// made meanwhile can still make Transition refuse one of them.
+func (s *Service) Detail(ctx context.Context, id string) (Detail, error) {
+	q := db.New(s.pool)
+	item, err := q.GetItem(ctx, id)
+	if err != nil {
+		return Detail{}, notFound(err, "work item "+id)
+	}
+	allowed := []string{}
+	for _, to := range AllowedTargets(item.State) {
+		err := guard(ctx, q, item, to)
+		if errors.Is(err, ErrUnfinishedDependencies) || errors.Is(err, ErrOutputsPending) {
+			continue
+		}
+		if err != nil {
+			return Detail{}, err
+		}
+		allowed = append(allowed, to)
+	}
+	return Detail{WorkItem: item, AllowedTransitions: allowed}, nil
+}
+
 // transition is the one place an item's state is written. The caller holds
 // the row lock on item.
 func transition(ctx context.Context, q *db.Queries, item db.WorkItem, to, reason string, actor Actor, eventType string, payload map[string]any) (db.WorkItem, error) {
@@ -456,23 +509,8 @@ func transition(ctx context.Context, q *db.Queries, item db.WorkItem, to, reason
 	if !slices.Contains(allowed, to) {
 		return db.WorkItem{}, &TransitionError{From: item.State, To: to, Allowed: allowed}
 	}
-	if item.State == Ready && to == InProgress {
-		n, err := q.CountUnfinishedDependencies(ctx, item.ID)
-		if err != nil {
-			return db.WorkItem{}, fmt.Errorf("count dependencies: %w", err)
-		}
-		if n > 0 {
-			return db.WorkItem{}, fmt.Errorf("%d unfinished: %w", n, ErrUnfinishedDependencies)
-		}
-	}
-	if to == Completed {
-		counts, err := q.CountOutputs(ctx, item.ID)
-		if err != nil {
-			return db.WorkItem{}, fmt.Errorf("count outputs: %w", err)
-		}
-		if counts.Open > 0 || counts.Merged == 0 {
-			return db.WorkItem{}, fmt.Errorf("%d open, %d merged: %w", counts.Open, counts.Merged, ErrOutputsPending)
-		}
+	if err := guard(ctx, q, item, to); err != nil {
+		return db.WorkItem{}, err
 	}
 	// Work that starts again may produce more, so it is no longer done.
 	outputsDone := item.OutputsDone && to != Design && to != Ready && to != InProgress

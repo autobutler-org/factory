@@ -521,3 +521,48 @@ func TestUpsertWithBlockedBy(t *testing.T) {
 		t.Fatalf("%d items; the failed upsert must create nothing", len(items))
 	}
 }
+
+func TestAllowedTransitions(t *testing.T) {
+	ctx := context.Background()
+	svc, pool := newService(t)
+
+	// The state table, less a completion the outputs do not allow.
+	bare := mustCreate(t, svc, work.NewItem{Title: "no outputs"})
+	forceState(t, pool, bare.ID, work.Failed)
+	got, err := svc.Detail(ctx, bare.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != bare.ID || got.State != work.Failed {
+		t.Errorf("detail is item %s in %s, want %s in failed", got.ID, got.State, bare.ID)
+	}
+	if want := []string{work.Ready, work.WontFix}; !slices.Equal(got.AllowedTransitions, want) {
+		t.Errorf("failed with no outputs may move to %v, want %v", got.AllowedTransitions, want)
+	}
+	if _, err := svc.RecordOutput(ctx, bare.ID, work.OutputInput{Repo: "o/a", Kind: work.KindCommit, SHA: "abc"}, user); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := svc.Detail(ctx, bare.ID); !slices.Equal(got.AllowedTransitions, work.AllowedTargets(work.Failed)) {
+		t.Errorf("failed with a merged output may move to %v, want %v", got.AllowedTransitions, work.AllowedTargets(work.Failed))
+	}
+
+	// Less a start while a dependency is unfinished.
+	dep := mustCreate(t, svc, work.NewItem{Title: "dependency"})
+	item := mustCreate(t, svc, work.NewItem{Title: "dependent"})
+	if err := svc.AddDependency(ctx, item.ID, dep.ID, user); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := svc.Detail(ctx, item.ID); slices.Contains(got.AllowedTransitions, work.InProgress) {
+		t.Errorf("ready with an unfinished dependency may move to %v, want no in_progress", got.AllowedTransitions)
+	}
+	if _, err := svc.Transition(ctx, dep.ID, work.WontFix, "", user); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := svc.Detail(ctx, item.ID); !slices.Equal(got.AllowedTransitions, work.AllowedTargets(work.Ready)) {
+		t.Errorf("ready with finished dependencies may move to %v, want %v", got.AllowedTransitions, work.AllowedTargets(work.Ready))
+	}
+
+	if _, err := svc.Detail(ctx, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, work.ErrNotFound) {
+		t.Errorf("unknown item: %v, want ErrNotFound", err)
+	}
+}

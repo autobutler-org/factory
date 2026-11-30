@@ -71,8 +71,10 @@ func (h handlers) listWork(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
 }
 
+// getWork is GET /api/v1/work/{id}: the item and the moves it may make now,
+// so a client offers only those.
 func (h handlers) getWork(w http.ResponseWriter, r *http.Request) {
-	item, err := h.cfg.Work.Get(r.Context(), r.PathValue("id"))
+	item, err := h.cfg.Work.Detail(r.Context(), r.PathValue("id"))
 	if err != nil {
 		h.fail(w, r, err)
 		return

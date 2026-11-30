@@ -68,6 +68,11 @@ stateDiagram-v2
 Any move not in the diagram is refused with `ErrIllegalTransition`. The error is a `*TransitionError` that names
 the current state and the states the item may move to, which the API returns with its 409.
 
+`Detail` returns an item with the moves `Transition` would accept now: the diagram's, less those the dependency and
+completion rules below refuse. Both use the same check, so `GET /api/v1/work/{id}` (`allowed_transitions`) and the
+buttons the web UI offers never drift from the rules. A person moves an item back to `ready` to release it from
+whoever holds it (the claim is dropped) or to re-queue work that stopped.
+
 ## Creating and refreshing items
 
 `Upsert` creates an item in `design` or `ready` (default `ready`). When an item with the same

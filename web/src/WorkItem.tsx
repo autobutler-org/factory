@@ -1,4 +1,12 @@
-import { ApiError, type Get, type Graph, type Output, type WorkEvent, type WorkItem } from "./api";
+import { Move } from "./Actions";
+import {
+  ApiError,
+  type Get,
+  type Graph,
+  type Output,
+  type WorkEvent,
+  type WorkItemDetail,
+} from "./api";
 import { Block, label, State, Status, Time } from "./format";
 import { Sandboxes } from "./Logs";
 import { Link, useTitle } from "./nav";
@@ -8,7 +16,7 @@ import { stepOutputPath } from "./StepOutput";
 async function load(id: string, get: Get, signal: AbortSignal) {
   const base = `/work/${encodeURIComponent(id)}`;
   const [item, events, outputs, graph] = await Promise.all([
-    get<WorkItem>(base, signal),
+    get<WorkItemDetail>(base, signal),
     get<{ events: WorkEvent[] }>(`${base}/events`, signal),
     get<{ outputs: Output[] }>(`${base}/outputs`, signal),
     // 404 until the item is planned.
@@ -93,6 +101,8 @@ export function WorkItemPage({ id }: { id: string }) {
           <code>{item.id}</code>
         </dd>
       </dl>
+
+      <Move item={item} refresh={poll.refresh} />
 
       <section aria-labelledby="body">
         <h2 id="body">Body</h2>

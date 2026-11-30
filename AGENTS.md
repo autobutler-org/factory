@@ -176,6 +176,12 @@ Patterns new UI in `web/` reuses rather than rebuilds:
   peeking, so what follows it stays in view.
 - **Preformatted text** that can be long (reasons, logs, JSON) goes in `<Block label=...>`, a named scrolling
   region that is a tab stop only while its text overflows, so a keyboard can scroll it.
+- **Actions** (`web/src/Actions.tsx`) POST through `ApiContext`'s `post`, then call the page's `usePoll` `refresh`.
+  The choices offered come from the API (`allowed_transitions`), never from rules copied into the UI. Each action
+  is pending (`aria-disabled`, a second press sends nothing), then says its result in a status region or its
+  failure in an alert region: the server's message, or that the server could not be reached; a 409 also refreshes,
+  and a 401 calls `refused`. What was entered is kept on failure. A create sends an `Idempotency-Key` kept until it
+  succeeds, so sending again does not duplicate.
 - **Following a log** (`web/src/Logs.tsx`) polls through `usePoll` with the API's cursor, keeps a bounded window
   (`MAX_LINES`), and pauses through `ApiContext`, so the global Pause updates also pauses it. It keeps the reader's
   scroll position unless they are at the end.
