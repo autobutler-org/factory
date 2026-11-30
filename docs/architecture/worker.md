@@ -49,7 +49,10 @@ is run again with the same backoff as registration, for up to two minutes, befor
 says `the network was not ready` and is retryable, so a slow network start does not fail the item.
 
 Every step has the repository in `params.repo`. A sandbox step works in `<work-dir>/<sandbox key>/`: a bare clone in
-`repo.git` and a worktree in `tree`. Two rules hold for every kind:
+`repo.git` and a worktree in `tree`. An item that names several repositories has one independent chain per repository,
+each with its own sandbox key, checkout, `.factory/config.toml`, gate and pull request; `open_pr` lists the pull
+requests the item already has in the new one's body. `TestE2ETwoRepositoriesOpenTwoPullRequests` covers this end to
+end. Two rules hold for every kind:
 
 - **Resume from the claim, not the disk.** The `workspace` result in `results` names the branch and base. When the
   worktree is missing (a fresh Job), the step re-creates it from the pushed branch before doing its own work. An
@@ -262,9 +265,6 @@ factory release, from that release's base tag, and roll them out with the server
 
 ## Not yet
 
-- More than one repository per item end to end. Each repository's chain is independent and gets its own sandbox key,
-  checkout, config, gate and pull request, and `open_pr` lists sibling pull requests, but no end-to-end test covers
-  two repositories yet.
 - Running a failed gate on the untouched base before spending fix rounds, to tell a gate the change broke from one
   that fails in the sandbox anyway (a missing tool, no network to a host). It costs a full gate run (about 30 minutes
   for quark cold) on every first failure; until the two cases are seen to differ often, the fix rounds run and the
