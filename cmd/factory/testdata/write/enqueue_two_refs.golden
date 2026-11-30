@@ -1,0 +1,6 @@
+$ factory work enqueue https://github.com/o/r/issues/1 https://github.com/o/r/issues/2
+exit 2
+--- stdout
+--- stderr
+factory work enqueue: unexpected argument "https://github.com/o/r/issues/2"
+Run 'factory work enqueue --help' for usage.

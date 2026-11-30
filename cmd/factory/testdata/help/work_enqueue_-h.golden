@@ -1,12 +1,17 @@
 $ factory work enqueue -h
 exit 0
 --- stdout
-usage: factory work enqueue [flags]
+usage: factory work enqueue [flags] [<url>]
 
 Enqueue one work item by value: --title and the other flags, or --file with
 the JSON body POST /api/v1/work takes (docs/api.md). Enqueueing an item that
 exists, by --source and --external-id or by --idempotency-key, returns it and
 creates nothing.
+
+With <url>, enqueue by reference: the server reads the item's title, body,
+repository and URL from its tracker, such as
+https://github.com/OWNER/REPO/issues/NUMBER. --state, --priority,
+--blocked-by and --requires still apply.
 
 --from-file enqueues a batch: one such JSON item per line, sent 100 to a
 request (POST /api/v1/work:batch). Each line is enqueued or refused on its

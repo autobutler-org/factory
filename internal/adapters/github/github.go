@@ -8,12 +8,14 @@
 // issues stay out; deliveries from an owner not on the allowlist are
 // rejected. Parse is pure: it reads the payload and headers and decides
 // nothing that needs the database, so a pull request is matched to its item
-// when the Changes are applied. The package does not apply Changes, read
-// GitHub's API, or write anything back to GitHub; it is the only package that
-// knows GitHub's payloads and headers.
+// when the Changes are applied. Resolve reads one issue from GitHub's API by
+// its URL, with an issues-only token from Config.Token, for an enqueue by
+// reference (#18). The package does not apply Changes or write anything back
+// to GitHub; it is the only package that knows GitHub's payloads and headers.
 package github
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -26,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/autobutler-org/factory/internal/adapters"
 	"github.com/autobutler-org/factory/internal/work"
@@ -53,6 +56,13 @@ type Config struct {
 	// LabelPrefix names the state labels: LabelPrefix plus design, ready
 	// and blocked, such as factory:ready.
 	LabelPrefix string
+	// API is GitHub's REST API base URL, which Resolve reads issues from.
+	API string
+	// Token returns a token that reads repo's issues. Nil leaves Resolve
+	// unable to read GitHub.
+	Token func(ctx context.Context, repo string) (string, error)
+	// HTTP is the client Resolve uses; nil means http.DefaultClient.
+	HTTP *http.Client
 }
 
 // Adapter is the GitHub adapter.
@@ -279,4 +289,72 @@ func closes(repo, body string) []string {
 		}
 	}
 	return ids
+}
+
+// issueRef matches the web URL of an issue on github.com.
+var issueRef = regexp.MustCompile(`^https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)/?$`)
+
+// RefForm is the reference Resolve takes.
+func (Adapter) RefForm() string { return "https://github.com/OWNER/REPO/issues/NUMBER" }
+
+// Resolve reads the issue at ref, an issue's URL on github.com, from
+// GitHub's API with an issues-only token for its repository. With Orgs set,
+// an issue of any other owner is refused before GitHub is called.
+//
+// ponytail: github.com URLs only; a GitHub Enterprise host would come from
+// Config.API when someone runs one.
+func (a Adapter) Resolve(ctx context.Context, ref string) (adapters.Change, error) {
+	m := issueRef.FindStringSubmatch(ref)
+	if m == nil {
+		return adapters.Change{}, adapters.ErrUnknownRef
+	}
+	repo, number := m[1], m[2]
+	owner, _, _ := strings.Cut(repo, "/")
+	if len(a.cfg.Orgs) > 0 && !slices.ContainsFunc(a.cfg.Orgs, func(org string) bool { return strings.EqualFold(org, owner) }) {
+		return adapters.Change{}, fmt.Errorf("%w: %s: %w", work.ErrInvalid, repo, ErrNotAllowed)
+	}
+	if a.cfg.Token == nil {
+		return adapters.Change{}, fmt.Errorf("%w: no GitHub App is configured to read %s", adapters.ErrSourceUnavailable, repo)
+	}
+	token, err := a.cfg.Token(ctx, repo)
+	if err != nil {
+		return adapters.Change{}, fmt.Errorf("%w: a token to read %s's issues: %w. Check that the GitHub App is installed on it with Issues: read",
+			adapters.ErrSourceUnavailable, repo, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(a.cfg.API, "/")+"/repos/"+repo+"/issues/"+number, nil)
+	if err != nil {
+		return adapters.Change{}, fmt.Errorf("%w: %w", adapters.ErrSourceUnavailable, err)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-Github-Api-Version", "2022-11-28")
+	client := a.cfg.HTTP
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return adapters.Change{}, fmt.Errorf("%w: read %s#%s: %w", adapters.ErrSourceUnavailable, repo, number, err)
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+		return adapters.Change{}, fmt.Errorf("%w: GitHub has no issue %s#%s, or the factory's GitHub App cannot see it", work.ErrInvalid, repo, number)
+	case resp.StatusCode != http.StatusOK:
+		return adapters.Change{}, fmt.Errorf("%w: read %s#%s: GitHub answered %s", adapters.ErrSourceUnavailable, repo, number, resp.Status)
+	}
+	var i issue
+	if err := json.NewDecoder(resp.Body).Decode(&i); err != nil {
+		return adapters.Change{}, fmt.Errorf("%w: decode %s#%s: %w", adapters.ErrSourceUnavailable, repo, number, err)
+	}
+	// The issue's own repository URL has the repository's canonical case,
+	// which webhooks use too, so both name the same item.
+	externalID := issueID(i)
+	canonical, _, _ := strings.Cut(externalID, "#")
+	return adapters.Change{
+		Kind: adapters.Upsert, ExternalID: externalID, ExternalURL: i.HTMLURL,
+		Title: i.Title, Body: i.Body, Repos: []string{canonical},
+	}, nil
 }

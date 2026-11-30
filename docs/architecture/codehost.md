@@ -136,7 +136,10 @@ claimant can use it.
 
 Each token is limited to the one repository and to `contents: write`, `pull_requests: write`, `workflows: write`,
 `merge_queues: write`, `checks: read`, `actions: read` and `administration: read`. It asks for no issue
-permission. The private key is read once at startup from `--github-app-key-file` and never logged; the token
+permission. The one issue-reading token is the server's own: `TokenMinter.MintIssueReader` mints one with
+`issues: read` alone for the GitHub input adapter to read an issue enqueued by reference
+([adapters.md](../adapters.md#the-api-input-adapter)); it is never given to a worker, and needs the App's
+**Issues: read** permission. The private key is read once at startup from `--github-app-key-file` and never logged; the token
 appears only in the response body.
 
 ### Commit identity

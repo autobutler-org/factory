@@ -18,7 +18,8 @@ type command struct {
 	// name is the words after factory, such as "work list".
 	name string
 	// args names the positional arguments in the synopsis, such as "<id>".
-	// Each word is one required argument.
+	// Each word is one required argument, or an optional one in brackets,
+	// such as "[<url>]", after the required ones.
 	args string
 	// summary is the one line in the command list.
 	summary string
@@ -178,11 +179,15 @@ func (c command) run(ctx context.Context, args []string, s streams) int {
 		}
 	}
 	want := strings.Fields(c.args)
+	required := len(want)
+	for required > 0 && strings.HasPrefix(want[required-1], "[") {
+		required--
+	}
 	switch {
 	case len(positional) > len(want):
 		return c.usageError(s, fmt.Sprintf("unexpected argument %q", positional[len(want)]))
-	case len(positional) < len(want):
-		return c.usageError(s, "missing "+strings.Join(want[len(positional):], " "))
+	case len(positional) < required:
+		return c.usageError(s, "missing "+strings.Join(want[len(positional):required], " "))
 	}
 	return run(ctx, positional, s)
 }

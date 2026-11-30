@@ -152,6 +152,27 @@ func (m TokenMinter) appCall(ctx context.Context, jwt, method, path string, in a
 // after one hour, and each call mints a new one. It looks up the App's
 // installation on repo first, so one App installed on several owners works.
 func (m TokenMinter) Mint(ctx context.Context, repo string) (Token, error) {
+	return m.mint(ctx, repo, map[string]string{
+		"contents":       "write",
+		"pull_requests":  "write",
+		"checks":         "read",
+		"administration": "read",
+		"actions":        "read",
+		"workflows":      "write",
+		"merge_queues":   "write",
+	})
+}
+
+// MintIssueReader returns an installation token for repo that can only read
+// its issues: the server's own, for the GitHub input adapter to resolve an
+// issue enqueued by reference (#18). It is never given to a worker. The App
+// needs the Issues: read permission.
+func (m TokenMinter) MintIssueReader(ctx context.Context, repo string) (Token, error) {
+	return m.mint(ctx, repo, map[string]string{"issues": "read"})
+}
+
+// mint returns an installation token for repo alone with permissions.
+func (m TokenMinter) mint(ctx context.Context, repo string, permissions map[string]string) (Token, error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
 		return Token{}, fmt.Errorf("repository %q is not owner/name", repo)
@@ -168,18 +189,7 @@ func (m TokenMinter) Mint(ctx context.Context, repo string) (Token, error) {
 	if err := m.appCall(ctx, jwt, http.MethodGet, "/repos/"+repo+"/installation", nil, http.StatusOK, &installation); err != nil {
 		return Token{}, fmt.Errorf("find the GitHub App installation on %s: %w", repo, err)
 	}
-	in := map[string]any{
-		"repositories": []string{name},
-		"permissions": map[string]string{
-			"contents":       "write",
-			"pull_requests":  "write",
-			"checks":         "read",
-			"administration": "read",
-			"actions":        "read",
-			"workflows":      "write",
-			"merge_queues":   "write",
-		},
-	}
+	in := map[string]any{"repositories": []string{name}, "permissions": permissions}
 	var token Token
 	path := fmt.Sprintf("/app/installations/%d/access_tokens", installation.ID)
 	if err := m.appCall(ctx, jwt, http.MethodPost, path, in, http.StatusCreated, &token); err != nil {

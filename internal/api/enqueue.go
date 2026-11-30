@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/autobutler-org/factory/internal/adapters"
 	"github.com/autobutler-org/factory/internal/work"
 )
 
@@ -23,6 +24,9 @@ const apiSource = "api"
 const MaxBatch = 100
 
 type enqueueRequest struct {
+	// Ref is a tracker URL, for an enqueue by reference: the item's source,
+	// identity, title, body, URL and repos then come from the tracker.
+	Ref         string   `json:"ref"`
 	Source      string   `json:"source"`
 	ExternalID  string   `json:"external_id"`
 	ExternalURL string   `json:"external_url"`
@@ -132,26 +136,70 @@ func (h handlers) enqueueItems(ctx context.Context, body []byte, key string) ([]
 	return outcomes, nil
 }
 
-// enqueueItem decodes one item, checks its repos against the allowlist and
-// upserts it.
+// enqueueItem decodes one item, resolves it when it is a reference, checks
+// its repos against the allowlist and upserts it.
 func (h handlers) enqueueItem(ctx context.Context, raw []byte, key string) outcome {
 	var req enqueueRequest
 	if err := decodeJSON(bytes.NewReader(raw), &req); err != nil {
 		return outcome{err: err}
 	}
-	if err := h.checkRepos(req.Repos); err != nil {
-		return outcome{err: err}
-	}
-	res, err := h.cfg.Work.Upsert(ctx, work.NewItem{
+	in := work.NewItem{
 		Source: req.Source, ExternalID: req.ExternalID, ExternalURL: req.ExternalURL, IdempotencyKey: key,
 		Title: req.Title, Body: req.Body, Repos: req.Repos, State: req.State, Priority: req.Priority,
 		BlockedBy: req.BlockedBy, Requires: req.Requires,
-	}, apiActor())
+	}
+	if req.Ref != "" {
+		var err error
+		if in, err = h.resolve(ctx, req, in); err != nil {
+			return outcome{err: err}
+		}
+	}
+	if err := h.checkRepos(in.Repos); err != nil {
+		return outcome{err: err}
+	}
+	res, err := h.cfg.Work.Upsert(ctx, in, apiActor())
 	// An unknown blocked_by is a problem with the request, not a missing route.
 	if errors.Is(err, work.ErrNotFound) {
 		err = fmt.Errorf("%w: blocked_by: %w", work.ErrInvalid, err)
 	}
 	return outcome{res: res, err: err}
+}
+
+// resolve fills in from the tracker item req.Ref names, through the first
+// of Config.Resolvers that takes it. The fields the tracker fills may not be
+// given with a reference.
+func (h handlers) resolve(ctx context.Context, req enqueueRequest, in work.NewItem) (work.NewItem, error) {
+	given := []string{}
+	for name, set := range map[string]bool{
+		"source": req.Source != "", "external_id": req.ExternalID != "", "external_url": req.ExternalURL != "",
+		"title": req.Title != "", "body": req.Body != "", "repos": req.Repos != nil,
+	} {
+		if set {
+			given = append(given, name)
+		}
+	}
+	if len(given) > 0 {
+		slices.Sort(given)
+		return in, fmt.Errorf("%w: ref fills %s from the tracker; drop them, or enqueue by value without ref", work.ErrInvalid, strings.Join(given, ", "))
+	}
+	if len(h.cfg.Resolvers) == 0 {
+		return in, fmt.Errorf("%w: ref %q: this server resolves no references; an operator turns GitHub issue references on with --github-app-id", work.ErrInvalid, req.Ref)
+	}
+	forms := make([]string, 0, len(h.cfg.Resolvers))
+	for _, r := range h.cfg.Resolvers {
+		c, err := r.Resolve(ctx, req.Ref)
+		if errors.Is(err, adapters.ErrUnknownRef) {
+			forms = append(forms, r.RefForm())
+			continue
+		}
+		if err != nil {
+			return in, fmt.Errorf("ref %q: %w", req.Ref, err)
+		}
+		in.Source, in.ExternalID, in.ExternalURL = r.Source(), c.ExternalID, c.ExternalURL
+		in.Title, in.Body, in.Repos = c.Title, c.Body, c.Repos
+		return in, nil
+	}
+	return in, fmt.Errorf("%w: ref %q is not a reference this server takes; use one of: %s", work.ErrInvalid, req.Ref, strings.Join(forms, ", "))
 }
 
 // checkRepos refuses a repository whose owner is not in Config.RepoOwners.

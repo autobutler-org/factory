@@ -1,0 +1,6 @@
+$ factory work enqueue https://github.com/autobutler-org/quark/issues/123 --title x --repos o/r
+exit 2
+--- stdout
+--- stderr
+factory work enqueue: the tracker fills the item from <url>; drop --repos --title, or enqueue by value without <url>
+Run 'factory work enqueue --help' for usage.

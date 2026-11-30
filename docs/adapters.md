@@ -184,6 +184,16 @@ curl -sS -X POST http://127.0.0.1:8080/api/v1/work \
        "title": "add null check to the importer", "repos": ["autobutler-org/quark"]}'
 ```
 
+By reference, a GitHub issue's URL: the server reads its title, body, repository and URL from GitHub with the
+GitHub App (which needs **Issues: read**), and the item is `github` `autobutler-org/quark#123`, the same one the
+webhook names:
+
+```sh
+curl -sS -X POST http://127.0.0.1:8080/api/v1/work \
+  -H "Authorization: Bearer $FACTORY_API_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"ref": "https://github.com/autobutler-org/quark/issues/123", "state": "ready"}'
+```
+
 A batch, with a result per item by index:
 
 ```sh
@@ -194,8 +204,30 @@ curl -sS -X POST http://127.0.0.1:8080/api/v1/work:batch \
                  {"title": "bump the base image", "repos": ["autobutler-org/infra"], "state": "design"}]}'
 ```
 
-From the CLI, `factory work enqueue --title ...` sends one item and `factory work enqueue --from-file items.jsonl`
-a batch, one JSON item per line ([cli.md](cli.md)).
+From the CLI, `factory work enqueue --title ...` sends one item, `factory work enqueue <url>` one by reference, and
+`factory work enqueue --from-file items.jsonl` a batch, one JSON item per line ([cli.md](cli.md)).
+
+### Resolving a reference
+
+An adapter may also implement `Resolver`, which the by-reference form uses:
+
+```go
+type Resolver interface {
+    Source() string
+    RefForm() string
+    Resolve(ctx context.Context, ref string) (Change, error)
+}
+```
+
+`Resolve` reads the item `ref` names from the tracker's API with the factory's own credential and returns it as an
+`upsert` change with no state. It returns `adapters.ErrUnknownRef` for a reference that is not its own, so the API
+tries the next resolver and, when none takes it, answers with every resolver's `RefForm`; an error wrapping
+`work.ErrInvalid` for an item the tracker does not have; and one wrapping `adapters.ErrSourceUnavailable` when the
+tracker cannot be read. The GitHub adapter resolves `https://github.com/OWNER/REPO/issues/NUMBER` with an
+installation token that can only read that repository's issues, refuses an owner not in `--github-webhook-orgs`
+(when it is set) before calling GitHub, and names the item by the repository's canonical case, as webhooks do. It
+is registered (`referenceResolvers` in `cmd/factory/webhooks.go`) whenever a GitHub App is configured, with or
+without the webhook secret.
 
 ## Writing an adapter
 
@@ -214,7 +246,9 @@ does, the framework is wrong and is fixed in that pull request.
 4. **Tests** in the package: recorded payloads in `testdata/`, one table case per row of the mapping, the
    signature check, and the refusals. A test through `api.New` with `dbtest.NewDB(t)` shows the deliveries reach
    the work service once each.
-5. **Registration**: build the adapter in `cmd/factory` (`inputAdapters` in `webhooks.go`) from its configuration,
+5. **Resolve**, optionally, so its items can be enqueued by URL (see [Resolving a reference](#resolving-a-reference)),
+   tested against a fake of the tracker's API (GitHub's is `internal/codehost/fakegh`).
+6. **Registration**: build the adapter in `cmd/factory` (`inputAdapters` in `webhooks.go`) from its configuration,
    with the secret in an environment variable only, and refuse a half-configured adapter with a usage error that
    names the missing setting. Add the chart values, the Secret to [operations.md](operations.md#secrets), the
    credential to [architecture/credentials.md](architecture/credentials.md), and the setup to this file.
