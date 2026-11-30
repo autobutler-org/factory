@@ -292,6 +292,34 @@ one finished by then), if any; a `deployment_id` of another repository, or an un
 `422 invalid_request`. A failure is resolved by the next successful production deployment, as [dora.md](dora.md)
 describes; one recorded after that deployment is resolved at once.
 
+## Delivery metrics: `GET /api/v1/metrics/dora`
+
+`GET /api/v1/metrics/dora?repo=&from=&to=&group_by=` returns the delivery metrics of one repository over the window
+`[from, to)`, computed from the database alone ([dora.md](dora.md) defines each figure). `repo` is required; `from`
+and `to` are RFC 3339 times, `to` defaulting to now and `from` to 30 days before `to`; `group_by` is empty,
+`claimant_kind`, `source` or `week`. A missing `repo`, a malformed time, a window that does not end after it starts,
+or another `group_by` is `422 invalid_request`. The answer is `200`:
+
+```json
+{
+  "repo": "autobutler-org/quark", "from": "2026-11-02T00:00:00Z", "to": "2026-11-09T00:00:00Z", "group_by": "week",
+  "total": {
+    "deployments": 2, "deployment_frequency": 0.2857,
+    "lead_time": {"count": 2, "median": 14400, "p90": 43200}, "lead_time_end": "deployed",
+    "segments": {"design": {...}, "queue": {...}, "build": {...}, "review": {...}, "release": {...}},
+    "flow": {...}, "change_failure_rate": 0.3333,
+    "recovery_time": {"count": 1, "median": 3600, "p90": 3600}, "open_failures": 0,
+    "rework_rate": 0, "items": ["<work item id>", ...]
+  },
+  "groups": [{"group": "2026-11-02", ...}],
+  "missing": []
+}
+```
+
+Durations are seconds and frequency is per day. A figure with nothing to compute from is `null`, and so are the
+deployment-based ones while the repository has no deployment recorded; then `lead_time_end` is `merged` and `missing`
+says how to wire deployments in. `items` are the work items behind the figures, so an outlier can be opened.
+
 ## Webhooks
 
 `POST /webhooks/{source}` takes one delivery from a tracker's webhook and hands it to the input adapter for that

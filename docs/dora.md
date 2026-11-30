@@ -5,6 +5,7 @@ The factory exists to speed up feature development, so it measures whether it do
 something there, and how fast it recovers. The operational telemetry of #13 says what the system is doing now; these
 say how delivery is going over weeks, per repository.
 
+`GET /api/v1/metrics/dora?repo=&from=&to=&group_by=` reports them ([api.md](api.md#delivery-metrics-get-apiv1metricsdora)).
 Every figure is computed for one repository and one window, `[from, to)`: an event exactly at `from` is in, one
 exactly at `to` is out. Times are compared as instants, whatever zone they were given in; weeks are bucketed in UTC.
 All of the arithmetic is in `internal/dora`, a pure package over plain rows, and every row it reads is in Postgres,
@@ -120,7 +121,8 @@ is `merged`), and the `release` segment, deployment frequency, change failure ra
 
 ## Not yet
 
-- Role checks on `POST /api/v1/deployments` and `POST /api/v1/change-failures`: they take the shared API token like
-  every other people route until #15's route table gives each one an entry.
-- The read API, the OpenTelemetry gauges (`factory.dora.*`), the Grafana "Delivery" dashboard and its alerts, and the
-  web UI's Delivery view.
+- Role checks on `POST /api/v1/deployments`, `POST /api/v1/change-failures` and `GET /api/v1/metrics/dora`: they
+  take the shared API token like every other people route until #15's route table gives each one an entry.
+- The OpenTelemetry gauges (`factory.dora.*`), refreshed on a timer from the same `work.Service.Metrics`, the Grafana
+  "Delivery" dashboard in `deploy/observability/` and its per-repository alerts: they build on the metrics of #13.
+- The web UI's Delivery view (#14), backed by `GET /api/v1/metrics/dora`.
