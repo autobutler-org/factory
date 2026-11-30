@@ -182,7 +182,7 @@ gets `403 repo_not_allowed`, and a server without a GitHub App gets `503 codehos
 ## The launcher
 
 In the cluster, `factory serve --launcher` starts the workers (`internal/launcher`). Every 10 seconds, one replica at
-a time (a Postgres advisory lock), it:
+a time (a Postgres advisory lock, scoped to the factory's schema), it:
 
 1. **Polls the code host**, at most every `--launcher-poll-interval` (default one minute), with a GitHub App: see
    [Polling the code host](#polling-the-code-host).
