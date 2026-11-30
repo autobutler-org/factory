@@ -13,11 +13,10 @@ const webhookSecretEnv = "FACTORY_GITHUB_WEBHOOK_SECRET"
 
 // inputAdapters returns the input adapters POST /webhooks/{source} serves:
 // the GitHub one when its secret is set, which then needs its allowlist.
-func inputAdapters(secret, orgs, labelPrefix string) ([]adapters.Adapter, error) {
-	owners := splitList(orgs)
+// The allowlist alone is not an error: it also limits the repos of work
+// enqueued through the API (#18).
+func inputAdapters(secret string, owners []string, labelPrefix string) ([]adapters.Adapter, error) {
 	switch {
-	case secret == "" && len(owners) > 0:
-		return nil, fmt.Errorf("--github-webhook-orgs is set but %s is not: set the GitHub webhook's secret in %s, or unset --github-webhook-orgs", webhookSecretEnv, webhookSecretEnv)
 	case secret == "":
 		return nil, nil
 	case len(owners) == 0:

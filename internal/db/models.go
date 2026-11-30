@@ -19,6 +19,7 @@ type InboundEvent struct {
 	ProcessedAt *time.Time      `json:"processed_at"`
 	Result      *string         `json:"result"`
 	Error       string          `json:"error"`
+	Actor       string          `json:"actor"`
 }
 
 type StepOutput struct {

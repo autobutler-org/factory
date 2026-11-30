@@ -46,7 +46,8 @@ func TestServeRefusesBeforeListening(t *testing.T) {
 		{name: "bad resources", args: []string{"--launcher-limits", "gpu=1"}, wantCode: 2, wantStderr: "--launcher-limits"},
 		{name: "bad node selector", args: []string{"--launcher-node-selector", "novalue"}, wantCode: 2, wantStderr: "--launcher-node-selector"},
 		{name: "launcher outside a cluster", args: []string{"--launcher", "--launcher-image", "w:1", "--launcher-server-url", "http://f:8080"}, wantCode: 1, wantStderr: "--launcher=false"},
-		{name: "webhook orgs without a secret", args: []string{"--github-webhook-orgs", "autobutler-org"}, wantCode: 2, wantStderr: webhookSecretEnv},
+		// Without the secret the owners still limit the repos of enqueued work (#18).
+		{name: "webhook orgs without a secret", args: []string{"--github-webhook-orgs", "autobutler-org"}, wantCode: 1, wantStderr: db.ErrNoDatabaseURL.Error()},
 		{name: "missing key file", args: []string{"--github-app-id", "1", "--github-app-key-file", "/nonexistent/app.pem"}, wantCode: 1, wantStderr: "/nonexistent/app.pem"},
 	}
 	for _, tt := range tests {

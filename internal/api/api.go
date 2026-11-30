@@ -6,7 +6,9 @@
 // Config.Adapters, authenticated by its signature rather than the token, and
 // runs it through the guards and the work service (see webhook);
 // POST /api/v1/adapters/{source}/deliveries/{id}/replay applies a stored one
-// again. Every other
+// again. POST /api/v1/work and /api/v1/work:batch are the API input adapter
+// (#18): each call is recorded the same way, under source "api", with the
+// enqueued repos checked against Config.RepoOwners. Every other
 // path goes to Config.UI, the web UI, when one is set. Handlers only decode the request, call the work service, and
 // encode the result; they hold no SQL and no state rules.
 //
@@ -99,6 +101,10 @@ type Config struct {
 	// WebhookRate is how many deliveries a minute each source may send;
 	// zero means adapters.DefaultRate.
 	WebhookRate int
+	// RepoOwners are the repository owners (organizations or users) the
+	// factory takes work for, matched without regard to case: every entry
+	// of an enqueued item's repos must be owned by one. Empty checks none.
+	RepoOwners []string
 }
 
 type ctxKey struct{}
@@ -128,6 +134,7 @@ func New(cfg Config) http.Handler {
 	v1 := http.NewServeMux()
 	v1.HandleFunc("GET /api/v1/work", h.listWork)
 	v1.HandleFunc("POST /api/v1/work", h.enqueue)
+	v1.HandleFunc("POST /api/v1/work:batch", h.enqueueBatch)
 	v1.HandleFunc("GET /api/v1/work/{id}", h.getWork)
 	v1.HandleFunc("PATCH /api/v1/work/{id}", h.patchWork)
 	v1.HandleFunc("POST /api/v1/work/{id}/transitions", h.transition)
@@ -334,56 +341,64 @@ func writeError(w http.ResponseWriter, r *http.Request, status int, code, messag
 	writeJSON(w, status, map[string]any{"error": body})
 }
 
-// fail maps a service error to its status and code.
+// fail answers a service error with its status and code. An error with no
+// status of its own is logged and answered as internal.
 func (h handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
+	status, code, message, extra := classify(err)
+	if status == http.StatusInternalServerError {
+		h.cfg.Logger.ErrorContext(r.Context(), "request failed", "path", r.URL.Path, "err", err)
+	}
+	writeError(w, r, status, code, message, extra)
+}
+
+// classify maps a service error to its status, code, message and extra
+// fields.
+func classify(err error) (status int, code, message string, extra map[string]any) {
 	var te *work.TransitionError
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &te):
-		writeError(w, r, http.StatusConflict, "illegal_transition", err.Error(), map[string]any{"current_state": te.From, "allowed": te.Allowed})
+		return http.StatusConflict, "illegal_transition", err.Error(), map[string]any{"current_state": te.From, "allowed": te.Allowed}
 	case errors.As(err, &tooLarge):
-		writeError(w, r, http.StatusRequestEntityTooLarge, "body_too_large", fmt.Sprintf("request body is larger than %d bytes", tooLarge.Limit), nil)
-	case errors.Is(err, errMalformed):
-		writeError(w, r, http.StatusBadRequest, "malformed_request", err.Error(), nil)
-	case errors.Is(err, work.ErrInvalid):
-		writeError(w, r, http.StatusUnprocessableEntity, "invalid_request", err.Error(), nil)
-	case errors.Is(err, work.ErrNotFound):
-		writeError(w, r, http.StatusNotFound, "not_found", err.Error(), nil)
-	case errors.Is(err, work.ErrUnfinishedDependencies):
-		writeError(w, r, http.StatusConflict, "unfinished_dependencies", err.Error(), nil)
-	case errors.Is(err, work.ErrOutputsPending):
-		writeError(w, r, http.StatusConflict, "outputs_pending", err.Error(), nil)
-	case errors.Is(err, work.ErrNoOutputs):
-		writeError(w, r, http.StatusConflict, "no_outputs", err.Error(), nil)
-	case errors.Is(err, lease.ErrNotClaimant):
-		writeError(w, r, http.StatusConflict, "not_claimant", err.Error(), nil)
-	case errors.Is(err, lease.ErrExpired):
-		writeError(w, r, http.StatusConflict, "lease_expired", err.Error(), nil)
-	case errors.Is(err, work.ErrWorkerNotActive):
-		writeError(w, r, http.StatusConflict, "worker_not_active", err.Error(), nil)
-	case errors.Is(err, work.ErrNotWaiting):
-		writeError(w, r, http.StatusConflict, "not_waiting", err.Error(), nil)
-	case errors.Is(err, work.ErrNotReplannable):
-		writeError(w, r, http.StatusConflict, "not_replannable", err.Error(), nil)
-	case errors.Is(err, work.ErrOutputConflict):
-		writeError(w, r, http.StatusConflict, "output_conflict", err.Error(), nil)
-	case errors.Is(err, work.ErrConfigUnavailable):
-		writeError(w, r, http.StatusServiceUnavailable, "config_unavailable", err.Error(), nil)
-	case errors.Is(err, work.ErrAlreadyRegistered):
-		writeError(w, r, http.StatusConflict, "already_registered", err.Error(), nil)
-	case errors.Is(err, work.ErrRepoNotAllowed):
-		writeError(w, r, http.StatusForbidden, "repo_not_allowed", err.Error(), nil)
-	default:
-		h.cfg.Logger.ErrorContext(r.Context(), "request failed", "path", r.URL.Path, "err", err)
-		writeError(w, r, http.StatusInternalServerError, "internal", "internal error; the server log has the details", nil)
+		return http.StatusRequestEntityTooLarge, "body_too_large", fmt.Sprintf("request body is larger than %d bytes", tooLarge.Limit), nil
 	}
+	for _, c := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{errMalformed, http.StatusBadRequest, "malformed_request"},
+		{work.ErrInvalid, http.StatusUnprocessableEntity, "invalid_request"},
+		{work.ErrNotFound, http.StatusNotFound, "not_found"},
+		{work.ErrUnfinishedDependencies, http.StatusConflict, "unfinished_dependencies"},
+		{work.ErrOutputsPending, http.StatusConflict, "outputs_pending"},
+		{work.ErrNoOutputs, http.StatusConflict, "no_outputs"},
+		{lease.ErrNotClaimant, http.StatusConflict, "not_claimant"},
+		{lease.ErrExpired, http.StatusConflict, "lease_expired"},
+		{work.ErrWorkerNotActive, http.StatusConflict, "worker_not_active"},
+		{work.ErrNotWaiting, http.StatusConflict, "not_waiting"},
+		{work.ErrNotReplannable, http.StatusConflict, "not_replannable"},
+		{work.ErrOutputConflict, http.StatusConflict, "output_conflict"},
+		{work.ErrConfigUnavailable, http.StatusServiceUnavailable, "config_unavailable"},
+		{work.ErrAlreadyRegistered, http.StatusConflict, "already_registered"},
+		{work.ErrRepoNotAllowed, http.StatusForbidden, "repo_not_allowed"},
+	} {
+		if errors.Is(err, c.err) {
+			return c.status, c.code, err.Error(), nil
+		}
+	}
+	return http.StatusInternalServerError, "internal", "internal error; the server log has the details", nil
 }
 
 var errMalformed = errors.New("malformed request body")
 
 // decode reads a JSON body into v, refusing unknown fields and trailing data.
-func decode(r *http.Request, v any) error {
-	dec := json.NewDecoder(r.Body)
+func decode(r *http.Request, v any) error { return decodeJSON(r.Body, v) }
+
+// decodeJSON reads one JSON object from rd into v, refusing unknown fields
+// and trailing data.
+func decodeJSON(rd io.Reader, v any) error {
+	dec := json.NewDecoder(rd)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		var tooLarge *http.MaxBytesError

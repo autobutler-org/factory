@@ -3,8 +3,8 @@
 An input adapter turns a tracker's webhook deliveries into changes to work items. Adapters are the only code that
 knows a tracker's payloads, headers and vocabulary; everything after them sees the same `Change` values whatever
 the source, and makes them through the work service (`internal/work`), the only code that changes an item's state.
-The framework is `internal/adapters`; the GitHub adapter is `internal/adapters/github`. Jira is next (#8), and the
-API input adapter (#18) speaks the same vocabulary without a webhook.
+The framework is `internal/adapters`; the GitHub adapter is `internal/adapters/github`. Jira is next (#8). The
+[API input adapter](#the-api-input-adapter) (#18) takes the same work from a direct call instead of a webhook.
 
 ## The interface
 
@@ -94,7 +94,7 @@ webhook's **Recent Deliveries**), or the server's log, which names each delivery
 | Setting | Where | Meaning |
 | --- | --- | --- |
 | `FACTORY_GITHUB_WEBHOOK_SECRET` | the server's environment; chart `github.webhookSecretName` (a Secret with the key `secret`) | The webhook's secret. Unset, `/webhooks/github` answers `404`. |
-| `--github-webhook-orgs` | `FACTORY_GITHUB_WEBHOOK_ORGS`; chart `github.webhookOrgs` | Comma-separated repository owners whose deliveries are taken. Required with the secret; a delivery from any other owner is `rejected`. |
+| `--github-webhook-orgs` | `FACTORY_GITHUB_WEBHOOK_ORGS`; chart `github.webhookOrgs` | Comma-separated repository owners whose deliveries are taken. Required with the secret; a delivery from any other owner is `rejected`. Without the secret it still limits the `repos` of [enqueued work](#the-api-input-adapter). |
 | `--github-label-prefix` | `FACTORY_GITHUB_LABEL_PREFIX`; chart `github.labelPrefix` | Prefix of the state labels, default `factory:`. |
 
 ### Registering the GitHub webhook
@@ -156,6 +156,47 @@ Where they already own a decision, the adapter defers to them:
   current status ([graph.md](architecture/graph.md#not-yet)). The poll also stays as the reconcile pass for
   deliveries that never arrive.
 
+## The API input adapter
+
+Work can also be enqueued by calling the factory directly, from a script, a CI job, a cron or a terminal, with no
+webhook configured, reachable or fired. `POST /api/v1/work` takes one item and `POST /api/v1/work:batch` up to 100
+([api.md](api.md#enqueueing-work) has the fields and answers). They go through the same work service as a
+webhook's `upsert`, so the item is the same downstream: enqueueing `(source, external_id)` that a webhook already
+created finds that item, and a later webhook for an item enqueued through the API updates it. The caller is
+authenticated by the API token, not a signature.
+
+- **Idempotent.** An existing `(source, external_id)` is returned with `200`, its title and body refreshed only
+  while it is `design` or `ready`; `changed` is false and `reason` says why when it was left as it was. Work with
+  no source sends an `Idempotency-Key` header instead.
+- **Validated at the boundary.** Unknown fields, a title over 1 KiB and a body over 256 KiB are refused, and every
+  entry of `repos` must be owned by one of `--github-webhook-orgs` when it is set.
+- **Recorded like a delivery.** Each call is a row in `inbound_events` with source `api`, the caller in `actor`,
+  and the result, and `factory adapters replay --source api <delivery>` runs it again. The server's log names each
+  call's delivery ID (`work-...` or `batch-...`).
+
+By value, one item:
+
+```sh
+curl -sS -X POST http://127.0.0.1:8080/api/v1/work \
+  -H "Authorization: Bearer $FACTORY_API_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"source": "github", "external_id": "autobutler-org/quark#123",
+       "external_url": "https://github.com/autobutler-org/quark/issues/123",
+       "title": "add null check to the importer", "repos": ["autobutler-org/quark"]}'
+```
+
+A batch, with a result per item by index:
+
+```sh
+curl -sS -X POST http://127.0.0.1:8080/api/v1/work:batch \
+  -H "Authorization: Bearer $FACTORY_API_TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: nightly-2026-11-30' \
+  -d '{"items": [{"title": "rotate the staging certificates", "repos": ["autobutler-org/infra"]},
+                 {"title": "bump the base image", "repos": ["autobutler-org/infra"], "state": "design"}]}'
+```
+
+From the CLI, `factory work enqueue --title ...` sends one item and `factory work enqueue --from-file items.jsonl`
+a batch, one JSON item per line ([cli.md](cli.md)).
+
 ## Writing an adapter
 
 The Jira adapter (#8) is the next one; it should need nothing outside its own package and its registration. If it
@@ -182,6 +223,10 @@ A new kind of change goes in `internal/adapters` (`Change`, `Apply`) with its te
 service like the others.
 
 ## Not yet
+
+- API tokens scoped to sources or repositories (`factory tokens create`), and recording the calling client or user
+  instead of `api` as the actor of enqueued work: sign-in and tokens (#15).
+- Counting API enqueues under `source="api"` with the webhooks' result labels: the metrics (#13).
 
 - A counter of deliveries refused for their signature, with the metrics (#13).
 - Writing back to the source (a comment when work fails or blocks, a label that mirrors the state): the outbound

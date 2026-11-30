@@ -1,0 +1,53 @@
+$ factory work enqueue --from-file $TMP/items.jsonl --output json
+exit 1
+--- stdout
+[
+  {
+    "line": 1,
+    "index": 0,
+    "status": 201,
+    "item": {
+      "id": "0b8c1f9e-0000-4000-8000-000000000002",
+      "source": null,
+      "external_id": null,
+      "external_url": null,
+      "title": "rotate the staging certificates",
+      "body": "",
+      "repos": [
+        "autobutler-org/infra"
+      ],
+      "state": "ready",
+      "stage": "",
+      "state_reason": "",
+      "priority": 0,
+      "attempts": 0,
+      "outputs_done": false,
+      "created_at": "2026-11-18T11:00:00Z",
+      "updated_at": "2026-11-18T11:00:00Z",
+      "state_changed_at": "2026-11-18T11:00:00Z",
+      "idempotency_key": "nightly",
+      "claimed_by": null,
+      "claimed_at": null,
+      "lease_expires_at": null,
+      "stage_reported_at": null,
+      "available_at": "2026-11-18T11:00:00Z",
+      "requires": []
+    },
+    "created": true,
+    "changed": true
+  },
+  {
+    "line": 3,
+    "index": 1,
+    "status": 422,
+    "created": false,
+    "changed": false,
+    "error": {
+      "code": "invalid_request",
+      "message": "invalid input: title is required"
+    }
+  }
+]
+--- stderr
+factory work enqueue: line 3: invalid input: title is required (invalid_request)
+factory work enqueue: 1 of 2 items were not enqueued. Fix those lines and run again with only them; lines that were enqueued and carry a source and external_id are not duplicated.

@@ -25,8 +25,10 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
       prefix of the GitHub issue labels that name a state: design, ready and
       blocked (default factory:)
   --github-webhook-orgs OWNERS
-      comma-separated repository owners whose GitHub webhooks POST
-      /webhooks/github takes; needs FACTORY_GITHUB_WEBHOOK_SECRET
+      comma-separated repository owners the factory takes work for: the only
+      owners whose GitHub webhooks POST /webhooks/github takes (required with
+      FACTORY_GITHUB_WEBHOOK_SECRET), and whose repositories enqueued work may
+      name. Unset, enqueued work may name any repository
   --launcher
       run the launcher and the server-side steps
   --launcher-allowed-images STRING

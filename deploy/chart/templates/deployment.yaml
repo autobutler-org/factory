@@ -68,6 +68,9 @@ spec:
                   key: secret
             - name: FACTORY_GITHUB_WEBHOOK_ORGS
               value: {{ required "github.webhookOrgs is required when github.webhookSecretName is set" .Values.github.webhookOrgs | quote }}
+            {{- else if .Values.github.webhookOrgs }}
+            - name: FACTORY_GITHUB_WEBHOOK_ORGS
+              value: {{ .Values.github.webhookOrgs | quote }}
             {{- end }}
             {{- with .Values.github.labelPrefix }}
             - name: FACTORY_GITHUB_LABEL_PREFIX

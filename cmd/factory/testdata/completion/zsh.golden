@@ -13,7 +13,7 @@ _factory() {
     "adapters replay" | "adapters replay "*) COMPREPLY=($(compgen -W "--output --server --source" -- "$cur")) ;;
     "migrate status" | "migrate status "*) COMPREPLY=($(compgen -W "--database-url" -- "$cur")) ;;
     "migrate down" | "migrate down "*) COMPREPLY=($(compgen -W "--database-url" -- "$cur")) ;;
-    "work enqueue" | "work enqueue "*) COMPREPLY=($(compgen -W "--blocked-by --body --external-id --external-url --file --idempotency-key --output --priority --repos --requires --server --source --state --title" -- "$cur")) ;;
+    "work enqueue" | "work enqueue "*) COMPREPLY=($(compgen -W "--blocked-by --body --external-id --external-url --file --from-file --idempotency-key --output --priority --repos --requires --server --source --state --title" -- "$cur")) ;;
     "workers list" | "workers list "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
     "completion" | "completion "*) COMPREPLY=($(compgen -W "bash zsh fish" -- "$cur")) ;;
     "migrate up" | "migrate up "*) COMPREPLY=($(compgen -W "--database-url" -- "$cur")) ;;

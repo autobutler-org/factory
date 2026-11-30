@@ -2,6 +2,7 @@ package apiclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -85,6 +86,38 @@ type Enqueued struct {
 	Created bool        `json:"created"`
 	Changed bool        `json:"changed"`
 	Reason  string      `json:"reason"`
+}
+
+// BatchResult is one item's result in a batch enqueue: Status is the one a
+// single enqueue of it would have answered, and Error is set when it was
+// not enqueued.
+type BatchResult struct {
+	Index   int          `json:"index"`
+	Status  int          `json:"status"`
+	Item    *db.WorkItem `json:"item,omitempty"`
+	Created bool         `json:"created"`
+	Changed bool         `json:"changed"`
+	Reason  string       `json:"reason,omitempty"`
+	Error   *struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
+}
+
+// EnqueueBatch enqueues up to api.MaxBatch items by value, each the body POST
+// /api/v1/work takes, and returns a result per item, in order.
+// idempotencyKey, when set, makes a repeat of the batch return the first
+// items.
+func (c *Client) EnqueueBatch(ctx context.Context, items []json.RawMessage, idempotencyKey string) ([]BatchResult, error) {
+	var header http.Header
+	if idempotencyKey != "" {
+		header = http.Header{"Idempotency-Key": {idempotencyKey}}
+	}
+	var out struct {
+		Results []BatchResult `json:"results"`
+	}
+	_, err := c.Call(ctx, http.MethodPost, "/api/v1/work:batch", header, map[string]any{"items": items}, &out)
+	return out.Results, err
 }
 
 // Enqueue enqueues work by value: item is the body POST /api/v1/work takes.

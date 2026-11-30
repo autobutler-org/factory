@@ -1,10 +1,10 @@
 -- name: ReceiveInbound :one
 -- Stores a delivery, or takes back one whose last attempt failed with an error. No row comes back when the delivery
 -- was already processed or is being processed now: it is a replay.
-INSERT INTO inbound_events (source, delivery_id, headers, payload)
-VALUES (@source, @delivery_id, @headers, @payload)
+INSERT INTO inbound_events (source, delivery_id, headers, payload, actor)
+VALUES (@source, @delivery_id, @headers, @payload, @actor)
 ON CONFLICT (source, delivery_id) DO UPDATE
-SET received_at = now(), headers = EXCLUDED.headers, payload = EXCLUDED.payload,
+SET received_at = now(), headers = EXCLUDED.headers, payload = EXCLUDED.payload, actor = EXCLUDED.actor,
     processed_at = NULL, result = NULL, error = ''
 WHERE inbound_events.result = 'error'
 RETURNING *;

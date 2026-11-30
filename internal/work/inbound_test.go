@@ -11,7 +11,7 @@ import (
 func TestReceiveDelivery(t *testing.T) {
 	ctx := context.Background()
 	svc, pool := newService(t)
-	d := work.Delivery{Source: "test", ID: "d1", Headers: map[string][]string{"X-Event": {"issues"}}, Payload: []byte(`{"a":1}`)}
+	d := work.Delivery{Source: "test", ID: "d1", Headers: map[string][]string{"X-Event": {"issues"}}, Payload: []byte(`{"a":1}`), Actor: "user/api"}
 
 	fresh, err := svc.ReceiveDelivery(ctx, d)
 	if err != nil || !fresh {
@@ -33,14 +33,14 @@ func TestReceiveDelivery(t *testing.T) {
 		t.Fatalf("other source: fresh %v, err %v; want fresh", fresh, err)
 	}
 
-	var result, reason string
+	var result, reason, actor string
 	var headers []byte
-	if err := pool.QueryRow(ctx, `SELECT result, error, headers FROM inbound_events WHERE source = 'test' AND delivery_id = 'd1'`).
-		Scan(&result, &reason, &headers); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT result, error, headers, actor FROM inbound_events WHERE source = 'test' AND delivery_id = 'd1'`).
+		Scan(&result, &reason, &headers, &actor); err != nil {
 		t.Fatal(err)
 	}
-	if result != work.InboundApplied || reason != "" || string(headers) != `{"X-Event": ["issues"]}` {
-		t.Errorf("stored row: result %q, error %q, headers %s", result, reason, headers)
+	if result != work.InboundApplied || reason != "" || string(headers) != `{"X-Event": ["issues"]}` || actor != "user/api" {
+		t.Errorf("stored row: result %q, error %q, headers %s, actor %q", result, reason, headers, actor)
 	}
 }
 

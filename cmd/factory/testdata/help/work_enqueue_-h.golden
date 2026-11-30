@@ -6,7 +6,11 @@ usage: factory work enqueue [flags]
 Enqueue one work item by value: --title and the other flags, or --file with
 the JSON body POST /api/v1/work takes (docs/api.md). Enqueueing an item that
 exists, by --source and --external-id or by --idempotency-key, returns it and
-creates nothing. Enqueueing by tracker URL waits on the input adapters (#7, #18).
+creates nothing.
+
+--from-file enqueues a batch: one such JSON item per line, sent 100 to a
+request (POST /api/v1/work:batch). Each line is enqueued or refused on its
+own; the refused ones are named by line, and the command then exits 1.
 
 Flags:
   --blocked-by ITEMS
@@ -20,6 +24,9 @@ Flags:
   --file FILE
       read the item from this JSON file; - reads stdin. No other item flag may
       be given with it
+  --from-file FILE
+      enqueue a batch: one JSON item per line of this JSONL file; - reads
+      stdin. No other item flag may be given with it
   --idempotency-key KEY
       a key for work with no source: a repeat with the same key creates
       nothing
@@ -39,7 +46,7 @@ Flags:
   --state STRING
       design or ready (the server's default is ready)
   --title TITLE
-      the item's title (required without --file)
+      the item's title (required without --file or --from-file)
 
 Environment:
   FACTORY_SERVER       the server's URL when --server is not given

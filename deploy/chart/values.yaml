@@ -72,7 +72,9 @@ github:
   # GitHub's issue and pull request webhooks at POST /webhooks/github (docs/adapters.md). Off while
   # webhookSecretName is empty. The Secret must have the key `secret`; webhookOrgs is required with it.
   webhookSecretName: ""
-  # Comma-separated repository owners whose deliveries are taken, such as autobutler-org.
+  # Comma-separated repository owners the factory takes work for, such as autobutler-org: the only owners whose
+  # deliveries are taken, and whose repositories work enqueued through the API may name. Empty lets enqueued work
+  # name any repository.
   webhookOrgs: ""
   # Prefix of the state labels (factory:design, factory:ready, factory:blocked). Empty keeps factory:.
   labelPrefix: ""

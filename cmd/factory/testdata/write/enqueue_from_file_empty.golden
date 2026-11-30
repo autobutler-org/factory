@@ -1,0 +1,5 @@
+$ factory work enqueue --from-file $TMP/empty.jsonl
+exit 1
+--- stdout
+--- stderr
+factory work enqueue: --from-file $TMP/empty.jsonl holds no items; fix it to hold one JSON object per line

@@ -21,6 +21,7 @@ to have yours used instead.
 | Route | Body | Answer |
 | --- | --- | --- |
 | `POST /api/v1/work` | an item, see below | `201` with a new item, `200` with an existing one |
+| `POST /api/v1/work:batch` | `{"items": [...]}`, 1 to 100 items, see below | `200 {"results": [...]}`, one per item, by index |
 | `GET /api/v1/work?state=&source=&repo=&limit=&cursor=` | | `200 {"items": [...], "next_cursor": "..."}`, by priority (highest first) then oldest first; `next_cursor` is empty on the last page; `limit` is at most 200 |
 | `GET /api/v1/work/{id}` | | `200` item, with `allowed_transitions`: the states a transition may move it to now |
 | `PATCH /api/v1/work/{id}` | `{"title"?, "body"?, "priority"?}` | `200` item |
@@ -192,7 +193,9 @@ the output. As with the sandbox logs, every holder of the shared API token can r
 }
 ```
 
-Only `title` is required. `requires` lists the capabilities a worker needs to be handed the item. `state` is `design` or `ready` (default `ready`). Unknown fields are refused.
+Only `title` is required. `requires` lists the capabilities a worker needs to be handed the item. `state` is `design` or `ready` (default `ready`). Unknown fields are refused, as are a title over 1 KiB and a body over 256 KiB.
+When the server has an owners allowlist (`--github-webhook-orgs`, [config.md](config.md)), every entry of `repos`
+must be `owner/name` with one of those owners, or the item is `422 invalid_request`.
 Enqueueing an existing `(source, external_id)` returns that item with `200`, refreshing title and body only while
 it is in `design` or `ready`; it never changes the item's state. For work with no `source`, send an
 `Idempotency-Key` header: a repeat with the same key returns the first item and creates nothing. The response is:
@@ -209,6 +212,27 @@ curl -sS -X POST http://127.0.0.1:8080/api/v1/work \
   -H 'Idempotency-Key: nightly-2026-11-18' \
   -d '{"title": "rotate the staging certificates", "repos": ["autobutler-org/infra"]}'
 ```
+
+`POST /api/v1/work:batch` takes `{"items": [...]}`, 1 to 100 items of the same shape, and makes each on its own, so
+an invalid item does not stop the rest. It answers `200` with one result per item, in order:
+
+```json
+{"results": [
+  {"index": 0, "status": 201, "item": {...}, "created": true, "changed": true, "reason": ""},
+  {"index": 1, "status": 422, "error": {"code": "invalid_request", "message": "invalid input: title is required"}}
+]}
+```
+
+`status` and `error` are what `POST /api/v1/work` would have answered for that item alone. The batch itself is
+refused only when it cannot be read (`400 malformed_request`) or holds no items or more than 100
+(`422 invalid_request`). With an `Idempotency-Key` header, item `i` is made with the key `<key>/<i>`, so a retried
+batch returns the items the first one made.
+
+Each call to either route is recorded in `inbound_events` under source `api`, like a webhook delivery: the delivery
+ID is `work-<random>` or `batch-<random>`, the caller is in `actor`, and the result is `applied` when any item was
+created or changed, `ignored` when none was, `rejected` when every item was refused, or `error` when the database
+failed. The server logs each call's delivery ID with its result, and `factory adapters replay --source api <id>`
+runs a recorded call again ([adapters.md](adapters.md#the-api-input-adapter)).
 
 ## Webhooks
 
@@ -269,7 +293,8 @@ nothing. Checks and approvals are left to the poll. Any other event, such as `pi
 Takes the delivery back whatever became of it (`applied`, `ignored`, `rejected`, `error`, or never finished because
 the server stopped while applying it), parses its stored headers and payload with the source's adapter again, and
 applies the changes. The signature is not checked again: it was when the delivery came, and the secret may have
-been rotated since. Needs the API token like every `/api/v1` route. `factory adapters replay` calls it.
+been rotated since. Needs the API token like every `/api/v1` route. `factory adapters replay` calls it. Source
+`api` is a recorded enqueue call, which is enqueued again with the `Idempotency-Key` it was sent with.
 
 `200 {"result": "applied" | "ignored" | "rejected", "reason": "..."}`, recorded in `inbound_events` like a
 delivery; `404 not_found` for a delivery that was never stored; `503 adapter_not_configured` when the server has no

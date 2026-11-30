@@ -23,6 +23,8 @@ func TestWriteCommands(t *testing.T) {
 		"POST /api/v1/work/done/transitions":       {http.StatusConflict, `{"error":{"code":"illegal_transition","message":"illegal transition","current_state":"design","allowed":["ready","blocked","wont_fix"]}}`},
 		"POST /api/v1/work/waits/transitions":      apiError(409, "unfinished_dependencies", "an item it is blocked by is unfinished"),
 		"POST /api/v1/work/nope/transitions":       apiError(404, "not_found", "work item not found"),
+		"POST /api/v1/work:batch": ok(`{"results":[{"index":0,"status":201,"item":` + readyJSON + `,"created":true,"changed":true},` +
+			`{"index":1,"status":422,"error":{"code":"invalid_request","message":"invalid input: title is required"}}]}`),
 	}
 	dir := t.TempDir()
 	file := filepath.Join(dir, "item.json")
@@ -33,22 +35,39 @@ func TestWriteCommands(t *testing.T) {
 	if err := os.WriteFile(notJSON, []byte("title: x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	items := filepath.Join(dir, "items.jsonl")
+	if err := os.WriteFile(items, []byte("{\"title\": \"rotate the staging certificates\"}\n\n{\"body\": \"no title\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badLine := filepath.Join(dir, "bad.jsonl")
+	if err := os.WriteFile(badLine, []byte("{\"title\": \"one\"}\ntitle: two\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(dir, "empty.jsonl")
+	if err := os.WriteFile(empty, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := map[string][]string{
-		"enqueue":                {"work", "enqueue", "--title", "rotate the staging certificates", "--repos", "autobutler-org/infra"},
-		"enqueue_json":           {"work", "enqueue", "--title", "rotate the staging certificates", "--output", "json"},
-		"enqueue_file":           {"work", "enqueue", "--file", file},
-		"enqueue_no_title":       {"work", "enqueue"},
-		"enqueue_bad_state":      {"work", "enqueue", "--title", "x", "--state", "completed"},
-		"enqueue_file_and_flags": {"work", "enqueue", "--file", file, "--title", "x"},
-		"enqueue_missing_file":   {"work", "enqueue", "--file", "/nonexistent/item.json"},
-		"enqueue_not_json":       {"work", "enqueue", "--file", notJSON},
-		"move":                   {"work", "move", id, "design", "--reason", "needs a design"},
-		"move_json":              {"work", "move", "--output", "json", id, "design"},
-		"move_refused":           {"work", "move", "done", "completed"},
-		"move_blocked":           {"work", "move", "waits", "in_progress"},
-		"move_not_found":         {"work", "move", "nope", "ready"},
-		"move_bad_state":         {"work", "move", id, "sideways"},
-		"move_no_state":          {"work", "move", id},
+		"enqueue_from_file":           {"work", "enqueue", "--from-file", items},
+		"enqueue_from_file_json":      {"work", "enqueue", "--from-file", items, "--output", "json"},
+		"enqueue_from_file_and_flags": {"work", "enqueue", "--from-file", items, "--file", file},
+		"enqueue_from_file_bad_line":  {"work", "enqueue", "--from-file", badLine},
+		"enqueue_from_file_empty":     {"work", "enqueue", "--from-file", empty},
+		"enqueue":                     {"work", "enqueue", "--title", "rotate the staging certificates", "--repos", "autobutler-org/infra"},
+		"enqueue_json":                {"work", "enqueue", "--title", "rotate the staging certificates", "--output", "json"},
+		"enqueue_file":                {"work", "enqueue", "--file", file},
+		"enqueue_no_title":            {"work", "enqueue"},
+		"enqueue_bad_state":           {"work", "enqueue", "--title", "x", "--state", "completed"},
+		"enqueue_file_and_flags":      {"work", "enqueue", "--file", file, "--title", "x"},
+		"enqueue_missing_file":        {"work", "enqueue", "--file", "/nonexistent/item.json"},
+		"enqueue_not_json":            {"work", "enqueue", "--file", notJSON},
+		"move":                        {"work", "move", id, "design", "--reason", "needs a design"},
+		"move_json":                   {"work", "move", "--output", "json", id, "design"},
+		"move_refused":                {"work", "move", "done", "completed"},
+		"move_blocked":                {"work", "move", "waits", "in_progress"},
+		"move_not_found":              {"work", "move", "nope", "ready"},
+		"move_bad_state":              {"work", "move", id, "sideways"},
+		"move_no_state":               {"work", "move", id},
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -86,7 +105,17 @@ func TestWriteCommandsAgainstTheAPI(t *testing.T) {
 	if again := runOK("work", "enqueue", "--title", "an idea", "--idempotency-key", "k"); !strings.Contains(again, "Already enqueued "+id) {
 		t.Errorf("repeat with the same key = %q, want the first item", again)
 	}
+	items := filepath.Join(t.TempDir(), "items.jsonl")
+	if err := os.WriteFile(items, []byte(`{"title": "first", "source": "cron", "external_id": "c1"}`+"\n"+`{"title": ""}`+"\n"+`{"title": "third", "state": "design"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var stdout, stderr bytes.Buffer
+	if code := run(t.Context(), []string{"work", "enqueue", "--from-file", items}, &stdout, &stderr); code != 1 ||
+		strings.Count(stdout.String(), "enqueued ") != 2 || !strings.Contains(stderr.String(), "line 2: ") {
+		t.Errorf("--from-file: exit %d, stdout %q, stderr %q; want two enqueued and line 2 refused", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
 	if code := run(t.Context(), []string{"work", "move", id, "completed"}, &stdout, &stderr); code != 1 ||
 		!strings.Contains(stderr.String(), "From design it may move to: ready, blocked, wont_fix.") {
 		t.Errorf("illegal move: exit %d, stderr %q; want the allowed targets", code, stderr.String())
