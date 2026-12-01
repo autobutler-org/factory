@@ -18,13 +18,15 @@ const (
 	InboundError    = "error"
 )
 
-// Delivery is one webhook delivery an input adapter received: its source,
-// the ID the sender gave it, and what was sent.
+// Delivery is one webhook delivery an input adapter received, or one call
+// to the API input adapter: its source, the ID the sender gave it, what was
+// sent, and, for an API call, the caller as "kind/id", such as user/api.
 type Delivery struct {
 	Source  string
 	ID      string
 	Headers map[string][]string
 	Payload []byte
+	Actor   string
 }
 
 // ReceiveDelivery stores d before it is applied and reports whether it is
@@ -43,7 +45,7 @@ func (s *Service) ReceiveDelivery(ctx context.Context, d Delivery) (bool, error)
 	if payload == nil {
 		payload = []byte{}
 	}
-	_, err = db.New(s.pool).ReceiveInbound(ctx, db.ReceiveInboundParams{Source: d.Source, DeliveryID: d.ID, Headers: headers, Payload: payload})
+	_, err = db.New(s.pool).ReceiveInbound(ctx, db.ReceiveInboundParams{Source: d.Source, DeliveryID: d.ID, Headers: headers, Payload: payload, Actor: d.Actor})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return false, nil
@@ -80,7 +82,7 @@ func (s *Service) TakeDelivery(ctx context.Context, source, id string) (Delivery
 	if err != nil {
 		return Delivery{}, notFound(err, "delivery "+id+" from "+source)
 	}
-	d := Delivery{Source: row.Source, ID: row.DeliveryID, Payload: row.Payload}
+	d := Delivery{Source: row.Source, ID: row.DeliveryID, Payload: row.Payload, Actor: row.Actor}
 	if err := json.Unmarshal(row.Headers, &d.Headers); err != nil {
 		return Delivery{}, fmt.Errorf("decode the headers of delivery %s: %w", id, err)
 	}

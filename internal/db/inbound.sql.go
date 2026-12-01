@@ -14,7 +14,7 @@ const finishInbound = `-- name: FinishInbound :one
 UPDATE inbound_events
 SET processed_at = now(), result = $1::text, error = $2
 WHERE source = $3 AND delivery_id = $4
-RETURNING id, source, delivery_id, received_at, headers, payload, processed_at, result, error
+RETURNING id, source, delivery_id, received_at, headers, payload, processed_at, result, error, actor
 `
 
 type FinishInboundParams struct {
@@ -42,6 +42,7 @@ func (q *Queries) FinishInbound(ctx context.Context, arg FinishInboundParams) (I
 		&i.ProcessedAt,
 		&i.Result,
 		&i.Error,
+		&i.Actor,
 	)
 	return i, err
 }
@@ -90,13 +91,13 @@ func (q *Queries) GetPullRequestItem(ctx context.Context, arg GetPullRequestItem
 }
 
 const receiveInbound = `-- name: ReceiveInbound :one
-INSERT INTO inbound_events (source, delivery_id, headers, payload)
-VALUES ($1, $2, $3, $4)
+INSERT INTO inbound_events (source, delivery_id, headers, payload, actor)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (source, delivery_id) DO UPDATE
-SET received_at = now(), headers = EXCLUDED.headers, payload = EXCLUDED.payload,
+SET received_at = now(), headers = EXCLUDED.headers, payload = EXCLUDED.payload, actor = EXCLUDED.actor,
     processed_at = NULL, result = NULL, error = ''
 WHERE inbound_events.result = 'error'
-RETURNING id, source, delivery_id, received_at, headers, payload, processed_at, result, error
+RETURNING id, source, delivery_id, received_at, headers, payload, processed_at, result, error, actor
 `
 
 type ReceiveInboundParams struct {
@@ -104,6 +105,7 @@ type ReceiveInboundParams struct {
 	DeliveryID string          `json:"delivery_id"`
 	Headers    json.RawMessage `json:"headers"`
 	Payload    []byte          `json:"payload"`
+	Actor      string          `json:"actor"`
 }
 
 // Stores a delivery, or takes back one whose last attempt failed with an error. No row comes back when the delivery
@@ -114,6 +116,7 @@ func (q *Queries) ReceiveInbound(ctx context.Context, arg ReceiveInboundParams) 
 		arg.DeliveryID,
 		arg.Headers,
 		arg.Payload,
+		arg.Actor,
 	)
 	var i InboundEvent
 	err := row.Scan(
@@ -126,6 +129,7 @@ func (q *Queries) ReceiveInbound(ctx context.Context, arg ReceiveInboundParams) 
 		&i.ProcessedAt,
 		&i.Result,
 		&i.Error,
+		&i.Actor,
 	)
 	return i, err
 }
@@ -134,7 +138,7 @@ const takeInbound = `-- name: TakeInbound :one
 UPDATE inbound_events
 SET processed_at = NULL, result = NULL, error = ''
 WHERE source = $1 AND delivery_id = $2
-RETURNING id, source, delivery_id, received_at, headers, payload, processed_at, result, error
+RETURNING id, source, delivery_id, received_at, headers, payload, processed_at, result, error, actor
 `
 
 type TakeInboundParams struct {
@@ -156,6 +160,7 @@ func (q *Queries) TakeInbound(ctx context.Context, arg TakeInboundParams) (Inbou
 		&i.ProcessedAt,
 		&i.Result,
 		&i.Error,
+		&i.Actor,
 	)
 	return i, err
 }

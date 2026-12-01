@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/autobutler-org/factory/internal/api"
 	"github.com/autobutler-org/factory/internal/apiclient"
 	"github.com/autobutler-org/factory/internal/work"
 )
@@ -18,16 +19,21 @@ import (
 func workEnqueueCommand() command {
 	return command{
 		name:    "work enqueue",
-		summary: "Enqueue work by value, or from a JSON file.",
+		summary: "Enqueue work by value, from a JSON file, or a batch from a JSONL file.",
 		about: `Enqueue one work item by value: --title and the other flags, or --file with
 the JSON body POST /api/v1/work takes (docs/api.md). Enqueueing an item that
 exists, by --source and --external-id or by --idempotency-key, returns it and
-creates nothing. Enqueueing by tracker URL waits on the input adapters (#7, #18).`,
+creates nothing.
+
+--from-file enqueues a batch: one such JSON item per line, sent 100 to a
+request (POST /api/v1/work:batch). Each line is enqueued or refused on its
+own; the refused ones are named by line, and the command then exits 1.`,
 		env: clientEnv,
 		setup: func(fs *flag.FlagSet) runner {
 			cf := addClientFlags(fs)
 			file := fs.String("file", "", "read the item from this JSON `file`; - reads stdin. No other item flag may be given with it")
-			title := fs.String("title", "", "the item's `title` (required without --file)")
+			fromFile := fs.String("from-file", "", "enqueue a batch: one JSON item per line of this JSONL `file`; - reads stdin. No other item flag may be given with it")
+			title := fs.String("title", "", "the item's `title` (required without --file or --from-file)")
 			body := fs.String("body", "", "the item's description, the brief an agent works from")
 			repos := fs.String("repos", "", "comma-separated `repositories` (owner/name) the work changes")
 			source := fs.String("source", "", "the tracker the item comes from, such as github")
@@ -40,15 +46,34 @@ creates nothing. Enqueueing by tracker URL waits on the input adapters (#7, #18)
 			key := fs.String("idempotency-key", "", "a `key` for work with no source: a repeat with the same key creates nothing")
 			return func(ctx context.Context, _ []string, s streams) int {
 				const name = "work enqueue"
-				var item any
-				if *file != "" {
+				// itemFlags are the item flags given besides from.
+				itemFlags := func(from string) []string {
 					given := []string{}
 					fs.Visit(func(f *flag.Flag) {
-						if f.Name != "file" && f.Name != "server" && f.Name != "output" && f.Name != "idempotency-key" {
+						if f.Name != from && f.Name != "server" && f.Name != "output" && f.Name != "idempotency-key" {
 							given = append(given, "--"+f.Name)
 						}
 					})
-					if len(given) > 0 {
+					return given
+				}
+				if *fromFile != "" {
+					if given := itemFlags("from-file"); len(given) > 0 {
+						return usageError(s, name, "--from-file holds the items; drop "+strings.Join(given, " ")+" or put it in the file")
+					}
+					items, lines, err := readItems(*fromFile, s.in)
+					if err != nil {
+						fmt.Fprintf(s.err, "factory %s: %v\n", name, err)
+						return 1
+					}
+					c, code := cf.connect(s, name)
+					if c == nil {
+						return code
+					}
+					return enqueueBatches(ctx, c, s, items, lines, *key)
+				}
+				var item any
+				if *file != "" {
+					if given := itemFlags("file"); len(given) > 0 {
 						return usageError(s, name, "--file holds the whole item; drop "+strings.Join(given, " ")+" or put it in the file")
 					}
 					raw, err := readItem(*file, s.in)
@@ -93,6 +118,88 @@ creates nothing. Enqueueing by tracker URL waits on the input adapters (#7, #18)
 			}
 		},
 	}
+}
+
+// enqueueBatches sends items in batches of api.MaxBatch and prints each
+// one's result by its line in the file. A refused item is named on stderr,
+// and makes the exit code 1. With an idempotency key, batch n is sent with
+// key "<key>/<n>".
+func enqueueBatches(ctx context.Context, c *client, s streams, items []json.RawMessage, lines []int, key string) int {
+	type lineResult struct {
+		Line int `json:"line"`
+		apiclient.BatchResult
+	}
+	var all []lineResult
+	refused := 0
+	for start := 0; start < len(items); start += api.MaxBatch {
+		end := min(start+api.MaxBatch, len(items))
+		batchKey := ""
+		if key != "" {
+			batchKey = fmt.Sprintf("%s/%d", key, start/api.MaxBatch)
+		}
+		results, err := c.EnqueueBatch(ctx, items[start:end], batchKey)
+		if err != nil {
+			if start > 0 {
+				fmt.Fprintf(s.err, "factory %s: the items before line %d were sent; the rest were not.\n", c.name, lines[start])
+			}
+			return c.fail(s, err, olderServer)
+		}
+		for _, r := range results {
+			line := lines[start+r.Index]
+			all = append(all, lineResult{Line: line, BatchResult: r})
+			switch {
+			case r.Error != nil:
+				refused++
+				fmt.Fprintf(s.err, "factory %s: line %d: %s (%s)\n", c.name, line, r.Error.Message, r.Error.Code)
+			case c.json:
+			case r.Created:
+				fmt.Fprintf(s.out, "line %d: enqueued %s: %s (%s)\n", line, r.Item.ID, r.Item.Title, r.Item.State)
+			case r.Changed:
+				fmt.Fprintf(s.out, "line %d: already enqueued %s: %s (%s); title and body refreshed\n", line, r.Item.ID, r.Item.Title, r.Item.State)
+			default:
+				fmt.Fprintf(s.out, "line %d: already enqueued %s: %s (%s); left as it was: %s\n", line, r.Item.ID, r.Item.Title, r.Item.State, r.Reason)
+			}
+		}
+	}
+	if c.json {
+		if code := printJSON(s, all); code != 0 {
+			return code
+		}
+	}
+	if refused > 0 {
+		fmt.Fprintf(s.err, "factory %s: %d of %d items were not enqueued. Fix those lines and run again with only them; "+
+			"lines that were enqueued and carry a source and external_id are not duplicated.\n", c.name, refused, len(items))
+		return 1
+	}
+	return 0
+}
+
+// readItems reads JSONL from path, or from in for "-": one JSON item per
+// line, blank lines skipped. lines holds each item's line number.
+func readItems(path string, in io.Reader) (items []json.RawMessage, lines []int, err error) {
+	var raw []byte
+	if path == "-" {
+		raw, err = io.ReadAll(in)
+	} else {
+		raw, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read --from-file: %w. Point it at a JSONL file, or - for stdin", err)
+	}
+	for i, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if !json.Valid([]byte(line)) {
+			return nil, nil, fmt.Errorf("line %d of --from-file %s is not JSON; fix it to hold one JSON object with the fields in docs/api.md. Nothing was sent", i+1, path)
+		}
+		items, lines = append(items, json.RawMessage(line)), append(lines, i+1)
+	}
+	if len(items) == 0 {
+		return nil, nil, fmt.Errorf("--from-file %s holds no items; fix it to hold one JSON object per line", path)
+	}
+	return items, lines, nil
 }
 
 // readItem reads a JSON item from path, or from in for "-".

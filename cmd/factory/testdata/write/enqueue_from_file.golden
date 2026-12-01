@@ -1,0 +1,7 @@
+$ factory work enqueue --from-file $TMP/items.jsonl
+exit 1
+--- stdout
+line 1: enqueued 0b8c1f9e-0000-4000-8000-000000000002: rotate the staging certificates (ready)
+--- stderr
+factory work enqueue: line 3: invalid input: title is required (invalid_request)
+factory work enqueue: 1 of 2 items were not enqueued. Fix those lines and run again with only them; lines that were enqueued and carry a source and external_id are not duplicated.

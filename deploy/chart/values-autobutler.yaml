@@ -35,6 +35,8 @@ postgres:
 github:
   appId: "5304111"
   privateKeySecretName: factory-github-app
+  # Work enqueued through the API may name only this owner's repositories. No webhook secret yet (#56).
+  webhookOrgs: autobutler-org
 
 # ClusterIP: the Service is plain HTTP with no sign-in, so it stays off the internet until #56. Reach it with
 # kubectl port-forward. factory.cloud.autobutler.org points at the public IP these annotations name, which a

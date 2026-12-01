@@ -1,0 +1,6 @@
+$ factory work enqueue --from-file $TMP/items.jsonl --file $TMP/item.json
+exit 2
+--- stdout
+--- stderr
+factory work enqueue: --from-file holds the items; drop --file or put it in the file
+Run 'factory work enqueue --help' for usage.

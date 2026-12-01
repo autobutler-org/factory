@@ -1,0 +1,5 @@
+$ factory work enqueue --from-file $TMP/bad.jsonl
+exit 1
+--- stdout
+--- stderr
+factory work enqueue: line 2 of --from-file $TMP/bad.jsonl is not JSON; fix it to hold one JSON object with the fields in docs/api.md. Nothing was sent

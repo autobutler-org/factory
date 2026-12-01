@@ -64,7 +64,8 @@ func serveSetup(fs *flag.FlagSet) runner {
 	appID := fs.String("github-app-id", "", "GitHub App `ID` that mints workers' repository tokens; set it with --github-app-key-file, or leave both unset")
 	appKeyFile := fs.String("github-app-key-file", "", "the GitHub App's PEM private key `file`")
 	githubAPI := fs.String("github-api-url", codehost.DefaultGitHubAPI, "GitHub REST API base `URL`")
-	webhookOrgs := fs.String("github-webhook-orgs", "", "comma-separated repository `owners` whose GitHub webhooks POST /webhooks/github takes; needs "+webhookSecretEnv)
+	webhookOrgs := fs.String("github-webhook-orgs", "", "comma-separated repository `owners` the factory takes work for: the only owners whose GitHub webhooks POST /webhooks/github takes (required with "+
+		webhookSecretEnv+"), and whose repositories enqueued work may name. Unset, enqueued work may name any repository")
 	labelPrefix := fs.String("github-label-prefix", "factory:", "`prefix` of the GitHub issue labels that name a state: design, ready and blocked")
 	launch := addLauncherFlags(fs)
 	return func(ctx context.Context, _ []string, s streams) int {
@@ -91,7 +92,8 @@ func serveSetup(fs *flag.FlagSet) runner {
 			fmt.Fprintf(stderr, "factory serve: set both --github-app-id and --github-app-key-file to mint repository tokens, or neither.\n")
 			return 2
 		}
-		inputs, err := inputAdapters(os.Getenv(webhookSecretEnv), *webhookOrgs, *labelPrefix)
+		owners := splitList(*webhookOrgs)
+		inputs, err := inputAdapters(os.Getenv(webhookSecretEnv), owners, *labelPrefix)
 		if err != nil {
 			fmt.Fprintf(stderr, "factory serve: %v\n", err)
 			return 2
@@ -163,6 +165,7 @@ func serveSetup(fs *flag.FlagSet) runner {
 		apiConfig := api.Config{
 			Work: svc, Ready: ready, Token: token, Logger: logger, MintToken: mintToken, CommitIdentity: commitIdentity,
 			UI: server.UI(server.Public()), Version: version, Doctor: serverChecks(ready, app, jobs, svc), Adapters: inputs,
+			RepoOwners: owners,
 		}
 		if jobs != nil {
 			// Assigned only when set: a nil *Jobs in the interface would not be nil.

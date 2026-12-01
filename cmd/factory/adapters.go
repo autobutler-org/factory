@@ -18,8 +18,10 @@ func adaptersReplayCommand() command {
 		about: `Ask the server to parse and apply a webhook delivery it stored again, after a
 fix to its adapter, or when the server stopped while applying it. <delivery>
 is the ID the sender gave it (GitHub shows it under the webhook's Recent
-Deliveries). Its signature is not checked again. Prints the result: applied,
-ignored or rejected, and why.`,
+Deliveries). Its signature is not checked again. With --source api, it is a
+recorded call to POST /api/v1/work or /api/v1/work:batch (the server's log
+names its ID), which is enqueued again. Prints the result: applied, ignored
+or rejected, and why.`,
 		env: clientEnv,
 		setup: func(fs *flag.FlagSet) runner {
 			cf := addClientFlags(fs)

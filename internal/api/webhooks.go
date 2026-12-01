@@ -76,9 +76,19 @@ func (h handlers) webhook(w http.ResponseWriter, r *http.Request) {
 // replay is POST /api/v1/adapters/{source}/deliveries/{id}/replay: a stored
 // delivery parsed and applied again, after a bug fix or a crash. Its
 // signature is not checked again; it was when the delivery came. Every
-// outcome is a 200 that says what it was.
+// outcome is a 200 that says what it was. Source "api" is a recorded call
+// to the API input adapter, enqueued again (replayCall).
 func (h handlers) replay(w http.ResponseWriter, r *http.Request) {
 	source, id := r.PathValue("source"), r.PathValue("id")
+	if source == apiSource {
+		d, err := h.cfg.Work.TakeDelivery(r.Context(), source, id)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		h.replayCall(w, r, d)
+		return
+	}
 	a, ok := h.adapters[source]
 	if !ok {
 		writeError(w, r, http.StatusServiceUnavailable, "adapter_not_configured", fmt.Sprintf("this server has no input adapter for source %q: "+
