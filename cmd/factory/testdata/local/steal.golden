@@ -1,0 +1,6 @@
+$ factory work steal 0b8c1f9e-0000-4000-8000-000000000002
+exit 0
+--- stdout
+Took 0b8c1f9e-0000-4000-8000-000000000002: rotate the staging certificates
+Next: 'factory work checkout 0b8c1f9e-0000-4000-8000-000000000002' prints the setup; 'factory work release 0b8c1f9e-0000-4000-8000-000000000002' gives it back.
+--- stderr

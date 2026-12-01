@@ -1,0 +1,5 @@
+$ factory work release expired
+exit 1
+--- stdout
+--- stderr
+factory work release: your claim on expired ran out and there is nothing to release. Run 'factory work claim expired' to claim it again.

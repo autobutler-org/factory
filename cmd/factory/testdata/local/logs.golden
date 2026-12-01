@@ -1,0 +1,6 @@
+$ factory work logs 0b8c1f9e-0000-4000-8000-000000000001
+exit 0
+--- stdout
+claimed implement
+session running
+--- stderr

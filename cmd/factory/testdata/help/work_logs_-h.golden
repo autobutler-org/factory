@@ -1,0 +1,27 @@
+$ factory work logs -h
+exit 0
+--- stdout
+usage: factory work logs [flags] <id>
+
+Print the last lines of the worker log of the sandbox working an item: its
+newest running sandbox, or its newest one when none is running. With
+--follow, keep printing new lines until interrupted. --output json prints
+each line as one JSON object.
+
+Flags:
+  --f
+      short for --follow
+  --follow
+      keep printing new lines until interrupted
+  --output FORMAT
+      output format: table or json (default table)
+  --server URL
+      the factory server's URL, such as http://127.0.0.1:8080 (default
+      $FACTORY_SERVER)
+
+Environment:
+  FACTORY_SERVER       the server's URL when --server is not given
+  FACTORY_API_TOKEN    an API token from 'factory tokens create', or the
+                       token the server was started with. When unset, the
+                       sign-in 'factory login' stored for the server is used
+--- stderr

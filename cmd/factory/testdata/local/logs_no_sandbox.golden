@@ -1,0 +1,5 @@
+$ factory work logs 0b8c1f9e-0000-4000-8000-000000000002
+exit 1
+--- stdout
+--- stderr
+factory work logs: 0b8c1f9e-0000-4000-8000-000000000002 has no sandbox: one runs only while a cluster worker works the item, and is removed a while after it ends. Run 'factory work show 0b8c1f9e-0000-4000-8000-000000000002' to see its state.

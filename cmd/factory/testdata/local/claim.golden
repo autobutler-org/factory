@@ -1,0 +1,7 @@
+$ factory work claim 0b8c1f9e-0000-4000-8000-000000000002
+exit 0
+--- stdout
+Claimed 0b8c1f9e-0000-4000-8000-000000000002: rotate the staging certificates
+The lease ends at 2026-11-18 12:10:00 UTC unless your worker heartbeats; then the item goes back to ready.
+Next: 'factory work checkout 0b8c1f9e-0000-4000-8000-000000000002' prints the setup; 'factory work release 0b8c1f9e-0000-4000-8000-000000000002' gives it back.
+--- stderr

@@ -1,0 +1,5 @@
+$ factory work claim done
+exit 1
+--- stdout
+--- stderr
+factory work claim: done is completed; only a ready item can be claimed. If it should be worked now, run 'factory work move done ready' first.

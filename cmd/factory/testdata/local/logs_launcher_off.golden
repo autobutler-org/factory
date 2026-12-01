@@ -1,0 +1,5 @@
+$ factory work logs off
+exit 1
+--- stdout
+--- stderr
+factory work logs: the server refused: the launcher is off, so this server runs no sandboxes; start factory serve with --launcher (sandboxes_not_configured). Run 'factory doctor' if the cause is not clear.

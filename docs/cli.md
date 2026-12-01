@@ -70,10 +70,15 @@ sign-in; deleting the file signs out. `FACTORY_API_TOKEN`, when set, is sent ins
 | `factory tokens list` | The API tokens: name, scopes, active, expired or revoked, created when and by whom. Never their secrets. |
 | `factory tokens revoke <name>` | Revoke a token; the server refuses it from the next request on. |
 | `factory version` | Print the version, commit, and build date stamped into the binary. |
+| `factory work checkout <id>` | Print the setup for a locally claimed item: per repository, a `git clone` and a switch to the branch a worker would use (the remote one when it was pushed), then the item's title, source link and body. It runs nothing. An item not claimed locally says to claim or steal it. |
+| `factory work claim <id>` | Claim a `ready` item for your own machine, held by your local worker (`POST /api/v1/work/{id}/claim`). Prints when the claim's lease ends: nothing in the CLI renews it, so the item goes back to `ready` then. An item already being worked says who to ask and how to steal it; one in another state says how to make it ready. |
 | `factory work enqueue --title T [--body B] [--repos R,...] [--state design\|ready] ...` | Enqueue work by value; `--file F` (or `-` for stdin) sends a JSON item as `POST /api/v1/work` takes it. A repeat of a sourced item or an `--idempotency-key` returns the first. `factory work enqueue <url>` enqueues a tracker item by reference (a GitHub issue URL), with only `--state`, `--priority`, `--blocked-by` and `--requires` beside it. `--from-file F.jsonl` (or `-`) enqueues one JSON item per line, 100 to a `POST /api/v1/work:batch`; it prints each result by line, names each refused line on stderr, and then exits 1. |
 | `factory work list [--state S] [--source S] [--repo R] [--claimed-by ID] [--limit N] [--cursor C]` | A table of work items, highest priority first, then oldest. The next page's cursor goes to stderr. `--mine` waits on sign-in (#15). |
+| `factory work logs <id> [-f]` | Print the last lines of the worker log of the item's newest running sandbox (or newest sandbox), and with `-f`/`--follow` keep polling for new lines every two seconds until interrupted. `--output json` prints one JSON object per line. An item with no sandbox says so and how to see its state. |
 | `factory work move <id> <state> [--reason R]` | Ask the state machine to move an item. When it refuses, the states the item may move to from where it is are printed, and the exit code is 1. |
+| `factory work release <id> [--reason R]` | Give back an item you hold under a local claim; it goes back to `ready`, not counted as an attempt. Someone else's claim, or one whose lease ran out, says what to do instead. |
 | `factory work show <id>` | One item, its latest step graph, and its event timeline. |
+| `factory work steal <id>` | Take an `in_progress` item from the cluster worker or person working it, as your local claim (admin). The timeline records you and who it was taken from. |
 | `factory worker` | Run the step executor in a worker sandbox. |
 | `factory workers list` | The worker registry: name, kind, state, version, last seen, and what each holds. |
 

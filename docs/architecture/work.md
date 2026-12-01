@@ -62,7 +62,7 @@ stateDiagram-v2
 | --- | --- |
 | `design` | Being specified, not ready to build |
 | `ready` | Can be claimed |
-| `in_progress` | Claimed and being worked |
+| `in_progress` | Claimed and being worked: by cluster workers step by step, or whole by a developer's local claim, which an admin may steal ([api.md](../api.md#local-claims)) |
 | `in_review` | A change exists and is under review |
 | `blocked` | Cannot proceed until something outside changes |
 | `failed` | Attempts exhausted or a non-retryable failure |

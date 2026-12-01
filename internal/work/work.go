@@ -30,7 +30,10 @@
 // auth.Principal it authenticates; which scope a route needs is the API's.
 // StartSignIn and TakeSignIn keep an OIDC sign-in in flight, used once;
 // CreateSession, SessionPrincipal and EndSession keep sign-in sessions as
-// hashes of their IDs.
+// hashes of their IDs. ClaimLocal, ReleaseLocal and Steal are a person's
+// local claims (#12), held by the person's own local worker (LocalWorker)
+// and recorded as the person; Steal takes an in_progress item from whoever
+// works it.
 // PutStepOutput and StepOutput keep and read
 // the output of a step's gate run, capped at MaxStepOutputBytes and kept for
 // StepOutputRetention. With WithTracer, each attempt at an item is one

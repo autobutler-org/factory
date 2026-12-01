@@ -36,7 +36,7 @@ Each route needs one **scope**, its endpoint class. A token holds a set of scope
 | `work:read` | every `GET` under `/api/v1` but `/api/v1/tokens`: work, events, outputs, graphs, sandboxes and their logs, gate output, workers, status, doctor, delivery metrics | yes | yes | yes |
 | `work:enqueue` | `POST /api/v1/work` and `POST /api/v1/work:batch` | no | yes | yes |
 | `work:write` | every other write: `PATCH` an item, transitions, dependencies, replan, completing a wait step, recording an output, replaying an adapter delivery, recording a deployment or change failure, and the claim, stage, result, release, heartbeat, gate output upload and code host token routes a worker outside the cluster uses | no | yes | yes |
-| `admin` | `POST`, `GET` and `DELETE` under `/api/v1/tokens` | no | no | yes |
+| `admin` | `POST`, `GET` and `DELETE` under `/api/v1/tokens`, and `POST /api/v1/work/{id}/steal` | no | no | yes |
 
 A token scoped to `work:enqueue` alone, for a script that only files work, gets `403 insufficient_scope` everywhere
 else. Neither the shared token nor an API token may act as a worker while the launcher is on
@@ -123,6 +123,9 @@ role or scopes, not both; `expires_at` must be in the future and is optional.
 | `GET /api/v1/work/{id}/sandboxes` | | `200 {"sandboxes": [...]}`, the item's worker sandboxes that still exist, oldest first; see [Sandbox logs](#sandbox-logs) |
 | `GET /api/v1/work/{id}/sandboxes/{name}/logs?tail=` or `?after=` | | `200` a read of the sandbox's worker log; see [Sandbox logs](#sandbox-logs) |
 | `GET /api/v1/steps/{id}/output` | | `200` the combined output of the step's latest gate run, as `text/plain`; see [Gate output](#gate-output) |
+| `POST /api/v1/work/{id}/claim` | none, or `{}` | `200` item: a person's local claim of a `ready` item; see [Local claims](#local-claims) |
+| `POST /api/v1/work/{id}/release` | none, or `{"reason"?}` | `200` item, back in `ready`: the caller gives back its own local claim |
+| `POST /api/v1/work/{id}/steal` | | `200` item: the caller (admin) takes an `in_progress` item from whoever works it; see [Local claims](#local-claims) |
 | `POST /api/v1/work/{id}/replan` | | `200` with the new graph, planned with each repository's `.factory/config.toml` read again; `409 not_replannable` unless the item is `in_progress` or `in_review`; `422 invalid_request` when a config is missing or unusable; `503 config_unavailable` when the code host cannot be read |
 
 `allowed_transitions` is in state table order, and leaves out a move the server would refuse for the item's
@@ -133,6 +136,30 @@ can still make the transition answer `409` with the moves allowed then. Only the
 `GET /api/v1/work` also filters on `claimed_by=<worker id>`. States and transition rules are in
 [architecture/work.md](architecture/work.md); the step graph, its states and the default template are in
 [architecture/graph.md](architecture/graph.md).
+
+## Local claims
+
+A person takes work to their own machine (#12) with `POST /api/v1/work/{id}/claim` and no `worker_id`: the item
+moves from `ready` to `in_progress`, held by the caller's **local worker**, a worker of kind `local` named after the
+caller's principal (`token:<name>`, `shared-token` or `local`), which the server registers the first time. The
+item's graph is handed over and its unfinished steps canceled, as for any local claim
+([architecture/workers.md](architecture/workers.md#the-item-protocol-local-claims)). The `claimed` event records the
+person as the actor and the worker in its payload. The claim has a lease like every other claim: unless something
+heartbeats for that worker (`POST /api/v1/workers/{id}/heartbeat`), the reaper returns the item to `ready` when the
+lease ends. Claiming an item that is not `ready` is `409 illegal_transition`.
+
+`POST /api/v1/work/{id}/release` with no `worker_id` gives back the caller's own local claim (`released` event, the
+person as the actor); anyone else's is `409 not_claimant`, and one whose lease ran out `409 lease_expired`.
+
+`POST /api/v1/work/{id}/steal` (the `admin` scope) takes an `in_progress` item from whoever works it, a cluster
+worker running one of its steps or another person's local claim, and gives it to the caller's local worker. The
+graph is handed over, so a cluster worker finds its step missing from its next heartbeat and gets
+`409 not_claimant` on its next report; a former local holder gets `409 not_claimant` too. The item stays
+`in_progress`. The `stolen` event records the caller as the actor, `worker_id` (the caller's local worker) and
+`from_workers` (the workers that held the item or a running step). An item that is not `in_progress`, or that the
+caller already holds, is `409 not_stealable`.
+
+With a `worker_id`, `claim` and `release` are the item protocol of a worker outside the cluster, unchanged.
 
 ## Workers
 
@@ -507,6 +534,7 @@ Every error has the same shape:
 | 409 | `output_conflict` | The output already belongs to another item. |
 | 409 | `not_claimant`, `lease_expired`, `worker_not_active` | Worker protocol; see [architecture/workers.md](architecture/workers.md#errors). |
 | 409 | `not_waiting` | Completing a step that is not a wait step waiting for its event. |
+| 409 | `not_stealable` | Stealing an item that is not `in_progress`, or that the caller already holds. |
 | 409 | `not_replannable` | Replanning an item that is not `in_progress` or `in_review`. |
 | 403 | `repo_not_allowed` | A code host token was asked for a repository the claim does not cover. |
 | 403 | `forbidden`, `workload_identity_required` | A worker credential acting outside its own worker and chain, or the shared token acting as a worker while the launcher is on; see [architecture/workers.md](architecture/workers.md#workload-identity). |

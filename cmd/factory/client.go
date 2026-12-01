@@ -154,6 +154,7 @@ const olderServer = "The server may be older than this factory; run 'factory doc
 func printJSON(s streams, v any) int {
 	enc := json.NewEncoder(s.out)
 	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
 		fmt.Fprintf(s.err, "factory: write the output: %v\n", err)
 		return 1

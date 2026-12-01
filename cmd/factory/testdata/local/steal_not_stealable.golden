@@ -1,0 +1,5 @@
+$ factory work steal done
+exit 1
+--- stdout
+--- stderr
+factory work steal: work item done is completed; only an in_progress item can be stolen: item cannot be stolen. To take a ready item, run 'factory work claim done'; 'factory work show done' shows its state.

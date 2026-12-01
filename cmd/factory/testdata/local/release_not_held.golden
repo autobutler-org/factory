@@ -1,0 +1,5 @@
+$ factory work release 0b8c1f9e-0000-4000-8000-000000000001
+exit 1
+--- stdout
+--- stderr
+factory work release: you do not hold 0b8c1f9e-0000-4000-8000-000000000001; only the holder of a claim can release it. Run 'factory work show 0b8c1f9e-0000-4000-8000-000000000001' to see who holds it, or 'factory work claim 0b8c1f9e-0000-4000-8000-000000000001' to claim it if it is ready.

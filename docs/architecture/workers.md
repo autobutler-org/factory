@@ -390,6 +390,12 @@ sequenceDiagram
     end
 ```
 
+A person (the `factory work claim` command) skips registration: a claim without a `worker_id` registers the
+caller's own local worker, named after the caller's principal, and claims through it. See
+[api.md](../api.md#local-claims), which also covers `steal`. The lease rules below apply to such a claim unchanged:
+it expires when nothing heartbeats for that worker. (#12 asks for local claims without a heartbeat or lease expiry;
+that is not built, pending a decision.)
+
 1. **Register** once at startup, and again whenever the worker restarts. The same `name` gets the same `id` back
    and the row is refreshed and made `active`.
 2. **Claim** one `ready` item by ID. The server moves it to `in_progress`, sets `claimed_by`, `claimed_at` and
@@ -424,7 +430,7 @@ A retryable failure reported by the worker follows the same rule as stuck work: 
 item goes back to `ready` after `--retry-delay` until `--max-attempts`, then `failed`. A non-retryable failure is
 counted and goes straight to `failed`. A release or an expired lease is not counted.
 
-Every claim, release, stage report, result, output, expiry and stuck revocation writes a `work_events` row.
+Every claim, release, steal, stage report, result, output, expiry and stuck revocation writes a `work_events` row.
 Heartbeats do not, because they would bury the history; they only move `workers.last_seen_at` and the leases.
 
 ## HTTP contract
@@ -481,7 +487,8 @@ The work item, as every route returns it:
 
 ### Claim one item: `POST /api/v1/work/{id}/claim`
 
-`{"worker_id": "6f1c..."}`. For developers (#12): ignores capabilities and retry delay, still refuses an item that
+`{"worker_id": "6f1c..."}`, or no `worker_id` for a person's claim through their local worker
+([api.md](../api.md#local-claims)). For developers (#12): ignores capabilities and retry delay, still refuses an item that
 is not `ready` (`409 illegal_transition`) or has an unfinished dependency (`409 unfinished_dependencies`). Hands
 the item's graph over and cancels its unfinished steps. `200` with the item.
 
@@ -537,7 +544,16 @@ The outputs decide how an item ends; see [work.md](work.md#outputs-and-completio
 ### Release: `POST /api/v1/work/{id}/release`
 
 `{"worker_id": "6f1c...", "reason": "shutting down"}`. Back to `ready`, not counted as an attempt. `200` with the
-item.
+item. Without `worker_id`, the caller releases its own local claim.
+
+### Steal: `POST /api/v1/work/{id}/steal`
+
+For admins (#12), not workers. Takes an `in_progress` item from whoever holds it or one of its running steps and
+gives it whole to the caller's local worker: the graph is handed over and its unfinished steps canceled, the same as
+a local claim, but without a state change. A cluster worker whose step was canceled finds it missing from `held` at
+its next heartbeat and gets `409 not_claimant` on any report; a former local holder likewise. Event `stolen`, with
+the caller as the actor, `worker_id` and `from_workers`. `409 not_stealable` for an item that is not `in_progress`
+or that the caller already holds.
 
 ### Errors
 
@@ -560,6 +576,7 @@ handle:
 | 409 | `no_outputs` | A result of `in_review` or `completed` with nothing recorded. Record outputs or report `failed`. |
 | 409 | `output_conflict` | That pull request or commit belongs to another item. |
 | 409 | `not_waiting` | Completing a step that is not a waiting wait step. |
+| 409 | `not_stealable` | Stealing an item that is not `in_progress`, or one the caller already holds. |
 | 409 | `not_replannable` | Replanning an item that is not `in_progress` or `in_review`. |
 | 403 | `repo_not_allowed` | A code host token was asked for a repository the claim does not cover. |
 | 503 | `codehost_not_configured` | The server has no GitHub App; it cannot mint code host tokens. |

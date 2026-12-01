@@ -6,7 +6,7 @@ function __factory_at
     set -l t (commandline -opc)
     set -e t[1]
     set -l typed (string join ' ' (string match -v -- '-*' $t) | string collect)
-    for p in 'adapters replay' 'migrate status' 'tokens create' 'tokens revoke' 'migrate down' 'work enqueue' 'workers list' 'tokens list' 'completion' 'migrate up' 'work list' 'work move' 'work show' 'adapters' 'migrate' 'workers' 'doctor' 'status' 'tokens' 'worker' 'login' 'serve' 'work' ''
+    for p in 'adapters replay' 'migrate status' 'tokens create' 'tokens revoke' 'work checkout' 'migrate down' 'work enqueue' 'work release' 'workers list' 'tokens list' 'completion' 'migrate up' 'work claim' 'work steal' 'work list' 'work logs' 'work move' 'work show' 'adapters' 'migrate' 'workers' 'doctor' 'status' 'tokens' 'worker' 'login' 'serve' 'work' ''
         if test "$typed" = "$p"; or string match -q -- "$p *" "$typed"
             test "$p" = "$argv[1]"
             return
@@ -26,6 +26,8 @@ complete -c factory -n "__factory_at 'tokens create'" -l scopes
 complete -c factory -n "__factory_at 'tokens create'" -l server
 complete -c factory -n "__factory_at 'tokens revoke'" -l output
 complete -c factory -n "__factory_at 'tokens revoke'" -l server
+complete -c factory -n "__factory_at 'work checkout'" -l output
+complete -c factory -n "__factory_at 'work checkout'" -l server
 complete -c factory -n "__factory_at 'migrate down'" -l database-url
 complete -c factory -n "__factory_at 'work enqueue'" -l blocked-by
 complete -c factory -n "__factory_at 'work enqueue'" -l body
@@ -42,6 +44,9 @@ complete -c factory -n "__factory_at 'work enqueue'" -l server
 complete -c factory -n "__factory_at 'work enqueue'" -l source
 complete -c factory -n "__factory_at 'work enqueue'" -l state
 complete -c factory -n "__factory_at 'work enqueue'" -l title
+complete -c factory -n "__factory_at 'work release'" -l output
+complete -c factory -n "__factory_at 'work release'" -l reason
+complete -c factory -n "__factory_at 'work release'" -l server
 complete -c factory -n "__factory_at 'workers list'" -l output
 complete -c factory -n "__factory_at 'workers list'" -l server
 complete -c factory -n "__factory_at 'tokens list'" -l output
@@ -50,6 +55,10 @@ complete -c factory -n "__factory_at 'completion'" -a bash
 complete -c factory -n "__factory_at 'completion'" -a zsh
 complete -c factory -n "__factory_at 'completion'" -a fish
 complete -c factory -n "__factory_at 'migrate up'" -l database-url
+complete -c factory -n "__factory_at 'work claim'" -l output
+complete -c factory -n "__factory_at 'work claim'" -l server
+complete -c factory -n "__factory_at 'work steal'" -l output
+complete -c factory -n "__factory_at 'work steal'" -l server
 complete -c factory -n "__factory_at 'work list'" -l claimed-by
 complete -c factory -n "__factory_at 'work list'" -l cursor
 complete -c factory -n "__factory_at 'work list'" -l limit
@@ -58,6 +67,10 @@ complete -c factory -n "__factory_at 'work list'" -l repo
 complete -c factory -n "__factory_at 'work list'" -l server
 complete -c factory -n "__factory_at 'work list'" -l source
 complete -c factory -n "__factory_at 'work list'" -l state
+complete -c factory -n "__factory_at 'work logs'" -l f
+complete -c factory -n "__factory_at 'work logs'" -l follow
+complete -c factory -n "__factory_at 'work logs'" -l output
+complete -c factory -n "__factory_at 'work logs'" -l server
 complete -c factory -n "__factory_at 'work move'" -l output
 complete -c factory -n "__factory_at 'work move'" -l reason
 complete -c factory -n "__factory_at 'work move'" -l server
@@ -121,10 +134,15 @@ complete -c factory -n "__factory_at 'serve'" -l oidc-roles
 complete -c factory -n "__factory_at 'serve'" -l public-url
 complete -c factory -n "__factory_at 'serve'" -l retry-delay
 complete -c factory -n "__factory_at 'serve'" -l stuck-after
+complete -c factory -n "__factory_at 'work'" -a checkout
+complete -c factory -n "__factory_at 'work'" -a claim
 complete -c factory -n "__factory_at 'work'" -a enqueue
 complete -c factory -n "__factory_at 'work'" -a list
+complete -c factory -n "__factory_at 'work'" -a logs
 complete -c factory -n "__factory_at 'work'" -a move
+complete -c factory -n "__factory_at 'work'" -a release
 complete -c factory -n "__factory_at 'work'" -a show
+complete -c factory -n "__factory_at 'work'" -a steal
 complete -c factory -n "__factory_at ''" -a adapters
 complete -c factory -n "__factory_at ''" -a completion
 complete -c factory -n "__factory_at ''" -a doctor

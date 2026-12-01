@@ -208,14 +208,7 @@ func (s *Service) claim(ctx context.Context, q *db.Queries, id, workerID string)
 	if _, err := transition(ctx, q, item, InProgress, "", actor, EventClaimed, payload); err != nil {
 		return db.WorkItem{}, err
 	}
-	if err := endGraph(ctx, q, id, GraphHandedOver); err != nil {
-		return db.WorkItem{}, err
-	}
-	item, err = q.SetClaim(ctx, db.SetClaimParams{ID: id, WorkerID: &workerID, LeaseSeconds: s.policy.Lease.Seconds()})
-	if err != nil {
-		return db.WorkItem{}, fmt.Errorf("set claim: %w", err)
-	}
-	return item, nil
+	return s.handOver(ctx, q, id, workerID)
 }
 
 // asClaimant locks the item and runs f only if workerID holds a live lease

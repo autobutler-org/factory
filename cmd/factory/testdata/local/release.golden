@@ -1,0 +1,5 @@
+$ factory work release 0b8c1f9e-0000-4000-8000-000000000002 --reason done for today
+exit 0
+--- stdout
+Released 0b8c1f9e-0000-4000-8000-000000000002; it is ready.
+--- stderr

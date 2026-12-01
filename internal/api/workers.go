@@ -140,12 +140,21 @@ type workerRequest struct {
 	Outputs   []work.OutputInput `json:"outputs"`
 }
 
+// claimItem is POST /api/v1/work/{id}/claim. Without a worker_id it is a
+// person's local claim, held by their own local worker (#12); with one it is
+// the item protocol of a worker outside the cluster.
 func (h handlers) claimItem(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		WorkerID string `json:"worker_id"`
 	}
-	if err := decode(r, &req); err != nil {
-		h.fail(w, r, err)
+	if r.ContentLength != 0 {
+		if err := decode(r, &req); err != nil {
+			h.fail(w, r, err)
+			return
+		}
+	}
+	if req.WorkerID == "" {
+		h.respondItem(w, r)(h.cfg.Work.ClaimLocal(r.Context(), r.PathValue("id"), actor(r)))
 		return
 	}
 	if !h.actAs(w, r, req.WorkerID) {
@@ -154,19 +163,33 @@ func (h handlers) claimItem(w http.ResponseWriter, r *http.Request) {
 	h.respondItem(w, r)(h.cfg.Work.Claim(r.Context(), r.PathValue("id"), req.WorkerID))
 }
 
+// release is POST /api/v1/work/{id}/release: a person's own local claim
+// without a worker_id, a worker's claim with one.
 func (h handlers) release(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		WorkerID string `json:"worker_id"`
 		Reason   string `json:"reason"`
 	}
-	if err := decode(r, &req); err != nil {
-		h.fail(w, r, err)
+	if r.ContentLength != 0 {
+		if err := decode(r, &req); err != nil {
+			h.fail(w, r, err)
+			return
+		}
+	}
+	if req.WorkerID == "" {
+		h.respondItem(w, r)(h.cfg.Work.ReleaseLocal(r.Context(), r.PathValue("id"), actor(r), req.Reason))
 		return
 	}
 	if !h.actAs(w, r, req.WorkerID) {
 		return
 	}
 	h.respondItem(w, r)(h.cfg.Work.Release(r.Context(), r.PathValue("id"), req.WorkerID, req.Reason))
+}
+
+// steal is POST /api/v1/work/{id}/steal: the caller takes an in_progress
+// item from whoever works it, as a local claim (#12). No body.
+func (h handlers) steal(w http.ResponseWriter, r *http.Request) {
+	h.respondItem(w, r)(h.cfg.Work.Steal(r.Context(), r.PathValue("id"), actor(r)))
 }
 
 func (h handlers) stage(w http.ResponseWriter, r *http.Request) {
