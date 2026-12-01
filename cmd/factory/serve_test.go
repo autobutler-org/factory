@@ -21,6 +21,7 @@ import (
 func TestServeRefusesBeforeListening(t *testing.T) {
 	t.Setenv("FACTORY_API_TOKEN", "")
 	t.Setenv(db.DatabaseURLEnv, "")
+	t.Setenv(webhookSecretEnv, "")
 	tests := []struct {
 		name       string
 		args       []string
@@ -45,6 +46,7 @@ func TestServeRefusesBeforeListening(t *testing.T) {
 		{name: "bad resources", args: []string{"--launcher-limits", "gpu=1"}, wantCode: 2, wantStderr: "--launcher-limits"},
 		{name: "bad node selector", args: []string{"--launcher-node-selector", "novalue"}, wantCode: 2, wantStderr: "--launcher-node-selector"},
 		{name: "launcher outside a cluster", args: []string{"--launcher", "--launcher-image", "w:1", "--launcher-server-url", "http://f:8080"}, wantCode: 1, wantStderr: "--launcher=false"},
+		{name: "webhook orgs without a secret", args: []string{"--github-webhook-orgs", "autobutler-org"}, wantCode: 2, wantStderr: webhookSecretEnv},
 		{name: "missing key file", args: []string{"--github-app-id", "1", "--github-app-key-file", "/nonexistent/app.pem"}, wantCode: 1, wantStderr: "/nonexistent/app.pem"},
 	}
 	for _, tt := range tests {
@@ -57,6 +59,17 @@ func TestServeRefusesBeforeListening(t *testing.T) {
 				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.wantStderr)
 			}
 		})
+	}
+}
+
+func TestServeRefusesAWebhookSecretWithoutOrgs(t *testing.T) {
+	t.Setenv(webhookSecretEnv, "s3cret")
+	var stdout, stderr bytes.Buffer
+	if got := run(context.Background(), []string{"serve"}, &stdout, &stderr); got != 2 {
+		t.Errorf("exit code = %d, want 2 (stderr %q)", got, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "--github-webhook-orgs") || strings.Contains(stderr.String(), "s3cret") {
+		t.Errorf("stderr = %q, want it to name --github-webhook-orgs and not the secret", stderr.String())
 	}
 }
 

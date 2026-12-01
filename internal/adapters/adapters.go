@@ -1,7 +1,7 @@
 // Package adapters is the input adapter framework (#7). An input adapter
 // turns one source's webhooks (a tracker such as GitHub Issues or Jira) into
 // Changes, a vocabulary that names no source: upsert a work item, move it to
-// another state, add or remove a dependency. Adapters are the only code that
+// another state, add or remove a dependency, report a pull request. Adapters are the only code that
 // knows a source's payloads, headers and words; each lives in its own package
 // under internal/adapters and implements Adapter.
 //
@@ -44,11 +44,15 @@ const (
 	AddDependency = "add_dependency"
 	// RemoveDependency drops that dependency.
 	RemoveDependency = "remove_dependency"
+	// Output reports a pull request: opened (or ready for review), merged,
+	// or closed without merging, by Pull.Status.
+	Output = "output"
 )
 
-// Change is one thing a delivery asks of the factory. Every Change names its
-// item by ExternalID, the item's ID in the adapter's source; the fields a
-// Kind does not use are ignored.
+// Change is one thing a delivery asks of the factory. A Change names its
+// item by ExternalID, the item's ID in the adapter's source. A Transition
+// with no ExternalID names it by Pull.URL instead: the item that recorded
+// that pull request. The fields a Kind does not use are ignored.
 type Change struct {
 	Kind       string
 	ExternalID string
@@ -68,4 +72,17 @@ type Change struct {
 	// AddDependency, RemoveDependency: the ExternalID, in the same source,
 	// of the item this one is blocked by.
 	BlockedBy string
+
+	// Output, and a Transition named by its pull request.
+	Pull Pull
+}
+
+// Pull is a pull request as the source sees it. Status is work.OutputOpen,
+// work.OutputMerged or work.OutputClosed.
+type Pull struct {
+	Repo   string
+	URL    string
+	Branch string
+	SHA    string
+	Status string
 }

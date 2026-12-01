@@ -2,6 +2,7 @@ package adapters_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -85,6 +86,136 @@ func TestApply(t *testing.T) {
 	for _, e := range events {
 		if e.ActorKind != work.ActorAdapter || e.ActorID != "test" {
 			t.Errorf("event %s by %s %s, want adapter test", e.Type, e.ActorKind, e.ActorID)
+		}
+	}
+}
+
+// inReview makes an item in_review with one open pull request, as a worker
+// that finished leaves it.
+func inReview(t *testing.T, svc *work.Service, externalID string, pull adapters.Pull) string {
+	t.Helper()
+	ctx := context.Background()
+	someone := work.Actor{Kind: work.ActorUser, ID: "tester"}
+	res, err := svc.Upsert(ctx, work.NewItem{Source: "test", ExternalID: externalID, Title: externalID, Repos: []string{pull.Repo}}, someone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := res.Item.ID
+	if _, err := svc.Transition(ctx, id, work.InProgress, "", someone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RecordOutput(ctx, id, work.OutputInput{Repo: pull.Repo, Kind: work.KindPullRequest, Branch: pull.Branch, URL: pull.URL, Status: work.OutputOpen}, someone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.FinishOutputs(ctx, id, someone); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestApplyPullRequests(t *testing.T) {
+	ctx := context.Background()
+	svc := work.New(dbtest.NewDB(t))
+	recorded := adapters.Pull{Repo: "o/r", URL: "https://github.com/o/r/pull/1", Branch: "factory/1"}
+	id := inReview(t, svc, "o/r#1", recorded)
+	if _, err := svc.Upsert(ctx, work.NewItem{Source: "test", ExternalID: "o/r#2", Title: "two", Repos: []string{"o/r"}}, work.Actor{Kind: work.ActorUser, ID: "tester"}); err != nil {
+		t.Fatal(err)
+	}
+	pull := func(p adapters.Pull, status string) adapters.Pull { p.Status = status; return p }
+	persons := adapters.Pull{Repo: "o/r", URL: "https://github.com/o/r/pull/7", Branch: "fix-two"}
+
+	tests := []struct {
+		name       string
+		change     adapters.Change
+		wantResult string
+		wantReason string
+	}{
+		{"opened, already recorded", adapters.Change{Kind: adapters.Output, ExternalID: "o/r#1", Pull: pull(recorded, work.OutputOpen)}, work.InboundIgnored, "already recorded"},
+		{"opened, linked to a tracked issue", adapters.Change{Kind: adapters.Output, ExternalID: "o/r#2", Pull: pull(persons, work.OutputOpen)}, work.InboundApplied, ""},
+		{"opened, linked to nothing tracked", adapters.Change{Kind: adapters.Output, ExternalID: "o/r#9", Pull: pull(adapters.Pull{Repo: "o/r", URL: "https://github.com/o/r/pull/8"}, work.OutputOpen)}, work.InboundIgnored, "not found"},
+		{"opened, linked to nothing", adapters.Change{Kind: adapters.Output, Pull: pull(adapters.Pull{Repo: "o/r", URL: "https://github.com/o/r/pull/8"}, work.OutputOpen)}, work.InboundIgnored, "not found"},
+		{"merged, never recorded", adapters.Change{Kind: adapters.Output, ExternalID: "o/r#2", Pull: pull(adapters.Pull{Repo: "o/r", URL: "https://github.com/o/r/pull/9"}, work.OutputMerged)}, work.InboundIgnored, "not recorded"},
+		{"changes requested", adapters.Change{Kind: adapters.Transition, Pull: recorded, To: work.InProgress, Reason: "changes requested"}, work.InboundApplied, ""},
+		{"changes requested on an unrecorded pull request", adapters.Change{Kind: adapters.Transition, Pull: adapters.Pull{Repo: "o/r", URL: "https://github.com/o/r/pull/99"}, To: work.InProgress}, work.InboundIgnored, "not found"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			result, reason, err := adapters.Apply(ctx, svc, "test", []adapters.Change{tc.change})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result != tc.wantResult || (tc.wantReason == "") != (reason == "") || !strings.Contains(reason, tc.wantReason) {
+				t.Errorf("got %q %q, want %q with %q", result, reason, tc.wantResult, tc.wantReason)
+			}
+		})
+	}
+	if got, err := svc.PullItem(ctx, "o/r", persons.URL); err != nil || got.ExternalID == nil || *got.ExternalID != "o/r#2" {
+		t.Errorf("the person's pull request belongs to %v (%v), want o/r#2", got.ExternalID, err)
+	}
+	if item, _ := svc.Get(ctx, id); item.State != work.InProgress {
+		t.Errorf("after changes requested the item is %s, want in_progress", item.State)
+	}
+}
+
+// The poller (#55) and the webhook adapter observe the same merge or close
+// through work.Service.ObservePull, in either order, and leave one result.
+func TestApplyAgreesWithThePoller(t *testing.T) {
+	poller := work.Actor{Kind: work.ActorSystem, ID: "poller"}
+	for _, status := range []string{work.OutputMerged, work.OutputClosed} {
+		for _, pollFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, poll first %v", status, pollFirst), func(t *testing.T) {
+				ctx := context.Background()
+				svc := work.New(dbtest.NewDB(t))
+				p := adapters.Pull{Repo: "o/r", URL: "https://github.com/o/r/pull/1", Branch: "factory/1", SHA: "abc", Status: status}
+				id := inReview(t, svc, "o/r#1", p)
+				poll := func() {
+					if _, err := svc.ObservePull(ctx, id, work.OutputInput{Repo: p.Repo, Kind: work.KindPullRequest, Branch: p.Branch, URL: p.URL, SHA: p.SHA, Status: status}, poller); err != nil {
+						t.Fatal(err)
+					}
+				}
+				hook := func() string {
+					result, _, err := adapters.Apply(ctx, svc, "test", []adapters.Change{{Kind: adapters.Output, Pull: p}})
+					if err != nil {
+						t.Fatal(err)
+					}
+					return result
+				}
+				var second string
+				if pollFirst {
+					poll()
+					second = hook()
+				} else {
+					if got := hook(); got != work.InboundApplied {
+						t.Fatalf("webhook first: %s, want applied", got)
+					}
+					poll()
+				}
+				if pollFirst && second != work.InboundIgnored {
+					t.Errorf("webhook after the poll: %s, want ignored", second)
+				}
+				item, err := svc.Get(ctx, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := map[string]string{work.OutputMerged: work.Completed, work.OutputClosed: work.Blocked}[status]
+				if item.State != want {
+					t.Errorf("item is %s, want %s", item.State, want)
+				}
+				outputs, _ := svc.Outputs(ctx, id)
+				if len(outputs) != 1 || outputs[0].Status != status {
+					t.Errorf("outputs %+v, want the one pull request %s", outputs, status)
+				}
+				events, _ := svc.Events(ctx, id)
+				moves := 0
+				for _, e := range events {
+					if e.Type == work.EventTransition && e.ToState != nil && *e.ToState == want {
+						moves++
+					}
+				}
+				if moves != 1 {
+					t.Errorf("%d moves to %s, want 1", moves, want)
+				}
+			})
 		}
 	}
 }

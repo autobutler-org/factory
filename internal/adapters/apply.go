@@ -58,6 +58,9 @@ func apply(ctx context.Context, svc *work.Service, actor work.Actor, source stri
 		return res.Reason, nil
 	case Transition:
 		item, err := svc.GetBySource(ctx, source, c.ExternalID)
+		if c.ExternalID == "" {
+			item, err = svc.PullItem(ctx, c.Pull.Repo, c.Pull.URL)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -86,8 +89,40 @@ func apply(ctx context.Context, svc *work.Service, actor work.Actor, source stri
 			return "already blocked by " + c.BlockedBy, nil
 		}
 		return "", svc.AddDependency(ctx, item.ID, blocker.ID, actor)
+	case Output:
+		return output(ctx, svc, actor, source, c)
 	}
 	return "", fmt.Errorf("%w: unknown change kind %q", work.ErrInvalid, c.Kind)
+}
+
+// output reports a pull request. A merge or close of one an item recorded
+// goes through work.Service.ObservePull, as the launcher's poller does, so
+// the two agree and the second to see it changes nothing. An open one an
+// item has not recorded is recorded on the item ExternalID names; its state
+// then follows the output rules (in_review once its worker or claimant is
+// done), not the webhook.
+func output(ctx context.Context, svc *work.Service, actor work.Actor, source string, c Change) (string, error) {
+	o := work.OutputInput{Repo: c.Pull.Repo, Kind: work.KindPullRequest, Branch: c.Pull.Branch, URL: c.Pull.URL, SHA: c.Pull.SHA, Status: c.Pull.Status}
+	item, err := svc.PullItem(ctx, c.Pull.Repo, c.Pull.URL)
+	switch {
+	case err == nil && o.Status == work.OutputOpen:
+		return "already recorded", nil
+	case err == nil:
+		changed, err := svc.ObservePull(ctx, item.ID, o, actor)
+		if err != nil || changed {
+			return "", err
+		}
+		return "already " + o.Status, nil
+	case c.ExternalID == "":
+		return "", err
+	case o.Status != work.OutputOpen:
+		return "pull request " + o.URL + " was not recorded while it was open", nil
+	}
+	if item, err = svc.GetBySource(ctx, source, c.ExternalID); err != nil {
+		return "", err
+	}
+	_, err = svc.RecordOutput(ctx, item.ID, o, actor)
+	return "", err
 }
 
 // ignorable reports whether err is the work service refusing a change, as
@@ -95,7 +130,7 @@ func apply(ctx context.Context, svc *work.Service, actor work.Actor, source stri
 func ignorable(err error) bool {
 	for _, refused := range []error{
 		work.ErrInvalid, work.ErrNotFound, work.ErrIllegalTransition,
-		work.ErrUnfinishedDependencies, work.ErrOutputsPending,
+		work.ErrUnfinishedDependencies, work.ErrOutputsPending, work.ErrOutputConflict,
 	} {
 		if errors.Is(err, refused) {
 			return true

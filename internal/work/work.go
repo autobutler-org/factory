@@ -32,7 +32,8 @@
 // to workers in step claims (trace.go, docs/observability.md). For the input
 // adapters (#7) it stores each webhook delivery in inbound_events, which
 // catches a delivery sent again (ReceiveDelivery), records how it ended
-// (FinishDelivery), and finds an item by its tracker ID (GetBySource).
+// (FinishDelivery), and finds an item by its tracker ID (GetBySource) or by a
+// pull request it recorded (PullItem).
 package work
 
 import (

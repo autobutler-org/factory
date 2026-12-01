@@ -46,6 +46,49 @@ func (q *Queries) FinishInbound(ctx context.Context, arg FinishInboundParams) (I
 	return i, err
 }
 
+const getPullRequestItem = `-- name: GetPullRequestItem :one
+SELECT i.id, i.source, i.external_id, i.external_url, i.title, i.body, i.repos, i.state, i.stage, i.state_reason, i.priority, i.attempts, i.outputs_done, i.created_at, i.updated_at, i.state_changed_at, i.idempotency_key, i.claimed_by, i.claimed_at, i.lease_expires_at, i.stage_reported_at, i.available_at, i.requires FROM work_items i
+JOIN work_outputs o ON o.work_item_id = i.id
+WHERE o.kind = 'pull_request' AND o.repo = $1 AND o.url = $2
+`
+
+type GetPullRequestItemParams struct {
+	Repo string `json:"repo"`
+	Url  string `json:"url"`
+}
+
+// The item that recorded a pull request.
+func (q *Queries) GetPullRequestItem(ctx context.Context, arg GetPullRequestItemParams) (WorkItem, error) {
+	row := q.db.QueryRow(ctx, getPullRequestItem, arg.Repo, arg.Url)
+	var i WorkItem
+	err := row.Scan(
+		&i.ID,
+		&i.Source,
+		&i.ExternalID,
+		&i.ExternalUrl,
+		&i.Title,
+		&i.Body,
+		&i.Repos,
+		&i.State,
+		&i.Stage,
+		&i.StateReason,
+		&i.Priority,
+		&i.Attempts,
+		&i.OutputsDone,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.StateChangedAt,
+		&i.IdempotencyKey,
+		&i.ClaimedBy,
+		&i.ClaimedAt,
+		&i.LeaseExpiresAt,
+		&i.StageReportedAt,
+		&i.AvailableAt,
+		&i.Requires,
+	)
+	return i, err
+}
+
 const receiveInbound = `-- name: ReceiveInbound :one
 INSERT INTO inbound_events (source, delivery_id, headers, payload)
 VALUES ($1, $2, $3, $4)

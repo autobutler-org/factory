@@ -20,6 +20,7 @@ internal/lease/     lease protocol rules (policy, claimant check, retry or give 
 internal/plan/      the pure planner: work item to step graph, and which step may run next; no SQL
 internal/api/       the HTTP API handlers and middleware (docs/api.md); no SQL, no state rules
 internal/adapters/  the input adapter framework (#7): the Adapter interface, the Change vocabulary, Apply (through internal/work) and the webhook rate limit; no SQL, no source's payloads
+internal/adapters/github/ the GitHub adapter: X-Hub-Signature-256, and issues, dependency, pull request and review events to Changes; recorded payloads in testdata/
 internal/codehost/  the code host (GitHub): pull requests, checks, merge, App tokens; codehost.Fake and fakegh/ for tests and cmd/fakegh (#10)
 internal/sandbox/   starts, tracks, and destroys worker sandboxes (Kubernetes Jobs), execs into them (#9), reads their logs (#50), verifies their pods' tokens (#15)
 internal/doctor/    the checks `factory doctor` reports (server side, worker image, version); pass, fail or skip with a fix

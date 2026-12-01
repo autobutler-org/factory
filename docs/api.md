@@ -213,8 +213,10 @@ curl -sS -X POST http://127.0.0.1:8080/api/v1/work \
 ## Webhooks
 
 `POST /webhooks/{source}` takes one delivery from a tracker's webhook and hands it to the input adapter for that
-source (`internal/adapters`, #7). It needs no API token: each adapter checks its source's signature instead. No
-adapter is registered yet; the GitHub adapter is next (#7), so until then every source answers `404 not_found`.
+source (`internal/adapters`, #7). It needs no API token: each adapter checks its source's signature instead. The
+GitHub adapter is `POST /webhooks/github`, served when `FACTORY_GITHUB_WEBHOOK_SECRET` is set
+([config.md](config.md)); any other source answers `404 not_found`. What each GitHub event does is in
+[GitHub events](#github-events).
 
 The checks run in this order, and the first that fails answers:
 
@@ -233,6 +235,33 @@ something; `reason` lists the ones that did nothing. A delivery stored as `error
 delivers it again. The signature check comes before the rate limit, so a request without the secret cannot spend a
 source's budget. Every delivery that passes the signature is kept in `inbound_events`
 ([architecture/work.md](architecture/work.md#tables)) with its headers (less `Authorization` and `Cookie`) and payload.
+
+### GitHub events
+
+The GitHub adapter (`internal/adapters/github`) takes GitHub's webhook with content type `application/json`, checks
+`X-Hub-Signature-256` with the secret, takes `X-GitHub-Delivery` as the delivery ID, and refuses (stores as
+`rejected`) a delivery from a repository whose owner is not in `--github-webhook-orgs`. An issue is the item
+`owner/repo#number` of source `github`, and becomes factory work only once it carries a state label
+(`--github-label-prefix`, default `factory:`, plus `design`, `ready` or `blocked`).
+
+| GitHub event | Change |
+| --- | --- |
+| `issues` labeled `factory:design` or `factory:ready` | Create or refresh the item, then move it to that state |
+| `issues` labeled `factory:blocked` | Move to `blocked` |
+| `issues` unlabeled `factory:blocked` | Move to `ready` if the issue still has `factory:ready`, otherwise `design` |
+| `issues` edited, with a state label | Refresh title and body (only while `design` or `ready`) |
+| `issues` closed as completed | Move to `completed` (refused unless every output has merged) |
+| `issues` closed as not planned (or duplicate) | Move to `wont_fix` |
+| `issues` reopened | Move to `design` |
+| `issue_dependencies` `blocked_by_added` / `blocked_by_removed` | Add or remove the dependency; the `blocking_*` copy of the same link is left alone |
+| `pull_request` opened (not a draft) or ready for review | Record the output `open` on the item that has not recorded it, named by a closing keyword (`Closes #12`, `fixes owner/repo#12`); the item's state then follows the output rules, `in_review` once its worker or claimant is done |
+| `pull_request_review` submitted requesting changes | Move the item that recorded the pull request to `in_progress` |
+| `pull_request` closed, merged | Record the output `merged` (`work.Service.ObservePull`); the item completes once every output has landed |
+| `pull_request` closed, not merged | Record the output `closed`; an item being worked moves to `blocked` |
+
+A merge or close goes through the same `work.Service.ObservePull` as the launcher's poll
+([architecture/workers.md](architecture/workers.md#polling-the-code-host)), so whichever sees it second changes
+nothing. Checks and approvals are left to the poll. Any other event, such as `ping`, is stored as `ignored`.
 
 ## Errors
 
