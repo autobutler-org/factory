@@ -1,11 +1,12 @@
 # HTTP API
 
-`factory serve` serves JSON over HTTP. Routes under `/api/v1` need `Authorization: Bearer <token>`: an API token or
-the shared `FACTORY_API_TOKEN` ([Authentication and roles](#authentication-and-roles)). With the launcher on, cluster
+`factory serve` serves JSON over HTTP. Routes under `/api/v1` need `Authorization: Bearer <token>` (an API token or
+the shared `FACTORY_API_TOKEN`) or, with sign-in on, a sign-in session's cookie
+([Authentication and roles](#authentication-and-roles)). With the launcher on, cluster
 workers send their own credential instead and reach only the worker protocol
 ([architecture/workers.md](architecture/workers.md#workload-identity)). `POST /webhooks/{source}` is authenticated by the sender's signature instead ([Webhooks](#webhooks)). Every other path outside `/healthz`, `/readyz` and `/metrics` serves the
 web UI without a credential: a file of the build when the path names one, otherwise `index.html`, so the UI's own routes
-(`/work/{id}`, `/workers`, `/new`) load. The UI asks for the token and sends it on its API calls. Every response carries an `X-Request-ID` header; send one
+(`/work/{id}`, `/workers`, `/new`) load. The UI uses the browser's sign-in session, or asks for an API token and sends it on its API calls. Every response carries an `X-Request-ID` header; send one
 to have yours used instead.
 
 ## Authentication and roles
@@ -16,7 +17,10 @@ A person or script sends one of:
   `POST /api/v1/tokens`. The server keeps only its SHA-256, shows the token once, and records the changes it makes as
   `token:<name>`.
 - the **shared token**, `FACTORY_API_TOKEN`, the bootstrap admin: it creates the first API tokens. Its changes are
-  recorded as `shared-token`. It stays until sign-in, the rest of #15, replaces it.
+  recorded as `shared-token`. It stays until the last slice of #15 removes it.
+- a **sign-in session**, with sign-in on ([Sign-in](#sign-in)): a cookie the browser gets by signing in with the
+  OIDC provider. Its role comes from the person's groups, and its changes are recorded under their email (or their
+  subject at the issuer, without one).
 
 A server started without `FACTORY_API_TOKEN` listens on loopback only, and a request there without an API token acts
 as the local admin, recorded as `local`. An API token sent to it is still checked.
@@ -34,6 +38,31 @@ A token scoped to `work:enqueue` alone, for a script that only files work, gets 
 else. Neither the shared token nor an API token may act as a worker while the launcher is on
 (`403 workload_identity_required`). A missing, unknown, malformed, revoked or expired token gets `401 unauthorized`
 with a message that says how to get one that works; the server never echoes the token.
+
+`GET /api/v1/me` answers any authenticated caller, whatever its scopes: `200 {"name", "scopes", "via"}`, where `via` is
+`session`, `token`, `shared` or `local`. A session also gets `csrf_token` and `sign_out_url`.
+
+## Sign-in
+
+With `--oidc-issuer` set ([config.md](config.md#sign-in)), people sign in with the OIDC authorization code flow. These
+routes answer without a credential, since they are how a person gets one:
+
+| Route | Answer |
+| --- | --- |
+| `GET /auth/login?return_to=/path` | `302` to the issuer, with a fresh `state`, `nonce` and PKCE (`S256`) challenge. The attempt is kept for 10 minutes under its state's SHA-256, and the state goes in the cookie `__Host-factory_sign_in` (HttpOnly, Secure, SameSite=Lax). `return_to` must be a path on this server; anything else returns to `/`. |
+| `GET /auth/callback?code=&state=` | The state must match the cookie and an attempt still waiting; it works once. The code is exchanged with the PKCE verifier, and the ID token is verified: signature against the issuer's JWKS, issuer, audience (the client ID), expiry and nonce. The person's role is the highest one any group in the token's `groups` claim maps to (`--oidc-roles`). Then a session starts: `302` to `return_to`, with the cookie `__Host-factory_session` (HttpOnly, Secure, SameSite=Strict, 12 hours). The server keeps only the session ID's SHA-256. |
+| `POST /auth/logout` | Ends the session and clears its cookie: `204`. Needs the session's `X-CSRF-Token`. |
+
+A request with a session cookie and no bearer token is authenticated by the session. Every write it makes (anything
+but `GET` and `HEAD`) must carry the header `X-CSRF-Token` with the `csrf_token` from `GET /api/v1/me`, or it gets
+`403 csrf_failed`. A session keeps the scopes its role had at sign-in until it expires; a person whose groups change
+signs in again to pick them up. An expired or ended session gets `401 unauthorized` that says to sign in again, and
+with sign-in on every `401` carries `"sign_in_url": "/auth/login"`.
+
+The sign-in routes allow 20 requests a minute from one address and answer `429 rate_limited` with `Retry-After`
+past that. A callback that fails answers `400 sign_in_failed` (a state that does not match the cookie, was already
+used, or expired), `401 sign_in_failed` (the issuer refused, or its ID token failed verification; the reason is in
+the server log) or `403 no_role` (no group maps to a role). Each says to sign in again at `/auth/login`.
 
 ### API tokens
 
@@ -441,6 +470,10 @@ Every error has the same shape:
 | 400 | `malformed_request` | The body is not JSON, has unknown fields, or has trailing data; or a webhook delivery its adapter cannot read. |
 | 401 | `bad_signature` | A webhook delivery whose signature is missing or does not match the adapter's secret. |
 | 401 | `unauthorized` | Missing or wrong bearer token; an API token that is malformed, unknown, revoked or expired; or a worker's ServiceAccount token or credential that was refused. |
+| 400 | `sign_in_failed` | A sign-in callback whose state does not match this browser's, or was used or expired; `401` when the issuer refused or its ID token failed verification. |
+| 403 | `csrf_failed` | A write with a sign-in session that lacks the session's `X-CSRF-Token`. |
+| 403 | `no_role` | A person signed in but is in no group `--oidc-roles` maps. |
+| 429 | `rate_limited` | Too many sign-in requests from one address in a minute. |
 | 403 | `insufficient_scope` | The credential lacks the route's scope. Carries `required_scope`; see [Authentication and roles](#authentication-and-roles). |
 | 404 | `not_found` | No such route, item, dependency, step, graph, or input adapter. |
 | 404 | `sandbox_not_found` | The item has no such sandbox: it ended and was removed, with its log. |

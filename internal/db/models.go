@@ -66,6 +66,23 @@ type OutputDeployment struct {
 	DeploymentID int64 `json:"deployment_id"`
 }
 
+type Session struct {
+	IDHash    []byte    `json:"id_hash"`
+	Subject   string    `json:"subject"`
+	Name      string    `json:"name"`
+	Scopes    []string  `json:"scopes"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type SignIn struct {
+	StateHash []byte    `json:"state_hash"`
+	Nonce     string    `json:"nonce"`
+	Verifier  string    `json:"verifier"`
+	ReturnTo  string    `json:"return_to"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 type StepOutput struct {
 	StepID    string    `json:"step_id"`
 	Output    []byte    `json:"output"`

@@ -62,6 +62,17 @@ postgres:
 apiToken:
   secretName: factory-api-token
 
+# OIDC sign-in for people (docs/operations.md#sign-in). Off while issuer is empty; the other keys are then ignored.
+oidc:
+  issuer: ""
+  clientId: ""
+  # Comma-separated group=role pairs from the ID token's groups claim, such as factory-admins=admin,factory-devs=operator.
+  roles: ""
+  # The URL people reach the factory at. Register this plus /auth/callback as the client's redirect URI.
+  publicUrl: ""
+  # An existing Secret in the release namespace with the key `client-secret`.
+  clientSecretName: ""
+
 # GitHub App that mints workers' repository tokens. Leave appId empty to run without one.
 # The private key Secret must have the key `private-key.pem`; it is mounted read-only into the server.
 github:

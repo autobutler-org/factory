@@ -70,6 +70,7 @@ Create these before installing. The names are the chart defaults.
 | `factory` | `factory-api-token` | `token` | Bearer token for `/api/v1` |
 | `factory` | `factory-github-app` | `private-key.pem` | GitHub App private key (only with `github.appId`) |
 | `factory` | `factory-github-webhook` | `secret` | GitHub webhook secret (only with `github.webhookSecretName`) |
+| `factory` | `factory-oidc` | `client-secret` | OIDC client secret (only with `oidc.issuer`; [Sign-in](#sign-in)) |
 | `factory-workers` | `factory-model-api-key` | `api-key` | Model API key, given to workers as `ANTHROPIC_API_KEY` |
 
 ```sh
@@ -132,6 +133,35 @@ Each token is printed once; hand it over as that holder's `FACTORY_API_TOKEN`. T
 timelines as `token:<name>`. Revoking takes effect on the next request. To rotate a token, create one under a new
 name, switch the holder to it, then revoke the old one. Rotating the shared token itself is unchanged: update the
 Secret and restart the server; API tokens are not affected.
+
+## Sign-in
+
+People can sign in to the web UI with any OpenID Connect provider; which one we run is still open (#15). The chart
+leaves it off. To turn it on:
+
+1. Register a client at the provider: a confidential web application using the authorization code flow, with the
+   redirect URI `https://<the factory's address>/auth/callback` and the scopes `openid`, `email` and `profile`. Have
+   the provider put the person's groups in the ID token's `groups` claim. Note the issuer URL, the client ID and the
+   client secret.
+2. Store the secret: `kubectl -n factory create secret generic factory-oidc --from-literal=client-secret='...'`.
+3. Set the chart values and upgrade:
+
+   ```yaml
+   oidc:
+     issuer: https://login.example.com/
+     clientId: factory
+     roles: factory-admins=admin,factory-devs=operator,factory-viewers=viewer
+     publicUrl: https://factory.example.com
+     clientSecretName: factory-oidc
+   ```
+
+The server reads the issuer's discovery document when it starts and will not start if it cannot reach it: check the
+pod's log for `--oidc-issuer`. Session cookies are `Secure`, so sign-in needs HTTPS in front of the server, which the
+chart does not provide yet ([Known limitations](#known-limitations)). A person in no mapped group is refused with
+`no_role`. A session lasts 12 hours with the role it had at sign-in. To rotate the client secret, create a new one at
+the provider, update `factory-oidc`, restart the server, then delete the old one; sessions survive it.
+
+This has been tested only against a fake issuer in the test suite, not yet against a real provider.
 
 ## Enqueue a first item
 
@@ -538,8 +568,9 @@ kubectl -n factory exec factory-postgres-0 -- pg_dump -U factory -d factory --fo
 
 - The load balancer serves plain HTTP with no TLS, so the API and its bearer token cross the network unencrypted.
   This must be resolved before real use.
-- People and scripts use API tokens an admin creates, or the shared bootstrap token; there is no sign-in yet (#15).
-  Workers hold neither.
+- People sign in with OIDC only once a provider is chosen and configured ([Sign-in](#sign-in)), and only over HTTPS;
+  until then they and scripts use API tokens an admin creates, or the shared bootstrap token. `factory login` for the
+  CLI is still to come (#15). Workers hold none of these.
 - Every credential with `work:read`, viewers included, can read every worker's log, which carries the agent transcript: command output and
   file contents the session printed. Logs are not kept after a worker Job is deleted.
 - `/metrics` needs no credential. It carries counts and durations only, no IDs or names, but with the default

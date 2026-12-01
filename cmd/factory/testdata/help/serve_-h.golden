@@ -77,6 +77,19 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
       marked gone (default 5m0s)
   --max-attempts INT
       failed attempts before a step or item is failed (default 3)
+  --oidc-client-id ID
+      the factory's OIDC client ID at the issuer
+  --oidc-issuer URL
+      OIDC issuer URL people sign in with; sign-in is off when unset. Needs
+      --oidc-client-id, --oidc-roles, --public-url and
+      FACTORY_OIDC_CLIENT_SECRET
+  --oidc-roles GROUP=ROLE
+      comma-separated group=role pairs mapping a group in the ID token's
+      groups claim to viewer, operator or admin, such as factory-admins=admin
+  --public-url URL
+      the URL people reach the factory at, such as
+      https://factory.example.com; the OIDC redirect URI is it plus
+      /auth/callback
   --retry-delay DURATION
       wait before handing out a retried step or item (default 1m0s)
   --stuck-after DURATION
@@ -90,6 +103,9 @@ Environment:
                        without a token acts as the local admin. With
                        --launcher it cannot act as a worker: workers register
                        with their pod's ServiceAccount token.
+  FACTORY_OIDC_CLIENT_SECRET
+                       the OIDC client secret, with --oidc-issuer. Environment
+                       only.
   OTEL_EXPORTER_OTLP_ENDPOINT
                        when set, spans are exported there over OTLP/HTTP, with
                        the other OTEL_EXPORTER_OTLP_* settings. Unset, nothing

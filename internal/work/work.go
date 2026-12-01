@@ -28,6 +28,9 @@
 // what a credential may reach. CreateToken, Tokens, RevokeToken and
 // TokenPrincipal store API tokens as hashes and resolve one to the
 // auth.Principal it authenticates; which scope a route needs is the API's.
+// StartSignIn and TakeSignIn keep an OIDC sign-in in flight, used once;
+// CreateSession, SessionPrincipal and EndSession keep sign-in sessions as
+// hashes of their IDs.
 // PutStepOutput and StepOutput keep and read
 // the output of a step's gate run, capped at MaxStepOutputBytes and kept for
 // StepOutputRetention. With WithTracer, each attempt at an item is one

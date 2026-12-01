@@ -50,6 +50,23 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.apiToken.secretName }}
                   key: token
+            {{- with .Values.oidc }}
+            {{- if .issuer }}
+            - name: FACTORY_OIDC_ISSUER
+              value: {{ .issuer | quote }}
+            - name: FACTORY_OIDC_CLIENT_ID
+              value: {{ required "oidc.clientId is required with oidc.issuer" .clientId | quote }}
+            - name: FACTORY_OIDC_ROLES
+              value: {{ required "oidc.roles is required with oidc.issuer" .roles | quote }}
+            - name: FACTORY_PUBLIC_URL
+              value: {{ required "oidc.publicUrl is required with oidc.issuer" .publicUrl | quote }}
+            - name: FACTORY_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "oidc.clientSecretName is required with oidc.issuer" .clientSecretName }}
+                  key: client-secret
+            {{- end }}
+            {{- end }}
             {{- if .Values.github.appId }}
             - name: FACTORY_GITHUB_APP_ID
               value: {{ .Values.github.appId | quote }}

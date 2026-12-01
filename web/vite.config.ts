@@ -10,9 +10,11 @@ export default defineConfig({
     outDir: "../internal/server/public",
     emptyOutDir: false,
   },
-  // `make serve/web`: /api goes to the `factory serve` at FACTORY_URL (default: its default address).
+  // `make serve/web`: /api and /auth (sign-in) go to the `factory serve` at FACTORY_URL (default: its default address).
   server: {
-    proxy: { "/api": process.env.FACTORY_URL ?? "http://127.0.0.1:8080" },
+    proxy: Object.fromEntries(
+      ["/api", "/auth"].map((p) => [p, process.env.FACTORY_URL ?? "http://127.0.0.1:8080"])
+    ),
   },
   test: {
     environment: "jsdom",
