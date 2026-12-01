@@ -362,6 +362,10 @@ check/chart: ## Lint the Helm chart and render it with the default, our cluster'
 	helm lint --quiet deploy/chart -f deploy/chart/values-dev.yaml
 	helm template factory deploy/chart --namespace factory -f deploy/chart/values-dev.yaml >/dev/null
 
+.PHONY: check/observability
+check/observability: ## Check the dashboards and alert rules in deploy/observability against docs/observability.md
+	$(GO) test -count=1 ./deploy/observability/
+
 .PHONY: check/vuln
 check/vuln: ## Fail on reachable known vulnerabilities (needs network, so not part of make check)
 	$(GO) tool govulncheck ./...

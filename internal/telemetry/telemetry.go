@@ -150,6 +150,9 @@ func (t *Telemetry) Work(pool *pgxpool.Pool) (*Work, error) {
 	w.outputs = counter("factory.work.outputs", "{output}", "Pull requests and commits recorded, and changes of their status.")
 	items := gauge("factory.work.items", "{item}", "Work items by state and source.")
 	workers := gauge("factory.workers", "{worker}", "Registered workers by kind and state.")
+	oldest, err := m.Float64ObservableGauge("factory.work.oldest_age", metric.WithUnit("s"),
+		metric.WithDescription("How long the item longest in a state has been in it; 0 when the state is empty."))
+	errs = append(errs, err)
 	connections := gauge("db.client.connection.count", "{connection}", "Database connections by state.")
 	maxConnections := gauge("db.client.connection.max", "{connection}", "The most database connections the pool opens.")
 	for _, err := range errs {
@@ -158,22 +161,23 @@ func (t *Telemetry) Work(pool *pgxpool.Pool) (*Work, error) {
 		}
 	}
 	pooled := attribute.String("db.client.connection.pool.name", "factory")
-	_, err := m.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
+	_, err = m.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
 		stat := pool.Stat()
 		o.ObserveInt64(connections, int64(stat.IdleConns()), metric.WithAttributes(pooled, attribute.String("db.client.connection.state", "idle")))
 		o.ObserveInt64(connections, int64(stat.AcquiredConns()), metric.WithAttributes(pooled, attribute.String("db.client.connection.state", "used")))
 		o.ObserveInt64(maxConnections, int64(stat.MaxConns()), metric.WithAttributes(pooled))
-		return w.observeGauges(ctx, o, items, workers)
-	}, items, workers, connections, maxConnections)
+		return w.observeGauges(ctx, o, items, workers, oldest)
+	}, items, workers, oldest, connections, maxConnections)
 	if err != nil {
 		return nil, fmt.Errorf("register the work gauges: %w", err)
 	}
 	return w, nil
 }
 
-// observeGauges reports every state for every source seen, and every worker
-// kind and state, zero included, so a series never vanishes when it empties.
-func (w *Work) observeGauges(ctx context.Context, o metric.Observer, items, workers metric.Int64ObservableGauge) error {
+// observeGauges reports every state for every source seen, the oldest item's
+// age in every state, and every worker kind and state, zero included, so a
+// series never vanishes when it empties.
+func (w *Work) observeGauges(ctx context.Context, o metric.Observer, items, workers metric.Int64ObservableGauge, oldest metric.Float64ObservableGauge) error {
 	q := db.New(w.pool)
 	itemRows, err := q.CountItemsBySourceAndState(ctx)
 	if err != nil {
@@ -190,6 +194,17 @@ func (w *Work) observeGauges(ctx context.Context, o metric.Observer, items, work
 		for _, state := range work.States() {
 			o.ObserveInt64(items, counts[key{state, source}], metric.WithAttributes(attribute.String("state", state), attribute.String("source", source)))
 		}
+	}
+	ageRows, err := q.OldestItemAgeByState(ctx)
+	if err != nil {
+		return fmt.Errorf("read the oldest item in each state: %w", err)
+	}
+	ages := map[string]float64{}
+	for _, r := range ageRows {
+		ages[r.State] = r.Seconds
+	}
+	for _, state := range work.States() {
+		o.ObserveFloat64(oldest, ages[state], metric.WithAttributes(attribute.String("state", state)))
 	}
 	workerRows, err := q.CountWorkersByKindAndState(ctx)
 	if err != nil {

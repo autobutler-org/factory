@@ -184,3 +184,35 @@ func (q *Queries) LastEventID(ctx context.Context) (int64, error) {
 	err := row.Scan(&id)
 	return id, err
 }
+
+const oldestItemAgeByState = `-- name: OldestItemAgeByState :many
+SELECT state, extract(epoch FROM now() - min(state_changed_at))::float8 AS seconds
+FROM work_items
+GROUP BY state
+`
+
+type OldestItemAgeByStateRow struct {
+	State   string  `json:"state"`
+	Seconds float64 `json:"seconds"`
+}
+
+// How long the item longest in each state has been in it.
+func (q *Queries) OldestItemAgeByState(ctx context.Context) ([]OldestItemAgeByStateRow, error) {
+	rows, err := q.db.Query(ctx, oldestItemAgeByState)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OldestItemAgeByStateRow{}
+	for rows.Next() {
+		var i OldestItemAgeByStateRow
+		if err := rows.Scan(&i.State, &i.Seconds); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
