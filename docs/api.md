@@ -3,7 +3,7 @@
 `factory serve` serves JSON over HTTP. Routes under `/api/v1` need `Authorization: Bearer <token>` when
 `FACTORY_API_TOKEN` is set (see [config.md](config.md)). With the launcher on, cluster workers send their own
 credential instead and reach only the worker protocol
-([architecture/workers.md](architecture/workers.md#workload-identity)). Every other path outside `/healthz`, `/readyz` and `/metrics` serves the
+([architecture/workers.md](architecture/workers.md#workload-identity)). `POST /webhooks/{source}` is authenticated by the sender's signature instead ([Webhooks](#webhooks)). Every other path outside `/healthz`, `/readyz` and `/metrics` serves the
 web UI without the token: a file of the build when the path names one, otherwise `index.html`, so the UI's own routes
 (`/work/{id}`, `/workers`, `/new`) load. The UI asks for the token and sends it on its API calls. Every response carries an `X-Request-ID` header; send one
 to have yours used instead.
@@ -210,6 +210,30 @@ curl -sS -X POST http://127.0.0.1:8080/api/v1/work \
   -d '{"title": "rotate the staging certificates", "repos": ["autobutler-org/infra"]}'
 ```
 
+## Webhooks
+
+`POST /webhooks/{source}` takes one delivery from a tracker's webhook and hands it to the input adapter for that
+source (`internal/adapters`, #7). It needs no API token: each adapter checks its source's signature instead. No
+adapter is registered yet; the GitHub adapter is next (#7), so until then every source answers `404 not_found`.
+
+The checks run in this order, and the first that fails answers:
+
+| Check | Answer when it fails |
+| --- | --- |
+| Size: the body is at most 1 MiB | `413 body_too_large` |
+| Signature: the adapter verifies it | `401 bad_signature`; nothing is stored, the server logs it |
+| Rate: at most 600 deliveries a minute per source, per server replica | `429 rate_limited` |
+| Replay: the adapter reads the delivery's ID, which is stored in `inbound_events` | `200 {"result": "replay"}` for an ID already processed or being processed; `400 malformed_request` when there is no ID |
+| Parse: the adapter turns the delivery into changes | `400 malformed_request`; stored as `rejected` with the reason |
+| Apply: the changes go through the work service, as the adapter | `200 {"result": "applied" or "ignored", "reason": "..."}`; `500 internal` when the database fails, stored as `error` |
+
+A change the state machine refuses, or one about an item the factory does not track, is `ignored` with the reason,
+not an HTTP error, so the sender does not retry it forever. A delivery is `applied` when any of its changes did
+something; `reason` lists the ones that did nothing. A delivery stored as `error` is applied again when the sender
+delivers it again. The signature check comes before the rate limit, so a request without the secret cannot spend a
+source's budget. Every delivery that passes the signature is kept in `inbound_events`
+([architecture/work.md](architecture/work.md#tables)) with its headers (less `Authorization` and `Cookie`) and payload.
+
 ## Errors
 
 Every error has the same shape:
@@ -220,9 +244,10 @@ Every error has the same shape:
 
 | Status | `code` | When |
 | --- | --- | --- |
-| 400 | `malformed_request` | The body is not JSON, has unknown fields, or has trailing data. |
+| 400 | `malformed_request` | The body is not JSON, has unknown fields, or has trailing data; or a webhook delivery its adapter cannot read. |
+| 401 | `bad_signature` | A webhook delivery whose signature is missing or does not match the adapter's secret. |
 | 401 | `unauthorized` | Missing or wrong bearer token, or a worker's ServiceAccount token or credential that was refused. |
-| 404 | `not_found` | No such route, item, dependency, step, or graph. |
+| 404 | `not_found` | No such route, item, dependency, step, graph, or input adapter. |
 | 404 | `sandbox_not_found` | The item has no such sandbox: it ended and was removed, with its log. |
 | 409 | `illegal_transition` | The state machine forbids the move. Carries `current_state` and `allowed`. |
 | 409 | `unfinished_dependencies` | Work would start while an item it is blocked by is unfinished. |
@@ -237,6 +262,7 @@ Every error has the same shape:
 | 409 | `already_registered` | A worker pod registering a second time. |
 | 503 | `sandboxes_not_configured` | A sandbox route on a server started without `--launcher`. |
 | 503 | `codehost_not_configured` | `POST /api/v1/work/{id}/codehost-token` on a server started without a GitHub App. |
+| 429 | `rate_limited` | A source sent more webhook deliveries in a minute than the server takes. |
 | 413 | `body_too_large` | The body is over 1 MiB, or a gate output upload is over 5 MiB. |
 | 422 | `invalid_request` | The body parsed but a value is invalid, including an unknown `blocked_by`. |
 | 503 | `config_unavailable` | Replanning while the code host cannot be read; retry later. |

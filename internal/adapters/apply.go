@@ -1,0 +1,105 @@
+package adapters
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/autobutler-org/factory/internal/work"
+)
+
+// Apply makes changes, in order, through svc, recorded as the adapter for
+// source, and returns how the delivery ended: work.InboundApplied when any
+// change did something, work.InboundIgnored when none did, and the reasons
+// for each change that did nothing. A change the state machine refuses, or
+// one about an item the factory does not track, is ignored rather than an
+// error, so the sender does not retry it forever. err is set only for a
+// failure worth retrying (the database), and stops at the change that hit it.
+func Apply(ctx context.Context, svc *work.Service, source string, changes []Change) (result, reason string, err error) {
+	actor := work.Actor{Kind: work.ActorAdapter, ID: source}
+	var reasons []string
+	applied := false
+	for i, c := range changes {
+		why, err := apply(ctx, svc, actor, source, c)
+		switch {
+		case err == nil && why == "":
+			applied = true
+		case err == nil:
+			reasons = append(reasons, fmt.Sprintf("change %d (%s %s): %s", i+1, c.Kind, c.ExternalID, why))
+		case ignorable(err):
+			reasons = append(reasons, fmt.Sprintf("change %d (%s %s): %v", i+1, c.Kind, c.ExternalID, err))
+		default:
+			return "", "", fmt.Errorf("change %d (%s %s): %w", i+1, c.Kind, c.ExternalID, err)
+		}
+	}
+	if len(changes) == 0 {
+		reasons = append(reasons, "no changes: the adapter has nothing to do for this event")
+	}
+	result = work.InboundIgnored
+	if applied {
+		result = work.InboundApplied
+	}
+	return result, strings.Join(reasons, "; "), nil
+}
+
+// apply makes one change. It returns why when the change did nothing.
+func apply(ctx context.Context, svc *work.Service, actor work.Actor, source string, c Change) (why string, err error) {
+	switch c.Kind {
+	case Upsert:
+		res, err := svc.Upsert(ctx, work.NewItem{
+			Source: source, ExternalID: c.ExternalID, ExternalURL: c.ExternalURL,
+			Title: c.Title, Body: c.Body, Repos: c.Repos, State: c.State,
+		}, actor)
+		if err != nil || res.Changed {
+			return "", err
+		}
+		return res.Reason, nil
+	case Transition:
+		item, err := svc.GetBySource(ctx, source, c.ExternalID)
+		if err != nil {
+			return "", err
+		}
+		if item.State == c.To {
+			return "already " + c.To, nil
+		}
+		_, err = svc.Transition(ctx, item.ID, c.To, c.Reason, actor)
+		return "", err
+	case AddDependency, RemoveDependency:
+		item, err := svc.GetBySource(ctx, source, c.ExternalID)
+		if err != nil {
+			return "", err
+		}
+		blocker, err := svc.GetBySource(ctx, source, c.BlockedBy)
+		if err != nil {
+			return "", err
+		}
+		if c.Kind == RemoveDependency {
+			return "", svc.RemoveDependency(ctx, item.ID, blocker.ID, actor)
+		}
+		deps, err := svc.Dependencies(ctx, item.ID)
+		if err != nil {
+			return "", err
+		}
+		if slices.Contains(deps, blocker.ID) {
+			return "already blocked by " + c.BlockedBy, nil
+		}
+		return "", svc.AddDependency(ctx, item.ID, blocker.ID, actor)
+	}
+	return "", fmt.Errorf("%w: unknown change kind %q", work.ErrInvalid, c.Kind)
+}
+
+// ignorable reports whether err is the work service refusing a change, as
+// opposed to failing to make it.
+func ignorable(err error) bool {
+	for _, refused := range []error{
+		work.ErrInvalid, work.ErrNotFound, work.ErrIllegalTransition,
+		work.ErrUnfinishedDependencies, work.ErrOutputsPending,
+	} {
+		if errors.Is(err, refused) {
+			return true
+		}
+	}
+	return false
+}

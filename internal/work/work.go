@@ -29,7 +29,10 @@
 // the output of a step's gate run, capped at MaxStepOutputBytes and kept for
 // StepOutputRetention. With WithTracer, each attempt at an item is one
 // trace: its context is stored on the planned or claimed event and handed
-// to workers in step claims (trace.go, docs/observability.md).
+// to workers in step claims (trace.go, docs/observability.md). For the input
+// adapters (#7) it stores each webhook delivery in inbound_events, which
+// catches a delivery sent again (ReceiveDelivery), records how it ended
+// (FinishDelivery), and finds an item by its tracker ID (GetBySource).
 package work
 
 import (
