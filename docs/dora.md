@@ -53,8 +53,8 @@ to the window, each computed as a window of its own.
   `in_progress`). The claimant kind is the claiming worker's `kind`.
 - An output's first commit: `first_commit_at` as the recorder gave it, or, when it gave none, when the output was
   first recorded. A worker records a pull request when it pushes, so this undercounts the time spent before the push.
-- Merged: when the factory first saw the output merged (its own `merge` step, the code host poll, or a webhook). The
-  poll's interval is the error.
+- Merged: when it merged, as GitHub's `pull_request` webhook says, or else when the factory first saw it merged (its
+  own `merge` step or the code host poll), whose interval is then the error.
 
 ## Attribution
 
@@ -71,6 +71,10 @@ lead time once.
 A failure (`change_failures`) blames one deployment and is recorded when:
 
 - a production deployment reports `failure`; it blames that deployment, detected when it finished;
+- a revert of a factory output merges (GitHub's `Reverts owner/repo#N`); it blames the deployment that shipped the
+  reverted pull request, detected when the revert merged. A revert of an output no production deployment shipped
+  records nothing;
+- someone records one through `POST /api/v1/change-failures` ([api.md](api.md#deployments-and-change-failures));
 - a work item is created with `kind` `fix` and a `fixes_output_id`; it blames the deployment that shipped that output,
   detected when the item was created, with the item as its fix. A fix for an output that no production deployment
   shipped failed nowhere in production: it records no failure, but the item still counts as rework.
@@ -90,8 +94,25 @@ new status and times.
 
 ## Wiring in deployments
 
-The work service records deployments (`RecordDeployment`) and failures (`RecordChangeFailure`); the inputs that call
-it, the GitHub `deployment_status` and `release` events and the API routes, are described with them.
+A repository's deployments reach the factory in one of three ways:
+
+- **GitHub deployments.** If the repository deploys through GitHub's Deployments API (GitHub Actions jobs with an
+  `environment:` do), subscribe the factory's webhook to **Deployment statuses** ([adapters.md](adapters.md#registering-the-github-webhook)).
+  A `deployment_status` of `success` records a successful deployment, `failure` or `error` a failed one, finished when
+  the status was created. Name the environments that are production in the repository's `.factory/config.toml`
+  unless it is just `production`.
+- **GitHub releases.** If publishing a release is what ships, subscribe the webhook to **Releases** and add
+  `release` to `production_environments`. A published release that is not a draft or prerelease is a successful
+  deployment at `published_at`.
+- **Anything else.** Have the pipeline call `POST /api/v1/deployments` when a production deployment finishes
+  ([api.md](api.md#deployments-and-change-failures)), with the API token, a `source` naming the pipeline and its run
+  ID as `external_id`.
+
+Incident tools, or a person, record failures with `POST /api/v1/change-failures`. A fix that is enqueued as
+`"kind": "fix"` with the `fixes_output_id` it repairs records its own.
+
+The merge time GitHub sends with a merged pull request is kept, so an output seen merged after the deployment that
+shipped it (a late webhook or poll) is still given to that deployment.
 
 A repository with no deployment recorded has no deployment signal: its lead time stops at `merged` (`lead_time_end`
 is `merged`), and the `release` segment, deployment frequency, change failure rate and recovery time are unavailable
@@ -99,5 +120,7 @@ is `merged`), and the `release` segment, deployment frequency, change failure ra
 
 ## Not yet
 
+- Role checks on `POST /api/v1/deployments` and `POST /api/v1/change-failures`: they take the shared API token like
+  every other people route until #15's route table gives each one an entry.
 - The read API, the OpenTelemetry gauges (`factory.dora.*`), the Grafana "Delivery" dashboard and its alerts, and the
   web UI's Delivery view.

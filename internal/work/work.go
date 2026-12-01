@@ -587,6 +587,8 @@ func (s *Service) Events(ctx context.Context, id string) ([]db.WorkEvent, error)
 // merged from the start; its Status is ignored. FirstCommitAt, when known,
 // is when its first commit was made, which starts its lead time; without
 // it the output's first commit is taken to be when it was first recorded.
+// MergedAt, when known, is when a merged pull request merged; without it,
+// when it was first recorded as merged.
 type OutputInput struct {
 	Repo          string     `json:"repo"`
 	Kind          string     `json:"kind"`
@@ -595,6 +597,7 @@ type OutputInput struct {
 	SHA           string     `json:"sha"`
 	Status        string     `json:"status"`
 	FirstCommitAt *time.Time `json:"first_commit_at,omitempty"`
+	MergedAt      *time.Time `json:"merged_at,omitempty"`
 }
 
 func (o OutputInput) validate() error {
@@ -700,7 +703,7 @@ func recordOutput(ctx context.Context, q *db.Queries, item db.WorkItem, o Output
 	var out db.WorkOutput
 	var err error
 	if o.Kind == KindPullRequest {
-		out, err = q.UpsertPullRequest(ctx, db.UpsertPullRequestParams{WorkItemID: item.ID, Repo: o.Repo, Branch: o.Branch, Url: o.URL, Sha: o.SHA, Status: o.Status, FirstCommitAt: o.FirstCommitAt})
+		out, err = q.UpsertPullRequest(ctx, db.UpsertPullRequestParams{WorkItemID: item.ID, Repo: o.Repo, Branch: o.Branch, Url: o.URL, Sha: o.SHA, Status: o.Status, FirstCommitAt: o.FirstCommitAt, MergedAt: o.MergedAt})
 	} else {
 		out, err = q.UpsertCommit(ctx, db.UpsertCommitParams{WorkItemID: item.ID, Repo: o.Repo, Branch: o.Branch, Url: o.URL, Sha: o.SHA, FirstCommitAt: o.FirstCommitAt})
 	}
@@ -709,6 +712,9 @@ func recordOutput(ctx context.Context, q *db.Queries, item db.WorkItem, o Output
 	}
 	if err != nil {
 		return db.WorkOutput{}, fmt.Errorf("record output: %w", err)
+	}
+	if err := attributeLate(ctx, q, out); err != nil {
+		return db.WorkOutput{}, err
 	}
 	_, err = writeEvent(ctx, q, item.ID, actor, EventOutputRecorded, "", "", map[string]any{
 		"output_id": out.ID, "repo": out.Repo, "kind": out.Kind, "url": out.Url, "sha": out.Sha, "status": out.Status,

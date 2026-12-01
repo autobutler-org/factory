@@ -152,6 +152,34 @@ func (s *Service) ProductionEnvironments(ctx context.Context, repo string) ([]st
 	return cfg.ProductionEnvironments, nil
 }
 
+// attributeLate gives a merged output to the deployment that shipped it
+// when that deployment was recorded first: the output merged at or before
+// a successful production deployment finished but was seen merged after.
+// That deployment may now resolve a failure whose fix the output is. The
+// caller holds the output's item row.
+func attributeLate(ctx context.Context, q *db.Queries, o db.WorkOutput) error {
+	if o.MergedAt == nil {
+		return nil
+	}
+	if err := q.LockRepoDelivery(ctx, o.Repo); err != nil {
+		return fmt.Errorf("lock %s's deliveries: %w", o.Repo, err)
+	}
+	d, err := q.FirstDeploymentAfter(ctx, db.FirstDeploymentAfterParams{Repo: o.Repo, At: *o.MergedAt})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("find the deployment of output %d: %w", o.ID, err)
+	}
+	if err := q.AttributeOutputs(ctx, db.AttributeOutputsParams{DeploymentID: d.ID, Repo: d.Repo, FinishedAt: d.FinishedAt}); err != nil {
+		return fmt.Errorf("attribute outputs: %w", err)
+	}
+	if err := q.ResolveFailures(ctx, db.ResolveFailuresParams{FinishedAt: d.FinishedAt, DeploymentID: d.ID, Repo: d.Repo}); err != nil {
+		return fmt.Errorf("resolve failures: %w", err)
+	}
+	return nil
+}
+
 // FailureInput is a change failure recorded by hand or by a source such as
 // an incident tool. DeploymentID names the deployment blamed; nil blames the
 // one that was live when the failure was detected. A zero DetectedAt is now.
@@ -358,4 +386,56 @@ func doraItems(items []db.DoraItemsRow, events []db.DoraItemEventsRow) []dora.It
 		}
 	}
 	return out
+}
+
+// RevertInput is a merged revert of a pull request the factory recorded:
+// RevertedURL in Repo, reverted by RevertURL, merged at At.
+type RevertInput struct {
+	Repo        string
+	RevertedURL string
+	RevertURL   string
+	At          time.Time
+	Source      string
+}
+
+// RecordRevert records the change failure a merged revert reveals: it
+// blames the deployment that shipped the reverted output and, with no fix
+// item, is resolved by the next successful production deployment, which
+// ships the revert. A revert of a pull request the factory did not record,
+// or of one no production deployment shipped, records nothing and says why.
+func (s *Service) RecordRevert(ctx context.Context, in RevertInput) (res FailureResult, reason string, err error) {
+	if in.Repo == "" || in.RevertedURL == "" || in.RevertURL == "" || in.Source == "" || in.At.IsZero() {
+		return FailureResult{}, "", fmt.Errorf("%w: a revert needs its repo, both pull requests, its source and when it merged", ErrInvalid)
+	}
+	err = s.inTx(ctx, func(q *db.Queries) error {
+		o, err := q.GetPullOutput(ctx, db.GetPullOutputParams{Repo: in.Repo, Url: in.RevertedURL})
+		if errors.Is(err, pgx.ErrNoRows) {
+			reason = "pull request " + in.RevertedURL + " is not a factory output"
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read output %s: %w", in.RevertedURL, err)
+		}
+		if err := q.LockRepoDelivery(ctx, o.Repo); err != nil {
+			return fmt.Errorf("lock %s's deliveries: %w", o.Repo, err)
+		}
+		d, err := q.OutputDeployment(ctx, o.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			reason = "pull request " + in.RevertedURL + " was reverted before a production deployment shipped it"
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read the deployment of output %d: %w", o.ID, err)
+		}
+		f, created, err := recordFailure(ctx, q, db.InsertChangeFailureParams{
+			Repo: o.Repo, DeploymentID: &d.ID, DetectedAt: in.At, Source: in.Source,
+			ExternalID: "revert:" + in.RevertURL, Note: "reverted by " + in.RevertURL,
+		})
+		res = FailureResult{Failure: f, Created: created}
+		if err == nil && !created {
+			reason = "revert already recorded"
+		}
+		return err
+	})
+	return res, reason, err
 }

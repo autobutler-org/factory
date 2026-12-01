@@ -93,10 +93,19 @@ func TestRecordDeploymentAttributesOutputs(t *testing.T) {
 		t.Errorf("output a = deployment %d, want the earlier %d", shippedBy(t, pool, a.ID), earlier.ID)
 	}
 
-	// An output merged after every deployment waits for the next one.
+	// An output seen merged after a deployment that finished later is
+	// given to it at once.
 	_, c := mergedPull(t, svc, "3")
-	if shippedBy(t, pool, c.ID) != 0 {
-		t.Error("an output merged after the last deployment is attributed")
+	if shippedBy(t, pool, c.ID) != earlier.ID {
+		t.Errorf("output c = deployment %d, want %d, recorded before it merged", shippedBy(t, pool, c.ID), earlier.ID)
+	}
+	// One that merged after every deployment waits for the next one.
+	d := mustCreate(t, svc, work.NewItem{Title: "4", Repos: []string{doraRepo}})
+	waiting, err := svc.RecordOutput(ctx, d.ID, work.OutputInput{
+		Repo: doraRepo, Kind: work.KindPullRequest, URL: "https://codehost.test/o/app/pull/4", Status: work.OutputMerged, MergedAt: ptr(now.Add(5 * time.Hour)),
+	}, user)
+	if err != nil || shippedBy(t, pool, waiting.ID) != 0 {
+		t.Errorf("an output merged after the last deployment = deployment %d, %v; want none", shippedBy(t, pool, waiting.ID), err)
 	}
 
 	res, err := svc.RecordDeployment(ctx, work.DeploymentInput{
@@ -111,7 +120,7 @@ func TestRecordDeploymentAttributesOutputs(t *testing.T) {
 	if err != nil || res.Changed || res.Deployment.ID != 0 {
 		t.Errorf("a staging deployment = %+v, %v; want it not stored", res, err)
 	}
-	if shippedBy(t, pool, c.ID) != 0 {
+	if shippedBy(t, pool, waiting.ID) != 0 {
 		t.Error("a staging deployment shipped an output")
 	}
 }
@@ -205,17 +214,23 @@ func TestFixItemRecordsAFailureThatItsDeploymentResolves(t *testing.T) {
 		t.Fatal("a deployment that did not ship the fix resolved the failure")
 	}
 	if _, err := svc.RecordOutput(ctx, fix.ID, work.OutputInput{
-		Repo: doraRepo, Kind: work.KindPullRequest, URL: "https://codehost.test/o/app/pull/fix", Status: work.OutputMerged,
+		Repo: doraRepo, Kind: work.KindPullRequest, URL: "https://codehost.test/o/app/pull/fix", Status: work.OutputMerged, MergedAt: ptr(now.Add(30 * time.Minute)),
 	}, user); err != nil {
 		t.Fatal(err)
 	}
-	withFix := deploy(t, svc, "3", work.DeploySuccess, time.Now().Add(time.Hour))
+	withFix := deploy(t, svc, "3", work.DeploySuccess, now.Add(time.Hour))
 	if fs := failures(t, pool); fs[0].ResolvedByDeploymentID == nil || *fs[0].ResolvedByDeploymentID != withFix.ID {
 		t.Errorf("failure resolved by %v, want the deployment that shipped the fix, %d", fs[0].ResolvedByDeploymentID, withFix.ID)
 	}
 
 	// A fix for an output never deployed is rework, not a production failure.
-	_, undeployed := mergedPull(t, svc, "undeployed")
+	later := mustCreate(t, svc, work.NewItem{Title: "later", Repos: []string{doraRepo}})
+	undeployed, err := svc.RecordOutput(ctx, later.ID, work.OutputInput{
+		Repo: doraRepo, Kind: work.KindPullRequest, URL: "https://codehost.test/o/app/pull/later", Status: work.OutputMerged, MergedAt: ptr(now.Add(3 * time.Hour)),
+	}, user)
+	if err != nil {
+		t.Fatal(err)
+	}
 	mustCreate(t, svc, work.NewItem{Title: "fix the undeployed", Repos: []string{doraRepo}, Kind: work.KindFix, FixesOutputID: &undeployed.ID})
 	if n := len(failures(t, pool)); n != 1 {
 		t.Errorf("%d failures after fixing an undeployed output, want still 1", n)

@@ -9,7 +9,10 @@
 // again. POST /api/v1/work and /api/v1/work:batch are the API input adapter
 // (#18): by value, or by reference to a tracker's item, which one of
 // Config.Resolvers reads. Each call is recorded the same way, under source
-// "api", with the enqueued repos checked against Config.RepoOwners. Every other
+// "api", with the enqueued repos checked against Config.RepoOwners; so are
+// POST /api/v1/deployments and /api/v1/change-failures, which record a
+// production deployment or a change failure for the delivery metrics (#23).
+// Every other
 // path goes to Config.UI, the web UI, when one is set. Handlers only decode the request, call the work service, and
 // encode the result; they hold no SQL and no state rules.
 //
@@ -164,6 +167,8 @@ func New(cfg Config) http.Handler {
 	v1.HandleFunc("GET /api/v1/work/{id}/sandboxes/{name}/logs", h.sandboxLogs)
 	v1.HandleFunc("POST /api/v1/work/{id}/replan", h.replan)
 	v1.HandleFunc("POST /api/v1/adapters/{source}/deliveries/{id}/replay", h.replay)
+	v1.HandleFunc("POST /api/v1/deployments", h.recordDeployment)
+	v1.HandleFunc("POST /api/v1/change-failures", h.recordFailure)
 	v1.HandleFunc("POST /api/v1/steps/{id}/stage", h.stepStage)
 	v1.HandleFunc("POST /api/v1/steps/{id}/result", h.stepResult)
 	v1.HandleFunc("POST /api/v1/steps/{id}/release", h.stepRelease)

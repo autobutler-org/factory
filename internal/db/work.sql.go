@@ -945,13 +945,13 @@ func (q *Queries) UpsertCommit(ctx context.Context, arg UpsertCommitParams) (Wor
 const upsertPullRequest = `-- name: UpsertPullRequest :one
 INSERT INTO work_outputs (work_item_id, repo, kind, branch, url, sha, status, first_commit_at, merged_at)
 VALUES ($1, $2, 'pull_request', $3, $4, $5, $6, coalesce($7, now()),
-        CASE WHEN $6 = 'merged' THEN now() END)
+        CASE WHEN $6 = 'merged' THEN coalesce($8::timestamptz, now()) END)
 ON CONFLICT (repo, kind, url) WHERE kind = 'pull_request'
 DO UPDATE SET branch = coalesce(nullif(EXCLUDED.branch, ''), work_outputs.branch),
               sha = coalesce(nullif(EXCLUDED.sha, ''), work_outputs.sha),
               status = EXCLUDED.status,
               first_commit_at = least(work_outputs.first_commit_at, coalesce($7, work_outputs.first_commit_at)),
-              merged_at = CASE WHEN EXCLUDED.status = 'merged' THEN coalesce(work_outputs.merged_at, now()) END,
+              merged_at = CASE WHEN EXCLUDED.status = 'merged' THEN least(work_outputs.merged_at, coalesce($8::timestamptz, now())) END,
               updated_at = now()
 WHERE work_outputs.work_item_id = EXCLUDED.work_item_id
 RETURNING id, work_item_id, repo, kind, branch, url, sha, status, created_at, updated_at, first_commit_at, merged_at
@@ -965,10 +965,12 @@ type UpsertPullRequestParams struct {
 	Sha           string      `json:"sha"`
 	Status        string      `json:"status"`
 	FirstCommitAt interface{} `json:"first_commit_at"`
+	MergedAt      *time.Time  `json:"merged_at"`
 }
 
 // The WHERE stops an upsert from taking over another item's output. first_commit_at defaults to when the output is
-// first recorded and only moves earlier; merged_at is when it was first seen merged.
+// first recorded and only moves earlier; merged_at is when it merged, as given, or when it was first seen merged, and
+// only moves earlier too.
 func (q *Queries) UpsertPullRequest(ctx context.Context, arg UpsertPullRequestParams) (WorkOutput, error) {
 	row := q.db.QueryRow(ctx, upsertPullRequest,
 		arg.WorkItemID,
@@ -978,6 +980,7 @@ func (q *Queries) UpsertPullRequest(ctx context.Context, arg UpsertPullRequestPa
 		arg.Sha,
 		arg.Status,
 		arg.FirstCommitAt,
+		arg.MergedAt,
 	)
 	var i WorkOutput
 	err := row.Scan(

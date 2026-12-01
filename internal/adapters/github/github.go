@@ -2,6 +2,9 @@
 // webhook deliveries (X-Hub-Signature-256) and translates issues,
 // issue_dependencies, pull_request and pull_request_review events into
 // adapters.Change values. An issue's external ID is "owner/repo#number".
+// For the delivery metrics (#23) it also maps deployment_status and release
+// events to deployments, and a merged pull request whose body says
+// "Reverts owner/repo#N" to a revert of that pull request.
 //
 // An issue becomes factory work only once it carries one of the state labels
 // (LabelPrefix plus design, ready or blocked), so a repository's ordinary
@@ -15,6 +18,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -108,11 +112,12 @@ type (
 		Labels        []label `json:"labels"`
 	}
 	pullRequest struct {
-		HTMLURL string `json:"html_url"`
-		Body    string `json:"body"`
-		Draft   bool   `json:"draft"`
-		Merged  bool   `json:"merged"`
-		Head    struct {
+		HTMLURL  string     `json:"html_url"`
+		Body     string     `json:"body"`
+		Draft    bool       `json:"draft"`
+		Merged   bool       `json:"merged"`
+		MergedAt *time.Time `json:"merged_at"`
+		Head     struct {
 			Ref string `json:"ref"`
 			SHA string `json:"sha"`
 		} `json:"head"`
@@ -133,8 +138,33 @@ type (
 		Review        struct {
 			State string `json:"state"`
 		} `json:"review"`
+		Deployment struct {
+			ID          int64     `json:"id"`
+			Environment string    `json:"environment"`
+			SHA         string    `json:"sha"`
+			CreatedAt   time.Time `json:"created_at"`
+		} `json:"deployment"`
+		DeploymentStatus struct {
+			State       string    `json:"state"`
+			Environment string    `json:"environment"`
+			TargetURL   string    `json:"target_url"`
+			LogURL      string    `json:"log_url"`
+			CreatedAt   time.Time `json:"created_at"`
+		} `json:"deployment_status"`
+		Release struct {
+			ID          int64      `json:"id"`
+			HTMLURL     string     `json:"html_url"`
+			Draft       bool       `json:"draft"`
+			Prerelease  bool       `json:"prerelease"`
+			PublishedAt *time.Time `json:"published_at"`
+		} `json:"release"`
 	}
 )
+
+// ReleaseEnvironment is the environment a published release is recorded
+// as deployed to; a repository that ships by release lists it in its
+// production environments.
+const ReleaseEnvironment = "release"
 
 // Parse returns X-GitHub-Delivery and the Changes the event asks for. An
 // event it does not map returns no Changes.
@@ -144,7 +174,7 @@ func (a Adapter) Parse(r *http.Request, body []byte) (string, []adapters.Change,
 		return "", nil, errors.New("the delivery has no X-GitHub-Delivery header")
 	}
 	event := r.Header.Get("X-Github-Event")
-	if !slices.Contains([]string{"issues", "issue_dependencies", "pull_request", "pull_request_review"}, event) {
+	if !slices.Contains([]string{"issues", "issue_dependencies", "pull_request", "pull_request_review", "deployment_status", "release"}, event) {
 		return id, nil, nil
 	}
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
@@ -164,8 +194,42 @@ func (a Adapter) Parse(r *http.Request, body []byte) (string, []adapters.Change,
 		return id, dependencies(p), nil
 	case "pull_request":
 		return id, pulls(p), nil
+	case "deployment_status":
+		return id, deploymentStatus(p), nil
+	case "release":
+		return id, releases(p), nil
 	}
 	return id, reviews(p), nil
+}
+
+// deploymentStatus maps a deployment's final status: success, or failure
+// and error as failure. The statuses before it (queued, in_progress) and
+// after it (inactive, when a newer deployment replaces it) are left alone.
+// GitHub's deployment IDs are unique across repositories.
+func deploymentStatus(p payload) []adapters.Change {
+	status := map[string]string{"success": work.DeploySuccess, "failure": work.DeployFailure, "error": work.DeployFailure}[p.DeploymentStatus.State]
+	if status == "" {
+		return nil
+	}
+	d, s := p.Deployment, p.DeploymentStatus
+	started := d.CreatedAt
+	return []adapters.Change{{Kind: adapters.Deployment, Deploy: adapters.Deploy{
+		Repo: p.Repository.FullName, Environment: cmp.Or(s.Environment, d.Environment), SHA: d.SHA, Status: status,
+		StartedAt: &started, FinishedAt: s.CreatedAt, ExternalID: strconv.FormatInt(d.ID, 10), URL: cmp.Or(s.LogURL, s.TargetURL),
+	}}}
+}
+
+// releases maps a published release that is neither a draft nor a
+// prerelease to a successful deployment to ReleaseEnvironment.
+func releases(p payload) []adapters.Change {
+	r := p.Release
+	if p.Action != "published" || r.Draft || r.Prerelease || r.PublishedAt == nil {
+		return nil
+	}
+	return []adapters.Change{{Kind: adapters.Deployment, Deploy: adapters.Deploy{
+		Repo: p.Repository.FullName, Environment: ReleaseEnvironment, Status: work.DeploySuccess,
+		FinishedAt: *r.PublishedAt, ExternalID: "release/" + strconv.FormatInt(r.ID, 10), URL: r.HTMLURL,
+	}}}
 }
 
 func (a Adapter) issues(p payload) []adapters.Change {
@@ -251,7 +315,19 @@ func pulls(p payload) []adapters.Change {
 		}
 		return changes
 	case p.Action == "closed" && pr.Merged:
-		pull.Status = work.OutputMerged
+		pull.Status, pull.MergedAt = work.OutputMerged, pr.MergedAt
+		changes := []adapters.Change{{Kind: adapters.Output, Pull: pull}}
+		at := time.Time{}
+		if pr.MergedAt != nil {
+			at = *pr.MergedAt
+		}
+		for _, m := range revertOf.FindAllStringSubmatch(pr.Body, -1) {
+			changes = append(changes, adapters.Change{
+				Kind: adapters.Revert, ExternalURL: pr.HTMLURL, At: at,
+				Pull: adapters.Pull{Repo: m[1], URL: "https://github.com/" + m[1] + "/pull/" + m[2]},
+			})
+		}
+		return changes
 	case p.Action == "closed":
 		pull.Status = work.OutputClosed
 	default:
@@ -270,6 +346,10 @@ func reviews(p payload) []adapters.Change {
 		To: work.InProgress, Reason: "changes requested on " + url,
 	}}
 }
+
+// revertOf matches the line GitHub's Revert button writes into a revert's
+// body: "Reverts owner/repo#12".
+var revertOf = regexp.MustCompile(`(?m)^Reverts ([\w.-]+/[\w.-]+)#(\d+)\s*$`)
 
 // closingKeyword matches GitHub's closing keywords: "Closes #12",
 // "fixes: owner/repo#12".

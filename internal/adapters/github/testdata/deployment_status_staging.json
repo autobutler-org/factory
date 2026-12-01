@@ -1,0 +1,72 @@
+{
+  "action": "created",
+  "deployment_status": {
+    "url": "https://api.github.com/repos/Codertocat/Hello-World/deployments/326191728/statuses/560372626",
+    "id": 560372626,
+    "node_id": "MDE2OkRlcGxveW1lbnRTdGF0dXM1NjAzNzI2MjQ=",
+    "state": "success",
+    "creator": {
+      "login": "Codertocat",
+      "id": 21031067,
+      "type": "User",
+      "site_admin": false
+    },
+    "description": "",
+    "environment": "staging",
+    "target_url": "https://github.com/Codertocat/Hello-World/actions/runs/1",
+    "log_url": "https://github.com/Codertocat/Hello-World/actions/runs/1",
+    "environment_url": "https://hello.example.com",
+    "created_at": "2021-02-18T09:47:16Z",
+    "updated_at": "2021-02-18T09:47:16Z",
+    "deployment_url": "https://api.github.com/repos/Codertocat/Hello-World/deployments/326191728",
+    "repository_url": "https://api.github.com/repos/Codertocat/Hello-World",
+    "performed_via_github_app": null
+  },
+  "deployment": {
+    "url": "https://api.github.com/repos/Codertocat/Hello-World/deployments/326191728",
+    "id": 326191728,
+    "node_id": "MDEwOkRlcGxveW1lbnQzMjYxOTE3Mjg=",
+    "task": "deploy",
+    "original_environment": "staging",
+    "environment": "staging",
+    "description": null,
+    "created_at": "2021-02-18T08:22:48Z",
+    "updated_at": "2021-02-18T09:47:16Z",
+    "statuses_url": "https://api.github.com/repos/Codertocat/Hello-World/deployments/326191728/statuses",
+    "repository_url": "https://api.github.com/repos/Codertocat/Hello-World",
+    "creator": {
+      "login": "Codertocat",
+      "id": 21031067,
+      "type": "User",
+      "site_admin": false
+    },
+    "sha": "a10867b14bb761a232cd80139fbd4c0d33264240",
+    "ref": "main",
+    "payload": {},
+    "transient_environment": false,
+    "production_environment": true,
+    "performed_via_github_app": null
+  },
+  "repository": {
+    "id": 186853002,
+    "node_id": "MDEwOlJlcG9zaXRvcnkxODY4NTMwMDI=",
+    "name": "Hello-World",
+    "full_name": "Codertocat/Hello-World",
+    "private": false,
+    "owner": {
+      "login": "Codertocat",
+      "id": 21031067,
+      "type": "User",
+      "site_admin": false
+    },
+    "html_url": "https://github.com/Codertocat/Hello-World",
+    "url": "https://api.github.com/repos/Codertocat/Hello-World",
+    "default_branch": "master"
+  },
+  "sender": {
+    "login": "Codertocat",
+    "id": 21031067,
+    "type": "User",
+    "site_admin": false
+  }
+}

@@ -91,6 +91,21 @@ func apply(ctx context.Context, svc *work.Service, actor work.Actor, source stri
 		return "", svc.AddDependency(ctx, item.ID, blocker.ID, actor)
 	case Output:
 		return output(ctx, svc, actor, source, c)
+	case Deployment:
+		d := c.Deploy
+		res, err := svc.RecordDeployment(ctx, work.DeploymentInput{
+			Repo: d.Repo, Environment: d.Environment, SHA: d.SHA, Status: d.Status, StartedAt: d.StartedAt,
+			FinishedAt: d.FinishedAt, Source: source, ExternalID: d.ExternalID, ExternalURL: d.URL,
+		})
+		if err != nil || res.Changed {
+			return "", err
+		}
+		return res.Reason, nil
+	case Revert:
+		_, why, err := svc.RecordRevert(ctx, work.RevertInput{
+			Repo: c.Pull.Repo, RevertedURL: c.Pull.URL, RevertURL: c.ExternalURL, At: c.At, Source: source,
+		})
+		return why, err
 	}
 	return "", fmt.Errorf("%w: unknown change kind %q", work.ErrInvalid, c.Kind)
 }
@@ -102,7 +117,7 @@ func apply(ctx context.Context, svc *work.Service, actor work.Actor, source stri
 // then follows the output rules (in_review once its worker or claimant is
 // done), not the webhook.
 func output(ctx context.Context, svc *work.Service, actor work.Actor, source string, c Change) (string, error) {
-	o := work.OutputInput{Repo: c.Pull.Repo, Kind: work.KindPullRequest, Branch: c.Pull.Branch, URL: c.Pull.URL, SHA: c.Pull.SHA, Status: c.Pull.Status}
+	o := work.OutputInput{Repo: c.Pull.Repo, Kind: work.KindPullRequest, Branch: c.Pull.Branch, URL: c.Pull.URL, SHA: c.Pull.SHA, Status: c.Pull.Status, MergedAt: c.Pull.MergedAt}
 	item, err := svc.PullItem(ctx, c.Pull.Repo, c.Pull.URL)
 	switch {
 	case err == nil && o.Status == work.OutputOpen:

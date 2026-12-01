@@ -115,3 +115,12 @@ SELECT id, status, finished_at FROM deployments WHERE repo = @repo ORDER BY fini
 
 -- name: DoraFailures :many
 SELECT id, deployment_id, detected_at, resolved_at FROM change_failures WHERE repo = @repo ORDER BY detected_at, id;
+
+-- name: GetPullOutput :one
+SELECT * FROM work_outputs WHERE repo = @repo AND kind = 'pull_request' AND url = @url;
+
+-- name: FirstDeploymentAfter :one
+-- The first successful production deployment of a repository that finished at or after a time.
+SELECT * FROM deployments
+WHERE repo = @repo AND status = 'success' AND finished_at >= @at
+ORDER BY finished_at, id LIMIT 1;

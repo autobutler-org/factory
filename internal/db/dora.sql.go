@@ -235,6 +235,37 @@ func (q *Queries) DoraOutputs(ctx context.Context, repo string) ([]DoraOutputsRo
 	return items, nil
 }
 
+const firstDeploymentAfter = `-- name: FirstDeploymentAfter :one
+SELECT id, repo, environment, sha, status, started_at, finished_at, source, external_id, external_url, created_at FROM deployments
+WHERE repo = $1 AND status = 'success' AND finished_at >= $2
+ORDER BY finished_at, id LIMIT 1
+`
+
+type FirstDeploymentAfterParams struct {
+	Repo string    `json:"repo"`
+	At   time.Time `json:"at"`
+}
+
+// The first successful production deployment of a repository that finished at or after a time.
+func (q *Queries) FirstDeploymentAfter(ctx context.Context, arg FirstDeploymentAfterParams) (Deployment, error) {
+	row := q.db.QueryRow(ctx, firstDeploymentAfter, arg.Repo, arg.At)
+	var i Deployment
+	err := row.Scan(
+		&i.ID,
+		&i.Repo,
+		&i.Environment,
+		&i.Sha,
+		&i.Status,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Source,
+		&i.ExternalID,
+		&i.ExternalUrl,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getChangeFailure = `-- name: GetChangeFailure :one
 SELECT id, repo, deployment_id, detected_at, resolved_at, resolved_by_deployment_id, fix_work_item_id, source, external_id, note, created_at FROM change_failures WHERE id = $1
 `
@@ -343,6 +374,35 @@ SELECT id, work_item_id, repo, kind, branch, url, sha, status, created_at, updat
 
 func (q *Queries) GetOutput(ctx context.Context, id int64) (WorkOutput, error) {
 	row := q.db.QueryRow(ctx, getOutput, id)
+	var i WorkOutput
+	err := row.Scan(
+		&i.ID,
+		&i.WorkItemID,
+		&i.Repo,
+		&i.Kind,
+		&i.Branch,
+		&i.Url,
+		&i.Sha,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FirstCommitAt,
+		&i.MergedAt,
+	)
+	return i, err
+}
+
+const getPullOutput = `-- name: GetPullOutput :one
+SELECT id, work_item_id, repo, kind, branch, url, sha, status, created_at, updated_at, first_commit_at, merged_at FROM work_outputs WHERE repo = $1 AND kind = 'pull_request' AND url = $2
+`
+
+type GetPullOutputParams struct {
+	Repo string `json:"repo"`
+	Url  string `json:"url"`
+}
+
+func (q *Queries) GetPullOutput(ctx context.Context, arg GetPullOutputParams) (WorkOutput, error) {
+	row := q.db.QueryRow(ctx, getPullOutput, arg.Repo, arg.Url)
 	var i WorkOutput
 	err := row.Scan(
 		&i.ID,

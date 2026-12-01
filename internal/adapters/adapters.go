@@ -1,7 +1,8 @@
 // Package adapters is the input adapter framework (#7). An input adapter
 // turns one source's webhooks (a tracker such as GitHub Issues or Jira) into
 // Changes, a vocabulary that names no source: upsert a work item, move it to
-// another state, add or remove a dependency, report a pull request. Adapters are the only code that
+// another state, add or remove a dependency, report a pull request, report
+// a production deployment or a merged revert (#23). Adapters are the only code that
 // knows a source's payloads, headers and words; each lives in its own package
 // under internal/adapters and implements Adapter.
 //
@@ -22,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 )
 
 // An Adapter authenticates and translates one source's webhooks.
@@ -79,6 +81,11 @@ const (
 	// Output reports a pull request: opened (or ready for review), merged,
 	// or closed without merging, by Pull.Status.
 	Output = "output"
+	// Deployment reports a deployment that succeeded or failed, by Deploy.
+	Deployment = "deployment"
+	// Revert reports that a revert of the pull request Pull merged:
+	// ExternalURL is the revert, At when it merged.
+	Revert = "revert"
 )
 
 // Change is one thing a delivery asks of the factory. A Change names its
@@ -105,16 +112,37 @@ type Change struct {
 	// of the item this one is blocked by.
 	BlockedBy string
 
-	// Output, and a Transition named by its pull request.
+	// Output, Revert, and a Transition named by its pull request.
 	Pull Pull
+
+	// Deployment: the deployment.
+	Deploy Deploy
+
+	// Revert: when the revert merged.
+	At time.Time
+}
+
+// Deploy is a deployment as the source reports it. ExternalID is its ID in
+// the source; Status is work.DeploySuccess or work.DeployFailure.
+type Deploy struct {
+	Repo        string
+	Environment string
+	SHA         string
+	Status      string
+	StartedAt   *time.Time
+	FinishedAt  time.Time
+	ExternalID  string
+	URL         string
 }
 
 // Pull is a pull request as the source sees it. Status is work.OutputOpen,
-// work.OutputMerged or work.OutputClosed.
+// work.OutputMerged or work.OutputClosed; MergedAt is when it merged, when
+// the source says.
 type Pull struct {
-	Repo   string
-	URL    string
-	Branch string
-	SHA    string
-	Status string
+	Repo     string
+	URL      string
+	Branch   string
+	SHA      string
+	Status   string
+	MergedAt *time.Time
 }
