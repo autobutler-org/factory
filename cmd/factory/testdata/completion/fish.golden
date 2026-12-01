@@ -6,7 +6,7 @@ function __factory_at
     set -l t (commandline -opc)
     set -e t[1]
     set -l typed (string join ' ' (string match -v -- '-*' $t) | string collect)
-    for p in 'adapters replay' 'migrate status' 'migrate down' 'work enqueue' 'workers list' 'completion' 'migrate up' 'work list' 'work move' 'work show' 'adapters' 'migrate' 'workers' 'doctor' 'status' 'worker' 'serve' 'work' ''
+    for p in 'adapters replay' 'migrate status' 'tokens create' 'tokens revoke' 'migrate down' 'work enqueue' 'workers list' 'tokens list' 'completion' 'migrate up' 'work list' 'work move' 'work show' 'adapters' 'migrate' 'workers' 'doctor' 'status' 'tokens' 'worker' 'serve' 'work' ''
         if test "$typed" = "$p"; or string match -q -- "$p *" "$typed"
             test "$p" = "$argv[1]"
             return
@@ -19,6 +19,13 @@ complete -c factory -n "__factory_at 'adapters replay'" -l output
 complete -c factory -n "__factory_at 'adapters replay'" -l server
 complete -c factory -n "__factory_at 'adapters replay'" -l source
 complete -c factory -n "__factory_at 'migrate status'" -l database-url
+complete -c factory -n "__factory_at 'tokens create'" -l expires-in
+complete -c factory -n "__factory_at 'tokens create'" -l output
+complete -c factory -n "__factory_at 'tokens create'" -l role
+complete -c factory -n "__factory_at 'tokens create'" -l scopes
+complete -c factory -n "__factory_at 'tokens create'" -l server
+complete -c factory -n "__factory_at 'tokens revoke'" -l output
+complete -c factory -n "__factory_at 'tokens revoke'" -l server
 complete -c factory -n "__factory_at 'migrate down'" -l database-url
 complete -c factory -n "__factory_at 'work enqueue'" -l blocked-by
 complete -c factory -n "__factory_at 'work enqueue'" -l body
@@ -37,6 +44,8 @@ complete -c factory -n "__factory_at 'work enqueue'" -l state
 complete -c factory -n "__factory_at 'work enqueue'" -l title
 complete -c factory -n "__factory_at 'workers list'" -l output
 complete -c factory -n "__factory_at 'workers list'" -l server
+complete -c factory -n "__factory_at 'tokens list'" -l output
+complete -c factory -n "__factory_at 'tokens list'" -l server
 complete -c factory -n "__factory_at 'completion'" -a bash
 complete -c factory -n "__factory_at 'completion'" -a zsh
 complete -c factory -n "__factory_at 'completion'" -a fish
@@ -66,6 +75,9 @@ complete -c factory -n "__factory_at 'doctor'" -l work-dir
 complete -c factory -n "__factory_at 'doctor'" -l worker
 complete -c factory -n "__factory_at 'status'" -l output
 complete -c factory -n "__factory_at 'status'" -l server
+complete -c factory -n "__factory_at 'tokens'" -a create
+complete -c factory -n "__factory_at 'tokens'" -a list
+complete -c factory -n "__factory_at 'tokens'" -a revoke
 complete -c factory -n "__factory_at 'worker'" -l contained
 complete -c factory -n "__factory_at 'worker'" -l git-url
 complete -c factory -n "__factory_at 'worker'" -l github-api-url
@@ -112,6 +124,7 @@ complete -c factory -n "__factory_at ''" -a doctor
 complete -c factory -n "__factory_at ''" -a migrate
 complete -c factory -n "__factory_at ''" -a serve
 complete -c factory -n "__factory_at ''" -a status
+complete -c factory -n "__factory_at ''" -a tokens
 complete -c factory -n "__factory_at ''" -a version
 complete -c factory -n "__factory_at ''" -a work
 complete -c factory -n "__factory_at ''" -a worker

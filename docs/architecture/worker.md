@@ -121,9 +121,8 @@ failed. A failed upload is logged and named in the reason; it does not fail the 
   well within what a `bytea` column and one HTTP request handle, so object storage would add a credential and a
   service for no gain at this size.
 - **For how long.** 30 days: the server deletes older outputs whenever it stores a new one.
-- **Who can read it.** Every holder of the shared API token, with `GET /api/v1/steps/{id}/output` or the step's
-  **Full gate output** link on the work item's page in the web UI, the same as the sandbox log routes, until the
-  people half of #15. A worker credential can upload the output of a step it holds and read nothing. See
+- **Who can read it.** Every credential with `work:read` (every role), with `GET /api/v1/steps/{id}/output` or the
+  step's **Full gate output** link on the work item's page in the web UI, the same as the sandbox log routes. A worker credential can upload the output of a step it holds and read nothing. See
   [api.md](../api.md#gate-output) for what the output can contain.
 
 A failed gate's reason is meant to be read on its own: `the gate command `...` failed: <error>.`, then the lines that

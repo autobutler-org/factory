@@ -1,0 +1,6 @@
+$ factory tokens create deploy-bot --scopes work:enqueue --expires-in 720h
+exit 0
+--- stdout
+fat_SECRETSECRETSECRETSECRETSECRETSECRETSECRETSECRETSE
+--- stderr
+Created token deploy-bot with work:enqueue, expires 2036-12-18 12:00:00. This is the only time it is shown: store it now.

@@ -20,7 +20,7 @@ const (
 
 // Delivery is one webhook delivery an input adapter received, or one call
 // to the API input adapter: its source, the ID the sender gave it, what was
-// sent, and, for an API call, the caller as "kind/id", such as user/api.
+// sent, and, for an API call, the caller as "kind/id", such as user/shared-token.
 type Delivery struct {
 	Source  string
 	ID      string

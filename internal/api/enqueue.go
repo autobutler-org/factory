@@ -160,7 +160,7 @@ func (h handlers) enqueueItem(ctx context.Context, raw []byte, key string) outco
 	if err := h.checkRepos(in.Repos); err != nil {
 		return outcome{err: err}
 	}
-	res, err := h.cfg.Work.Upsert(ctx, in, apiActor())
+	res, err := h.cfg.Work.Upsert(ctx, in, ctxActor(ctx))
 	// An unknown blocked_by is a problem with the request, not a missing route.
 	if errors.Is(err, work.ErrNotFound) {
 		err = fmt.Errorf("%w: blocked_by: %w", work.ErrInvalid, err)
@@ -239,9 +239,9 @@ func (h handlers) receiveCall(w http.ResponseWriter, r *http.Request, prefix str
 	headers := r.Header.Clone()
 	headers.Del("Authorization")
 	headers.Del("Cookie")
-	actor := apiActor()
+	who := actor(r)
 	if _, err := h.cfg.Work.ReceiveDelivery(r.Context(), work.Delivery{
-		Source: apiSource, ID: id, Headers: headers, Payload: body, Actor: actor.Kind + "/" + actor.ID,
+		Source: apiSource, ID: id, Headers: headers, Payload: body, Actor: who.Kind + "/" + who.ID,
 	}); err != nil {
 		h.fail(w, r, err)
 		return nil, "", false

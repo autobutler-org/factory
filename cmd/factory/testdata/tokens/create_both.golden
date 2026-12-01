@@ -1,0 +1,6 @@
+$ factory tokens create deploy-bot --role viewer --scopes work:read
+exit 2
+--- stdout
+--- stderr
+factory tokens create: give a role or scopes, not both
+Run 'factory tokens create --help' for usage.

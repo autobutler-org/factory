@@ -347,10 +347,10 @@ A pod registers once: the same pod again gets `409 already_registered`, so the t
 worker has registered. A new pod of the same sandbox replaces the binding and the old credential stops working. A
 credential stops working when its worker is marked `gone`; that worker exits and its chain gets a new sandbox.
 
-With the launcher on, the shared `FACTORY_API_TOKEN` is refused with `403 workload_identity_required` wherever it
-would act as a worker: registering, heartbeats, both claim protocols, stage and result reports, worker outputs,
-releases and code host tokens. It keeps working for people and the CLI on every other route until the people half of
-#15. Without the launcher nothing changes: a worker outside Kubernetes (tests, a laptop) uses `FACTORY_API_TOKEN`
+With the launcher on, the shared `FACTORY_API_TOKEN` and every API token are refused with
+`403 workload_identity_required` wherever they would act as a worker: registering, heartbeats, both claim protocols,
+stage and result reports, worker outputs, releases and code host tokens. They keep working for people and the CLI on
+every other route their scopes allow ([api.md](../api.md#authentication-and-roles)). Without the launcher nothing changes: a worker outside Kubernetes (tests, a laptop) uses `FACTORY_API_TOKEN`
 and no workload identity is involved.
 
 An expired, forged, wrong-audience or wrong-issuer token, a token of another ServiceAccount or namespace, or one whose
@@ -430,7 +430,8 @@ Heartbeats do not, because they would bury the history; they only move `workers.
 ## HTTP contract
 
 All paths are under `factory serve`'s address. When the server has `FACTORY_API_TOKEN` set, every request needs
-`Authorization: Bearer <token>`; a server without a token listens on loopback only. With the launcher on, a cluster
+`Authorization: Bearer <token>`, the shared token or an API token with `work:write`; a server without a shared token
+listens on loopback only. With the launcher on, a cluster
 worker's bearer token is its pod's ServiceAccount token to register and its credential after
 ([workload identity](#workload-identity)). Request and response bodies
 are JSON. Unknown request fields are refused with `400 malformed_request`. Every response has an `X-Request-ID`.

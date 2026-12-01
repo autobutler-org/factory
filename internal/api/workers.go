@@ -219,7 +219,7 @@ func (h handlers) recordOutput(w http.ResponseWriter, r *http.Request) {
 		}
 		out, err = h.cfg.Work.RecordWorkerOutput(r.Context(), id, req.WorkerID, req.OutputInput)
 	} else {
-		out, err = h.cfg.Work.RecordOutput(r.Context(), id, req.OutputInput, apiActor())
+		out, err = h.cfg.Work.RecordOutput(r.Context(), id, req.OutputInput, actor(r))
 	}
 	if err != nil {
 		h.fail(w, r, err)

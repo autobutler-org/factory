@@ -9,6 +9,17 @@ import (
 	"time"
 )
 
+type ApiToken struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Scopes    []string   `json:"scopes"`
+	TokenHash []byte     `json:"token_hash"`
+	CreatedBy string     `json:"created_by"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt *time.Time `json:"expires_at"`
+	RevokedAt *time.Time `json:"revoked_at"`
+}
+
 type ChangeFailure struct {
 	ID                     int64      `json:"id"`
 	Repo                   string     `json:"repo"`

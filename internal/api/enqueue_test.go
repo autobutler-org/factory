@@ -68,8 +68,8 @@ func TestEnqueueIsRecordedLikeADelivery(t *testing.T) {
 		t.Fatalf("%d inbound rows, want %d: %+v", len(rows), len(want), rows)
 	}
 	for i, r := range rows {
-		if r.Result != want[i] || r.Actor != "user/api" || !strings.HasPrefix(r.ID, "work-") {
-			t.Errorf("row %d: %+v, want result %s by user/api with a work- ID", i, r, want[i])
+		if r.Result != want[i] || r.Actor != "user/shared-token" || !strings.HasPrefix(r.ID, "work-") {
+			t.Errorf("row %d: %+v, want result %s by user/shared-token with a work- ID", i, r, want[i])
 		}
 	}
 	if rows[1].Reason != "nothing to change" || !strings.Contains(rows[2].Reason, "title is required") {

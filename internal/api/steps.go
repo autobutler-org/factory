@@ -27,7 +27,7 @@ func (h handlers) graph(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handlers) replan(w http.ResponseWriter, r *http.Request) {
-	h.respondItem(w, r)(h.cfg.Work.Replan(r.Context(), r.PathValue("id"), apiActor()))
+	h.respondItem(w, r)(h.cfg.Work.Replan(r.Context(), r.PathValue("id"), actor(r)))
 }
 
 func (h handlers) stepStage(w http.ResponseWriter, r *http.Request) {
@@ -84,8 +84,7 @@ func (h handlers) completeWait(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	actor := work.Actor{Kind: work.ActorAdapter, ID: "api"}
-	h.respondItem(w, r)(h.cfg.Work.CompleteWait(r.Context(), r.PathValue("id"), req.result(), actor))
+	h.respondItem(w, r)(h.cfg.Work.CompleteWait(r.Context(), r.PathValue("id"), req.result(), actor(r)))
 }
 
 // putStepOutput is PUT /api/v1/steps/{id}/output?worker_id=: the claimant

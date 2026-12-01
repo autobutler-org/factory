@@ -56,6 +56,9 @@ func commands() []command {
 		migrateCommand("up", "Apply every pending migration."),
 		serveCommand(),
 		statusCommand(),
+		tokensCreateCommand(),
+		tokensListCommand(),
+		tokensRevokeCommand(),
 		versionCommand(),
 		workEnqueueCommand(),
 		workListCommand(),
@@ -236,7 +239,7 @@ func (c command) usage() string {
 			if arg != "" {
 				line += " " + strings.ToUpper(arg)
 			}
-			if f.DefValue != "" && f.DefValue != "false" && f.DefValue != "0" {
+			if f.DefValue != "" && f.DefValue != "false" && f.DefValue != "0" && f.DefValue != "0s" {
 				text += " (default " + f.DefValue + ")"
 			}
 			b.WriteString(line + "\n" + wrap(text, "      ", 78))

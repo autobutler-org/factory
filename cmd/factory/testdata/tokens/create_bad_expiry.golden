@@ -1,0 +1,6 @@
+$ factory tokens create deploy-bot --role viewer --expires-in -1h
+exit 2
+--- stdout
+--- stderr
+factory tokens create: --expires-in -1h0m0s is negative; use a duration such as 720h
+Run 'factory tokens create --help' for usage.

@@ -1,0 +1,32 @@
+$ factory tokens create -h
+exit 0
+--- stdout
+usage: factory tokens create [flags] <name>
+
+Create an API token with a role or with scopes, and print it on stdout.
+The token is shown only this once: the server keeps its hash. Give it to its
+holder as FACTORY_API_TOKEN, or as "Authorization: Bearer <token>".
+
+Roles: viewer (work:read), operator (work:read, work:enqueue, work:write),
+admin (every scope). Names are never reused, even after a revoke.
+
+Flags:
+  --expires-in DURATION
+      expire the token after this duration, such as 720h; it never expires
+      when unset
+  --output FORMAT
+      output format: table or json (default table)
+  --role ROLE
+      the token's role: viewer, operator, admin
+  --scopes SCOPES
+      the token's scopes, comma-separated, instead of a role: admin,
+      work:enqueue, work:read, work:write
+  --server URL
+      the factory server's URL, such as http://127.0.0.1:8080 (default
+      $FACTORY_SERVER)
+
+Environment:
+  FACTORY_SERVER       the server's URL when --server is not given
+  FACTORY_API_TOKEN    an API token from 'factory tokens create', or the
+                       token the server was started with
+--- stderr

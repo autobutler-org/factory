@@ -1,0 +1,6 @@
+$ factory tokens create deploy-bot --role root
+exit 2
+--- stdout
+--- stderr
+factory tokens create: role "root" does not exist; use one of viewer, operator, admin
+Run 'factory tokens create --help' for usage.

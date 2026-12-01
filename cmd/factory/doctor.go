@@ -85,7 +85,7 @@ func serverDoctor(ctx context.Context, c *client) []doctor.Result {
 	switch {
 	case errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized:
 		token.Status, token.Detail = doctor.Fail, c.explain(err, "")
-		token.Fix = "set FACTORY_API_TOKEN to the token the server was started with"
+		token.Fix = "set FACTORY_API_TOKEN to an API token ('factory tokens create') or the token the server was started with"
 		return []doctor.Result{reach, token, {Name: "server checks", Status: doctor.Skip, Detail: "not checked: the token was refused"}}
 	case errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound:
 		return []doctor.Result{reach, token, {

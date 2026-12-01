@@ -1,0 +1,7 @@
+$ factory tokens list
+exit 0
+--- stdout
+NAME        SCOPES        STATE                                CREATED              BY
+dashboard   work:read     revoked 2026-11-18 09:00:00          2026-11-17 12:00:00  token:admin
+deploy-bot  work:enqueue  active, expires 2036-12-18 12:00:00  2026-11-18 12:00:00  shared-token
+--- stderr

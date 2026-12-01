@@ -2,4 +2,4 @@ $ factory status
 exit 1
 --- stdout
 --- stderr
-factory status: the server refused FACTORY_API_TOKEN: set it to the token the server was started with.
+factory status: the server refused FACTORY_API_TOKEN: send the API token. Set it to a current API token.

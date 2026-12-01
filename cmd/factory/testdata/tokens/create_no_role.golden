@@ -1,0 +1,6 @@
+$ factory tokens create deploy-bot
+exit 2
+--- stdout
+--- stderr
+factory tokens create: give a role (viewer, operator, admin) or scopes (admin, work:enqueue, work:read, work:write)
+Run 'factory tokens create --help' for usage.

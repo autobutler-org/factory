@@ -11,9 +11,12 @@ _factory() {
   case "$typed" in
     "adapters replay" | "adapters replay "*) COMPREPLY=($(compgen -W "--output --server --source" -- "$cur")) ;;
     "migrate status" | "migrate status "*) COMPREPLY=($(compgen -W "--database-url" -- "$cur")) ;;
+    "tokens create" | "tokens create "*) COMPREPLY=($(compgen -W "--expires-in --output --role --scopes --server" -- "$cur")) ;;
+    "tokens revoke" | "tokens revoke "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
     "migrate down" | "migrate down "*) COMPREPLY=($(compgen -W "--database-url" -- "$cur")) ;;
     "work enqueue" | "work enqueue "*) COMPREPLY=($(compgen -W "--blocked-by --body --external-id --external-url --file --from-file --idempotency-key --output --priority --repos --requires --server --source --state --title" -- "$cur")) ;;
     "workers list" | "workers list "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
+    "tokens list" | "tokens list "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
     "completion" | "completion "*) COMPREPLY=($(compgen -W "bash zsh fish" -- "$cur")) ;;
     "migrate up" | "migrate up "*) COMPREPLY=($(compgen -W "--database-url" -- "$cur")) ;;
     "work list" | "work list "*) COMPREPLY=($(compgen -W "--claimed-by --cursor --limit --output --repo --server --source --state" -- "$cur")) ;;
@@ -24,10 +27,11 @@ _factory() {
     "workers" | "workers "*) COMPREPLY=($(compgen -W "list" -- "$cur")) ;;
     "doctor" | "doctor "*) COMPREPLY=($(compgen -W "--harnesses --output --server --work-dir --worker" -- "$cur")) ;;
     "status" | "status "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
+    "tokens" | "tokens "*) COMPREPLY=($(compgen -W "create list revoke" -- "$cur")) ;;
     "worker" | "worker "*) COMPREPLY=($(compgen -W "--contained --git-url --github-api-url --harnesses --sandbox --sandbox-key --token-file --url --work-dir" -- "$cur")) ;;
     "serve" | "serve "*) COMPREPLY=($(compgen -W "--addr --database-url --github-api-url --github-app-id --github-app-key-file --github-label-prefix --github-webhook-orgs --launcher --launcher-allowed-images --launcher-capabilities --launcher-image --launcher-limits --launcher-max-sandboxes --launcher-model-key-secret --launcher-namespace --launcher-node-selector --launcher-pending-timeout --launcher-poll-interval --launcher-requests --launcher-runtime-class --launcher-server-url --launcher-service-account --launcher-tolerations --lease --max-attempts --retry-delay --stuck-after" -- "$cur")) ;;
     "work" | "work "*) COMPREPLY=($(compgen -W "enqueue list move show" -- "$cur")) ;;
-    "") COMPREPLY=($(compgen -W "adapters completion doctor migrate serve status version work worker workers" -- "$cur")) ;;
+    "") COMPREPLY=($(compgen -W "adapters completion doctor migrate serve status tokens version work worker workers" -- "$cur")) ;;
   esac
 }
 complete -F _factory factory

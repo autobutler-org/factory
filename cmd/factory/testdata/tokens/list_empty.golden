@@ -1,0 +1,5 @@
+$ factory tokens list
+exit 0
+--- stdout
+No API tokens. Create one with 'factory tokens create <name> --role viewer'.
+--- stderr

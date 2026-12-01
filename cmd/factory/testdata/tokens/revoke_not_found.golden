@@ -1,0 +1,5 @@
+$ factory tokens revoke nope
+exit 1
+--- stdout
+--- stderr
+factory tokens revoke: API token nope: not found. Run 'factory tokens list' to see the tokens.

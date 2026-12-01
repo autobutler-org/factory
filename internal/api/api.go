@@ -19,16 +19,20 @@
 //
 // Every error has one shape, {"error": {"code", "message", "request_id", ...}},
 // with a stable machine-readable code. The package also adds request IDs,
-// access logs, a request body limit and, when a token is configured, bearer
-// token authentication on /api/v1.
+// access logs and a request body limit, and authenticates and authorizes
+// every /api/v1 request: a person or script's credential (an API token, or
+// the shared token, the bootstrap admin) resolves to an auth.Principal, each
+// route requires one scope (routes), and changes are recorded in
+// work_events as that principal. It manages API tokens for admins
+// (/api/v1/tokens) through the work service.
 //
 // With Config.IdentifyWorker set (workload identity, #15), a cluster worker
 // registers with its pod's projected ServiceAccount token and gets a
 // credential bound to its worker and sandbox key. That credential reaches
 // only the worker protocol routes, only for its own worker and chain, and
-// the shared token is refused wherever it would act as a worker. People and
-// the CLI still share the one token until the people half of #15. The
-// package does not listen or manage the server's lifetime; cmd/factory does.
+// neither the shared token nor an API token may act as a worker. Sign-in for
+// people is the rest of #15. The package does not listen or manage the
+// server's lifetime; cmd/factory does.
 package api
 
 import (
@@ -49,6 +53,7 @@ import (
 	"time"
 
 	"github.com/autobutler-org/factory/internal/adapters"
+	"github.com/autobutler-org/factory/internal/auth"
 	"github.com/autobutler-org/factory/internal/codehost"
 	"github.com/autobutler-org/factory/internal/doctor"
 	"github.com/autobutler-org/factory/internal/lease"
@@ -66,11 +71,11 @@ type Config struct {
 	// Ready reports whether the server can serve: the database is reachable
 	// and migrated. /readyz returns its error.
 	Ready func(context.Context) error
-	// Token, when set, is required as "Authorization: Bearer <token>" on
-	// every /api/v1 route.
-	//
-	// ponytail: one shared token, so every caller is the same identity and
-	// events record actor "api". Real identities and scoped tokens are #15.
+	// Token is the shared token, the bootstrap admin (principal
+	// shared-token). When set, every /api/v1 route needs it, an API token or
+	// a worker credential as "Authorization: Bearer <token>". When empty, a
+	// request without an API token acts as the local admin (principal
+	// local); cmd/factory allows that on loopback only.
 	Token  string
 	Logger *slog.Logger
 	// MintToken mints a code host token for one repository. Nil means no
@@ -141,42 +146,9 @@ func New(cfg Config) http.Handler {
 	}
 
 	v1 := http.NewServeMux()
-	v1.HandleFunc("GET /api/v1/work", h.listWork)
-	v1.HandleFunc("POST /api/v1/work", h.enqueue)
-	v1.HandleFunc("POST /api/v1/work:batch", h.enqueueBatch)
-	v1.HandleFunc("GET /api/v1/work/{id}", h.getWork)
-	v1.HandleFunc("PATCH /api/v1/work/{id}", h.patchWork)
-	v1.HandleFunc("POST /api/v1/work/{id}/transitions", h.transition)
-	v1.HandleFunc("GET /api/v1/work/{id}/events", h.events)
-	v1.HandleFunc("GET /api/v1/work/{id}/outputs", h.outputs)
-	v1.HandleFunc("PUT /api/v1/work/{id}/dependencies/{blocked_by_id}", h.putDependency)
-	v1.HandleFunc("DELETE /api/v1/work/{id}/dependencies/{blocked_by_id}", h.deleteDependency)
-	v1.HandleFunc("POST /api/v1/work/{id}/claim", h.claimItem)
-	v1.HandleFunc("POST /api/v1/work/{id}/release", h.release)
-	v1.HandleFunc("POST /api/v1/work/{id}/stage", h.stage)
-	v1.HandleFunc("POST /api/v1/work/{id}/result", h.result)
-	v1.HandleFunc("POST /api/v1/work/{id}/outputs", h.recordOutput)
-	v1.HandleFunc("POST /api/v1/work/{id}/codehost-token", h.codehostToken)
-	v1.HandleFunc("POST /api/v1/workers", h.registerWorker)
-	v1.HandleFunc("GET /api/v1/workers", h.listWorkers)
-	v1.HandleFunc("GET /api/v1/status", h.status)
-	v1.HandleFunc("GET /api/v1/admin/doctor", h.doctor)
-	v1.HandleFunc("POST /api/v1/workers/{id}/heartbeat", h.heartbeat)
-	v1.HandleFunc("POST /api/v1/workers/{id}/claim", h.claimStep)
-	v1.HandleFunc("GET /api/v1/work/{id}/graph", h.graph)
-	v1.HandleFunc("GET /api/v1/work/{id}/sandboxes", h.listSandboxes)
-	v1.HandleFunc("GET /api/v1/work/{id}/sandboxes/{name}/logs", h.sandboxLogs)
-	v1.HandleFunc("POST /api/v1/work/{id}/replan", h.replan)
-	v1.HandleFunc("POST /api/v1/adapters/{source}/deliveries/{id}/replay", h.replay)
-	v1.HandleFunc("POST /api/v1/deployments", h.recordDeployment)
-	v1.HandleFunc("POST /api/v1/change-failures", h.recordFailure)
-	v1.HandleFunc("GET /api/v1/metrics/dora", h.doraMetrics)
-	v1.HandleFunc("POST /api/v1/steps/{id}/stage", h.stepStage)
-	v1.HandleFunc("POST /api/v1/steps/{id}/result", h.stepResult)
-	v1.HandleFunc("POST /api/v1/steps/{id}/release", h.stepRelease)
-	v1.HandleFunc("POST /api/v1/steps/{id}/complete", h.completeWait)
-	v1.HandleFunc("PUT /api/v1/steps/{id}/output", h.putStepOutput)
-	v1.HandleFunc("GET /api/v1/steps/{id}/output", h.stepOutput)
+	for _, rt := range h.routes() {
+		v1.Handle(rt.pattern, h.require(rt.scope, rt.handler))
+	}
 	v1.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "not_found", "no route for "+r.Method+" "+r.URL.Path, nil)
 	})
@@ -203,6 +175,62 @@ type handlers struct {
 	cfg      Config
 	adapters map[string]adapters.Adapter
 	limiter  *adapters.Limiter
+}
+
+// route is one /api/v1 route and the scope, its endpoint class, a person or
+// script needs to call it (docs/api.md).
+type route struct {
+	pattern string
+	scope   auth.Scope
+	handler http.HandlerFunc
+}
+
+// routes is every /api/v1 route people and scripts reach. Reads need
+// work:read; creating work, work:enqueue; changing it, work:write; managing
+// tokens, admin.
+func (h handlers) routes() []route {
+	read, enqueue, write, admin := auth.ScopeRead, auth.ScopeEnqueue, auth.ScopeWrite, auth.ScopeAdmin
+	return []route{
+		{"GET /api/v1/work", read, h.listWork},
+		{"POST /api/v1/work", enqueue, h.enqueue},
+		{"POST /api/v1/work:batch", enqueue, h.enqueueBatch},
+		{"GET /api/v1/work/{id}", read, h.getWork},
+		{"PATCH /api/v1/work/{id}", write, h.patchWork},
+		{"POST /api/v1/work/{id}/transitions", write, h.transition},
+		{"GET /api/v1/work/{id}/events", read, h.events},
+		{"GET /api/v1/work/{id}/outputs", read, h.outputs},
+		{"PUT /api/v1/work/{id}/dependencies/{blocked_by_id}", write, h.putDependency},
+		{"DELETE /api/v1/work/{id}/dependencies/{blocked_by_id}", write, h.deleteDependency},
+		{"POST /api/v1/work/{id}/claim", write, h.claimItem},
+		{"POST /api/v1/work/{id}/release", write, h.release},
+		{"POST /api/v1/work/{id}/stage", write, h.stage},
+		{"POST /api/v1/work/{id}/result", write, h.result},
+		{"POST /api/v1/work/{id}/outputs", write, h.recordOutput},
+		{"POST /api/v1/work/{id}/codehost-token", write, h.codehostToken},
+		{"POST /api/v1/workers", write, h.registerWorker},
+		{"GET /api/v1/workers", read, h.listWorkers},
+		{"GET /api/v1/status", read, h.status},
+		{"GET /api/v1/admin/doctor", read, h.doctor},
+		{"POST /api/v1/workers/{id}/heartbeat", write, h.heartbeat},
+		{"POST /api/v1/workers/{id}/claim", write, h.claimStep},
+		{"GET /api/v1/work/{id}/graph", read, h.graph},
+		{"GET /api/v1/work/{id}/sandboxes", read, h.listSandboxes},
+		{"GET /api/v1/work/{id}/sandboxes/{name}/logs", read, h.sandboxLogs},
+		{"POST /api/v1/work/{id}/replan", write, h.replan},
+		{"POST /api/v1/adapters/{source}/deliveries/{id}/replay", write, h.replay},
+		{"POST /api/v1/deployments", write, h.recordDeployment},
+		{"POST /api/v1/change-failures", write, h.recordFailure},
+		{"GET /api/v1/metrics/dora", read, h.doraMetrics},
+		{"POST /api/v1/steps/{id}/stage", write, h.stepStage},
+		{"POST /api/v1/steps/{id}/result", write, h.stepResult},
+		{"POST /api/v1/steps/{id}/release", write, h.stepRelease},
+		{"POST /api/v1/steps/{id}/complete", write, h.completeWait},
+		{"PUT /api/v1/steps/{id}/output", write, h.putStepOutput},
+		{"GET /api/v1/steps/{id}/output", read, h.stepOutput},
+		{"POST /api/v1/tokens", admin, h.createToken},
+		{"GET /api/v1/tokens", admin, h.listTokens},
+		{"DELETE /api/v1/tokens/{name}", admin, h.revokeToken},
+	}
 }
 
 // observe assigns a request ID, limits the body, and writes an access log.
@@ -253,12 +281,15 @@ func (r *recorder) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// authenticate sends a request to people or, for a worker credential, to
-// workers. The shared token is required when one is configured; both sides
-// are hashed first so the comparison takes the same time whatever the
-// length. With workload identity on, a worker credential (work.CredentialPrefix)
-// is looked up, and any other bearer on POST /api/v1/workers is taken as a
-// pod's ServiceAccount token and verified.
+// authenticate sends a request to people, with the auth.Principal its
+// credential resolves to, or, for a worker credential, to workers. A bearer
+// token is, by its shape: a worker credential (work.CredentialPrefix, with
+// workload identity on), an API token (work.TokenPrefix), the shared token,
+// or, on POST /api/v1/workers with workload identity on, a pod's
+// ServiceAccount token. The shared token is compared after hashing both
+// sides, so the comparison takes the same time whatever the length. With no
+// shared token configured (a loopback server, which cmd/factory enforces)
+// a request without an API token acts as the local admin.
 func (h handlers) authenticate(people, workers http.Handler) http.Handler {
 	want := sha256.Sum256([]byte(h.cfg.Token))
 	identity := h.cfg.IdentifyWorker != nil
@@ -280,15 +311,89 @@ func (h handlers) authenticate(people, workers http.Handler) http.Handler {
 				return
 			}
 			workers.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
-		case identity && hasBearer && !shared && r.Method == http.MethodPost && r.URL.Path == "/api/v1/workers":
+		case shared:
+			people.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, sharedPrincipal())))
+		case hasBearer && strings.HasPrefix(presented, work.TokenPrefix):
+			p, err := h.cfg.Work.TokenPrincipal(r.Context(), presented)
+			if err != nil {
+				h.refuseToken(w, r, err)
+				return
+			}
+			people.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, p)))
+		case identity && hasBearer && r.Method == http.MethodPost && r.URL.Path == "/api/v1/workers":
 			h.registerPod(w, r, presented)
-		case shared || h.cfg.Token == "":
-			people.ServeHTTP(w, r)
+		case h.cfg.Token == "":
+			people.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, localPrincipal())))
 		default:
 			w.Header().Set("WWW-Authenticate", `Bearer realm="factory"`)
-			writeError(w, r, http.StatusUnauthorized, "unauthorized", "send the API token as \"Authorization: Bearer <token>\"", nil)
+			writeError(w, r, http.StatusUnauthorized, "unauthorized", "send an API token as \"Authorization: Bearer <token>\": "+
+				"one an admin created with 'factory tokens create', or the server's FACTORY_API_TOKEN", nil)
 		}
 	})
+}
+
+// refuseToken answers an API token the server refused, saying how to get a
+// working one. It never echoes the token.
+func (h handlers) refuseToken(w http.ResponseWriter, r *http.Request, err error) {
+	var msg string
+	switch {
+	case errors.Is(err, work.ErrTokenMalformed):
+		msg = err.Error()
+	case errors.Is(err, work.ErrNotFound):
+		msg = "the server does not know this API token: check that it was copied whole, or ask an admin for a new one ('factory tokens create')"
+	case errors.Is(err, work.ErrTokenRevoked), errors.Is(err, work.ErrTokenExpired):
+		msg = err.Error() + ". Ask an admin for a new one ('factory tokens create')"
+	default:
+		h.fail(w, r, err)
+		return
+	}
+	w.Header().Set("WWW-Authenticate", `Bearer realm="factory", error="invalid_token"`)
+	writeError(w, r, http.StatusUnauthorized, "unauthorized", msg, nil)
+}
+
+// The principals that are not API tokens. The shared token is the bootstrap
+// admin: it creates the first API tokens, and works until sign-in (#15)
+// replaces it. A server with no shared token is loopback only, and whoever
+// reaches it is the local admin.
+func sharedPrincipal() auth.Principal {
+	return auth.Principal{Name: "shared-token", Scopes: auth.Admin.Scopes()}
+}
+
+func localPrincipal() auth.Principal {
+	return auth.Principal{Name: "local", Scopes: auth.Admin.Scopes()}
+}
+
+type callerKey struct{}
+
+// caller is the person or script a request authenticated as; the zero
+// Principal, which may do nothing, for one that did not.
+func caller(r *http.Request) auth.Principal {
+	p, _ := r.Context().Value(callerKey{}).(auth.Principal)
+	return p
+}
+
+// require lets the request through only when its caller holds scope.
+func (h handlers) require(scope auth.Scope, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p := caller(r)
+		if !p.Allows(scope) {
+			writeError(w, r, http.StatusForbidden, "insufficient_scope", fmt.Sprintf("%s %s needs the %s scope, which %s does not hold. "+
+				"Ask an admin for a token that does ('factory tokens create --scopes %s', or a role that includes it)", r.Method, r.URL.Path, scope, p.Name, scope),
+				map[string]any{"required_scope": scope})
+			return
+		}
+		next(w, r)
+	}
+}
+
+// actor is who a change made through the API is recorded as in work_events.
+func actor(r *http.Request) work.Actor { return ctxActor(r.Context()) }
+
+// ctxActor is actor for code that has only the request's context, such as
+// enqueueing an item from a stored delivery: a replay records the replayer.
+func ctxActor(ctx context.Context) work.Actor {
+	p, _ := ctx.Value(callerKey{}).(auth.Principal)
+	return work.Actor{Kind: work.ActorUser, ID: p.Name}
 }
 
 type principalKey struct{}
@@ -331,10 +436,6 @@ func (h handlers) readyz(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
-
-// actor is who API calls are recorded as. With one shared token there is no
-// caller identity to record yet (#15).
-func apiActor() work.Actor { return work.Actor{Kind: work.ActorUser, ID: "api"} }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")

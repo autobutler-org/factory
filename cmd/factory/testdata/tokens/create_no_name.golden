@@ -1,0 +1,6 @@
+$ factory tokens create --role viewer
+exit 2
+--- stdout
+--- stderr
+factory tokens create: missing <name>
+Run 'factory tokens create --help' for usage.

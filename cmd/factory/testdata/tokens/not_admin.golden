@@ -1,0 +1,5 @@
+$ factory tokens list
+exit 1
+--- stdout
+--- stderr
+factory tokens list: GET /api/v1/tokens needs the admin scope, which token:ci does not hold. Ask an admin for a token that does ('factory tokens create --scopes admin', or a role that includes it).

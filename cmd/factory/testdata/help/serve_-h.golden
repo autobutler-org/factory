@@ -84,10 +84,12 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
       (default 3h0m0s)
 
 Environment:
-  FACTORY_API_TOKEN    bearer token required on /api/v1. When unset the API is
-                       unauthenticated and --addr must be a loopback address.
-                       With --launcher it cannot act as a worker: workers
-                       register with their pod's ServiceAccount token.
+  FACTORY_API_TOKEN    the bootstrap admin token: with it set, /api/v1 needs
+                       it or an API token ('factory tokens create'). When
+                       unset, --addr must be a loopback address and a request
+                       without a token acts as the local admin. With
+                       --launcher it cannot act as a worker: workers register
+                       with their pod's ServiceAccount token.
   OTEL_EXPORTER_OTLP_ENDPOINT
                        when set, spans are exported there over OTLP/HTTP, with
                        the other OTEL_EXPORTER_OTLP_* settings. Unset, nothing
