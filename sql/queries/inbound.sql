@@ -20,3 +20,10 @@ RETURNING *;
 SELECT i.* FROM work_items i
 JOIN work_outputs o ON o.work_item_id = i.id
 WHERE o.kind = 'pull_request' AND o.repo = @repo AND o.url = @url;
+
+-- name: TakeInbound :one
+-- Takes a stored delivery back to apply it again, whatever became of it: a replay after a fix.
+UPDATE inbound_events
+SET processed_at = NULL, result = NULL, error = ''
+WHERE source = @source AND delivery_id = @delivery_id
+RETURNING *;

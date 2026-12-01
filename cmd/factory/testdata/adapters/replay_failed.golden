@@ -1,0 +1,5 @@
+$ factory adapters replay boom
+exit 1
+--- stdout
+--- stderr
+factory adapters replay: the server failed: check its log for request ID req-1, then retry.

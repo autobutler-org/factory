@@ -6,7 +6,7 @@ function __factory_at
     set -l t (commandline -opc)
     set -e t[1]
     set -l typed (string join ' ' (string match -v -- '-*' $t) | string collect)
-    for p in 'migrate status' 'migrate down' 'work enqueue' 'workers list' 'completion' 'migrate up' 'work list' 'work move' 'work show' 'migrate' 'workers' 'doctor' 'status' 'worker' 'serve' 'work' ''
+    for p in 'adapters replay' 'migrate status' 'migrate down' 'work enqueue' 'workers list' 'completion' 'migrate up' 'work list' 'work move' 'work show' 'adapters' 'migrate' 'workers' 'doctor' 'status' 'worker' 'serve' 'work' ''
         if test "$typed" = "$p"; or string match -q -- "$p *" "$typed"
             test "$p" = "$argv[1]"
             return
@@ -15,6 +15,9 @@ function __factory_at
     return 1
 end
 complete -c factory -f
+complete -c factory -n "__factory_at 'adapters replay'" -l output
+complete -c factory -n "__factory_at 'adapters replay'" -l server
+complete -c factory -n "__factory_at 'adapters replay'" -l source
 complete -c factory -n "__factory_at 'migrate status'" -l database-url
 complete -c factory -n "__factory_at 'migrate down'" -l database-url
 complete -c factory -n "__factory_at 'work enqueue'" -l blocked-by
@@ -50,6 +53,7 @@ complete -c factory -n "__factory_at 'work move'" -l reason
 complete -c factory -n "__factory_at 'work move'" -l server
 complete -c factory -n "__factory_at 'work show'" -l output
 complete -c factory -n "__factory_at 'work show'" -l server
+complete -c factory -n "__factory_at 'adapters'" -a replay
 complete -c factory -n "__factory_at 'migrate'" -a down
 complete -c factory -n "__factory_at 'migrate'" -a status
 complete -c factory -n "__factory_at 'migrate'" -a up
@@ -101,6 +105,7 @@ complete -c factory -n "__factory_at 'work'" -a enqueue
 complete -c factory -n "__factory_at 'work'" -a list
 complete -c factory -n "__factory_at 'work'" -a move
 complete -c factory -n "__factory_at 'work'" -a show
+complete -c factory -n "__factory_at ''" -a adapters
 complete -c factory -n "__factory_at ''" -a completion
 complete -c factory -n "__factory_at ''" -a doctor
 complete -c factory -n "__factory_at ''" -a migrate

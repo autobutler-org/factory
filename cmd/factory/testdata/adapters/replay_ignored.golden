@@ -1,0 +1,6 @@
+$ factory adapters replay d2
+exit 0
+--- stdout
+Replayed github delivery d2: ignored.
+Reason: change 1 (transition o/r#1): already ready
+--- stderr

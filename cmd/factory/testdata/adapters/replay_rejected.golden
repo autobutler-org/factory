@@ -1,0 +1,7 @@
+$ factory adapters replay d3
+exit 1
+--- stdout
+Replayed github delivery d3: rejected.
+Reason: decode the issues payload: unexpected end of JSON input
+--- stderr
+factory adapters replay: the github adapter still cannot read delivery d3. Fix the adapter or the sender's webhook settings, then run this again.

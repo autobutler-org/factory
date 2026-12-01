@@ -1,0 +1,5 @@
+$ factory adapters replay --source jira d1
+exit 1
+--- stdout
+--- stderr
+factory adapters replay: the server has no jira adapter. Start it with that source's webhook secret (see docs/adapters.md), then run this again.

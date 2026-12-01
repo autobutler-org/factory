@@ -69,6 +69,13 @@ github:
   privateKeySecretName: ""
   # Only for GitHub Enterprise, for example https://github.example.com/api/v3. Empty uses api.github.com.
   apiUrl: ""
+  # GitHub's issue and pull request webhooks at POST /webhooks/github (docs/adapters.md). Off while
+  # webhookSecretName is empty. The Secret must have the key `secret`; webhookOrgs is required with it.
+  webhookSecretName: ""
+  # Comma-separated repository owners whose deliveries are taken, such as autobutler-org.
+  webhookOrgs: ""
+  # Prefix of the state labels (factory:design, factory:ready, factory:blocked). Empty keeps factory:.
+  labelPrefix: ""
 
 # Lease settings (docs/config.md). Empty leaves the binary's default.
 lease:

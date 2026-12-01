@@ -1,0 +1,5 @@
+$ factory adapters replay d1
+exit 0
+--- stdout
+Replayed github delivery d1: applied.
+--- stderr

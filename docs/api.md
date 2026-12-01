@@ -232,7 +232,8 @@ The checks run in this order, and the first that fails answers:
 A change the state machine refuses, or one about an item the factory does not track, is `ignored` with the reason,
 not an HTTP error, so the sender does not retry it forever. A delivery is `applied` when any of its changes did
 something; `reason` lists the ones that did nothing. A delivery stored as `error` is applied again when the sender
-delivers it again. The signature check comes before the rate limit, so a request without the secret cannot spend a
+delivers it again; any stored delivery can be applied again with `factory adapters replay`
+([Replay a stored delivery](#replay-a-stored-delivery-post-apiv1adapterssourcedeliveriesidreplay)). The signature check comes before the rate limit, so a request without the secret cannot spend a
 source's budget. Every delivery that passes the signature is kept in `inbound_events`
 ([architecture/work.md](architecture/work.md#tables)) with its headers (less `Authorization` and `Cookie`) and payload.
 
@@ -263,6 +264,18 @@ A merge or close goes through the same `work.Service.ObservePull` as the launche
 ([architecture/workers.md](architecture/workers.md#polling-the-code-host)), so whichever sees it second changes
 nothing. Checks and approvals are left to the poll. Any other event, such as `ping`, is stored as `ignored`.
 
+### Replay a stored delivery: `POST /api/v1/adapters/{source}/deliveries/{id}/replay`
+
+Takes the delivery back whatever became of it (`applied`, `ignored`, `rejected`, `error`, or never finished because
+the server stopped while applying it), parses its stored headers and payload with the source's adapter again, and
+applies the changes. The signature is not checked again: it was when the delivery came, and the secret may have
+been rotated since. Needs the API token like every `/api/v1` route. `factory adapters replay` calls it.
+
+`200 {"result": "applied" | "ignored" | "rejected", "reason": "..."}`, recorded in `inbound_events` like a
+delivery; `404 not_found` for a delivery that was never stored; `503 adapter_not_configured` when the server has no
+adapter for the source; `500 internal`, recorded as `error`, when the database fails. While a replay runs, the same
+delivery from the sender is a replay and changes nothing.
+
 ## Errors
 
 Every error has the same shape:
@@ -290,6 +303,7 @@ Every error has the same shape:
 | 403 | `forbidden`, `workload_identity_required` | A worker credential acting outside its own worker and chain, or the shared token acting as a worker while the launcher is on; see [architecture/workers.md](architecture/workers.md#workload-identity). |
 | 409 | `already_registered` | A worker pod registering a second time. |
 | 503 | `sandboxes_not_configured` | A sandbox route on a server started without `--launcher`. |
+| 503 | `adapter_not_configured` | Replaying a delivery for a source the server has no input adapter for. |
 | 503 | `codehost_not_configured` | `POST /api/v1/work/{id}/codehost-token` on a server started without a GitHub App. |
 | 429 | `rate_limited` | A source sent more webhook deliveries in a minute than the server takes. |
 | 413 | `body_too_large` | The body is over 1 MiB, or a gate output upload is over 5 MiB. |

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/autobutler-org/factory/internal/adapters"
@@ -63,4 +64,30 @@ func deliveryWithID(t *testing.T, event, file, id string) (*http.Request, []byte
 	r, body := delivery(t, event, file)
 	r.Header.Set("X-Github-Delivery", id)
 	return r, body
+}
+
+// A delivery the server stored but never finished, as a crash leaves it, is
+// finished by a replay of its stored headers and payload.
+func TestReplayAfterACrash(t *testing.T) {
+	ctx := context.Background()
+	svc := work.New(dbtest.NewDB(t))
+	h := api.New(api.Config{Work: svc, Logger: slog.New(slog.DiscardHandler), Adapters: []adapters.Adapter{newAdapter()}})
+	r, body := deliveryWithID(t, "issues", "issues_labeled_ready.json", "d1")
+	if _, err := svc.ReceiveDelivery(ctx, work.Delivery{Source: "github", ID: "d1", Headers: r.Header, Payload: body}); err != nil {
+		t.Fatal(err)
+	}
+	// GitHub's retry is a replay while the delivery is unfinished.
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), `"replay"`) {
+		t.Fatalf("redelivery: %d %s, want a replay", w.Code, w.Body)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/adapters/github/deliveries/d1/replay", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"result":"applied"`) {
+		t.Fatalf("replay: %d %s, want applied", w.Code, w.Body)
+	}
+	if item, err := svc.GetBySource(ctx, "github", issue); err != nil || item.State != work.Ready {
+		t.Errorf("item %+v, %v; want %s in ready", item, err, issue)
+	}
 }

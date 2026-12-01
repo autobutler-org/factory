@@ -35,6 +35,7 @@ an older server does not have.
 
 | Command | Does |
 | --- | --- |
+| `factory adapters replay <delivery> [--source S]` | Parse and apply a stored webhook delivery again (`POST /api/v1/adapters/{source}/deliveries/{id}/replay`), after a fix to its adapter or a server that stopped while applying it; `--source` defaults to `github`. Prints `applied`, `ignored` or `rejected` and why; a delivery still `rejected` exits 1. See [adapters.md](adapters.md#replaying-a-delivery). |
 | `factory completion bash\|zsh\|fish` | Print a completion script generated from the command table: commands, groups, and each command's flags. Load it with `source <(factory completion bash)` (or `zsh`), or `factory completion fish \| source`. |
 | `factory doctor [--worker]` | Check the setup; see below. |
 | `factory migrate up`, `down`, `status` | Apply, roll back one, or report the database migrations. |

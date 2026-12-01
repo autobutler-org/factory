@@ -1,0 +1,190 @@
+# Input adapters
+
+An input adapter turns a tracker's webhook deliveries into changes to work items. Adapters are the only code that
+knows a tracker's payloads, headers and vocabulary; everything after them sees the same `Change` values whatever
+the source, and makes them through the work service (`internal/work`), the only code that changes an item's state.
+The framework is `internal/adapters`; the GitHub adapter is `internal/adapters/github`. Jira is next (#8), and the
+API input adapter (#18) speaks the same vocabulary without a webhook.
+
+## The interface
+
+```go
+// An Adapter authenticates and translates one source's webhooks.
+type Adapter interface {
+    Source() string
+    Verify(r *http.Request, body []byte) error
+    Parse(r *http.Request, body []byte) (deliveryID string, changes []Change, err error)
+}
+```
+
+- `Source` names the source: the `{source}` in `POST /webhooks/{source}`, and the `source` of the items the
+  adapter's changes name. An item's `(source, external_id)` is unique, so a later delivery about the same issue
+  finds the same item.
+- `Verify` checks that the request came from the source, from its signature over the body. It runs before
+  `Parse` and must trust nothing in the body. An adapter with no secret configured accepts nothing.
+- `Parse` returns the delivery's ID, which the sender keeps when it delivers again, and the changes the event asks
+  for. It has no side effects and needs no database: it decides from the payload and headers alone. An event the
+  adapter has no change for returns no changes and no error, and is stored as `ignored`. A payload it cannot read
+  returns an error, and the delivery ID if it can still read that, so the delivery is stored as `rejected`.
+
+## Changes
+
+A `Change` names its item by `ExternalID`, the item's ID in the adapter's source (for GitHub, `owner/repo#number`).
+
+| Kind | Fields | Does |
+| --- | --- | --- |
+| `upsert` | `ExternalURL`, `Title`, `Body`, `Repos`, `State` | Creates the item in `State` (`design` or `ready`; empty is `ready`), or refreshes the title, body and URL of the existing one while it is `design` or `ready`. Never changes an existing item's state. |
+| `transition` | `To`, `Reason` | Asks the state machine to move the item. With no `ExternalID`, the item is the one that recorded `Pull.URL`. |
+| `add_dependency`, `remove_dependency` | `BlockedBy` | The item is (no longer) blocked by the item with external ID `BlockedBy` in the same source. |
+| `output` | `Pull` (`Repo`, `URL`, `Branch`, `SHA`, `Status`) | Reports a pull request. A merge or close of one an item recorded goes through `work.Service.ObservePull`. An open one no item has recorded is recorded on the item `ExternalID` names. |
+
+`adapters.Apply` makes a delivery's changes in order, as the actor `adapter/<source>`:
+
+- A change the work service refuses (an illegal transition, an item the factory does not track, unfinished
+  dependencies, outputs pending, an output that belongs to another item) is **ignored** with the reason. It is not
+  an HTTP error, so the sender does not retry it forever.
+- A change that would do nothing (the item is already in that state, the dependency exists, the output is already
+  recorded) is ignored too, so a delivery applied twice leaves one set of events.
+- The delivery is `applied` when any change did something, and `ignored` when none did; the reasons for the changes
+  that did nothing are kept.
+- A database failure stops at that change and is an `error`: the sender's retry applies it again.
+
+## The guard chain
+
+`POST /webhooks/{source}` needs no API token; the adapter's signature is the authentication. The checks run in
+this order, and the first that fails answers ([api.md](api.md#webhooks) has the responses):
+
+1. **Size cap.** The body is at most 1 MiB.
+2. **Signature.** `Verify`. A failure is `401 bad_signature`, logged and not stored. (A counter of them comes with
+   the metrics, #13.)
+3. **Rate limit.** At most 600 deliveries a minute per source, per server replica (`adapters.Limiter`, ported from
+   schmeide). It comes after the signature, so a request without the secret cannot spend a source's budget.
+4. **Replay.** The delivery is stored in `inbound_events`, keyed by `(source, delivery_id)`. A delivery already
+   processed, or being processed now, is answered `200 {"result": "replay"}` and changes nothing, across restarts
+   and replicas. One whose last attempt ended in `error` is taken back and applied again.
+5. **Parse.** A parse error is stored as `rejected` and answered `400`.
+6. **Apply.** `adapters.Apply`; the result and the reasons are stored.
+
+The headers (less `Authorization` and `Cookie`) and the payload are kept, so a delivery can be read and applied
+again later.
+
+## Replaying a delivery
+
+```sh
+factory adapters replay <delivery> [--source github]
+```
+
+`factory adapters replay` (`POST /api/v1/adapters/{source}/deliveries/{id}/replay`) parses a stored delivery's
+headers and payload with the source's adapter again and applies the changes, whatever became of it before. Use it:
+
+- **After a fix to an adapter.** A delivery stored as `rejected` (it could not be read) or `ignored` (it mapped to
+  nothing, or to the wrong thing) is applied as the fixed adapter reads it.
+- **After a crash.** A server that stopped while applying a delivery leaves it with no result. The sender's retry
+  counts as a replay, so it is never applied twice at once; replaying it finishes it.
+- **After an `error`** that the sender will not retry (GitHub does not redeliver on its own).
+
+The signature is not checked again; it was when the delivery came. The result is stored like a delivery's.
+To find a delivery's ID, use the sender's record of it (GitHub lists deliveries, with their IDs, under the
+webhook's **Recent Deliveries**), or the server's log, which names each delivery it handled with its result.
+
+## The GitHub adapter
+
+### Configuration
+
+| Setting | Where | Meaning |
+| --- | --- | --- |
+| `FACTORY_GITHUB_WEBHOOK_SECRET` | the server's environment; chart `github.webhookSecretName` (a Secret with the key `secret`) | The webhook's secret. Unset, `/webhooks/github` answers `404`. |
+| `--github-webhook-orgs` | `FACTORY_GITHUB_WEBHOOK_ORGS`; chart `github.webhookOrgs` | Comma-separated repository owners whose deliveries are taken. Required with the secret; a delivery from any other owner is `rejected`. |
+| `--github-label-prefix` | `FACTORY_GITHUB_LABEL_PREFIX`; chart `github.labelPrefix` | Prefix of the state labels, default `factory:`. |
+
+### Registering the GitHub webhook
+
+GitHub must be able to reach the server over HTTPS. Our cluster has no public address or TLS yet
+([operations.md](operations.md#known-limitations)); until it does, the launcher's poll records merges and closes,
+and issues are enqueued through the API.
+
+1. Generate a secret (`openssl rand -hex 32`) and give it to the server (the `factory-github-webhook` Secret, see
+   [operations.md](operations.md#secrets)) with the owners in `--github-webhook-orgs`.
+2. In GitHub, on the organization (or a repository): **Settings → Webhooks → Add webhook**.
+   - **Payload URL:** `https://<server>/webhooks/github`
+   - **Content type:** `application/json`. Form-encoded deliveries are rejected.
+   - **Secret:** the same secret.
+   - **Events:** Issues, Issue dependencies, Pull requests, Pull request reviews.
+3. GitHub sends a `ping`, stored as `ignored`. Its **Recent Deliveries** shows each delivery's response: `200` with
+   the result, or the error.
+4. Create the labels `factory:design`, `factory:ready` and `factory:blocked` in the repositories the factory works.
+
+To rotate the secret, change it in GitHub and in the server together and restart the server. A delivery refused in
+between can be redelivered from **Recent Deliveries**.
+
+### Mapping
+
+An issue is the item `owner/repo#number` of source `github`. It becomes factory work only once it carries a state
+label, so a repository's ordinary issues stay out: an edit or close of an issue the factory does not track is
+`ignored`.
+
+| GitHub event | Change |
+| --- | --- |
+| `issues` labeled `factory:design` or `factory:ready` | Upsert the item in that state, then move it there |
+| `issues` labeled `factory:blocked` | Move to `blocked` |
+| `issues` unlabeled `factory:blocked` | Move back to the open state the labels still name: `ready` with `factory:ready`, otherwise `design` |
+| `issues` edited, with a state label | Upsert: refresh the title and body while `design` or `ready` |
+| `issues` closed as completed | Move to `completed`; the state machine refuses it unless every output has merged |
+| `issues` closed as not planned, or as a duplicate | Move to `wont_fix` |
+| `issues` reopened | Move to `design` |
+| `issue_dependencies` `blocked_by_added`, `blocked_by_removed` | Add or remove the dependency. GitHub sends the same link to the blocking issue's repository as `blocking_*`, which is left alone |
+| `pull_request` opened (not a draft), or ready for review | An output: recorded `open` on the item a closing keyword names (`Closes #12`, `fixes owner/repo#12`), unless an item recorded it already |
+| `pull_request_review` submitted, requesting changes | Move the item that recorded the pull request to `in_progress` |
+| `pull_request` closed, merged | An output, `merged`, through `ObservePull`: the item completes once every output has landed |
+| `pull_request` closed, not merged | An output, `closed`, through `ObservePull`: an item being worked moves to `blocked` |
+
+Every other event and action, `ping` included, is `ignored`.
+
+### Where it yields to the poller and the step graph
+
+The issue that specified this mapping (#7) predates the step graph and the launcher's poll of the code host (#55).
+Where they already own a decision, the adapter defers to them:
+
+- **Merges and closes go through `work.Service.ObservePull`**, the same function the poll calls. Whichever sees a
+  merge or close second changes nothing, in either order. A pull request closed without merging therefore moves an
+  item being worked to `blocked` for a person to look at, as the poll does, not back to `ready`.
+- **An opened pull request does not move the item.** It is recorded as an output, and the item's state then follows
+  the output rules: `in_review` once its worker (the graph's last `open_pr` step) or a person's claim is done. A
+  running graph owns the item's state, and the factory's own pull requests say `Closes #N` too.
+- **Wait steps are left to the poll.** Check and approval events are not mapped: a wait step accepts its event only
+  while it is `ready`, so an event that arrives before the chain reaches it would be lost, while the poll reads the
+  current status ([graph.md](architecture/graph.md#not-yet)). The poll also stays as the reconcile pass for
+  deliveries that never arrive.
+
+## Writing an adapter
+
+The Jira adapter (#8) is the next one; it should need nothing outside its own package and its registration. If it
+does, the framework is wrong and is fixed in that pull request.
+
+1. **A package** `internal/adapters/<source>` with a type that implements `Adapter`, and a `Config` for its secret
+   and whatever the source needs (an allowlist, a status mapping). Nothing outside the package names the source's
+   payload fields or headers.
+2. **`Verify`** with the source's own scheme (an HMAC over the body, a signed JWT). Compare in constant time
+   (`hmac.Equal`), and refuse everything when no secret is configured.
+3. **`Parse`** reads the delivery ID the source keeps across its retries, then maps each event to `Change` values.
+   Keep it pure: no API calls and no database. Anything that needs the database (which item recorded a pull
+   request, whether a transition is legal) is decided by `Apply` and the work service. Return no changes for an
+   event you do not map, and an error, with the delivery ID, for a payload you cannot read.
+4. **Tests** in the package: recorded payloads in `testdata/`, one table case per row of the mapping, the
+   signature check, and the refusals. A test through `api.New` with `dbtest.NewDB(t)` shows the deliveries reach
+   the work service once each.
+5. **Registration**: build the adapter in `cmd/factory` (`inputAdapters` in `webhooks.go`) from its configuration,
+   with the secret in an environment variable only, and refuse a half-configured adapter with a usage error that
+   names the missing setting. Add the chart values, the Secret to [operations.md](operations.md#secrets), the
+   credential to [architecture/credentials.md](architecture/credentials.md), and the setup to this file.
+
+A new kind of change goes in `internal/adapters` (`Change`, `Apply`) with its test, and is made through the work
+service like the others.
+
+## Not yet
+
+- A counter of deliveries refused for their signature, with the metrics (#13).
+- Writing back to the source (a comment when work fails or blocks, a label that mirrors the state): the outbound
+  half of an adapter, a follow-up issue once inbound works end to end.
+- A public HTTPS address for the cluster, so GitHub can reach `/webhooks/github` (#56).
+- Listing stored deliveries from the CLI or the UI; today the server's log and the sender's record name them.

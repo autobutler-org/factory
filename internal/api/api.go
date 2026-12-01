@@ -4,7 +4,9 @@
 // kept for a step, which the step's worker uploads (PUT, the one body
 // allowed past MaxBodyBytes). POST /webhooks/{source} takes a delivery for one of
 // Config.Adapters, authenticated by its signature rather than the token, and
-// runs it through the guards and the work service (see webhook). Every other
+// runs it through the guards and the work service (see webhook);
+// POST /api/v1/adapters/{source}/deliveries/{id}/replay applies a stored one
+// again. Every other
 // path goes to Config.UI, the web UI, when one is set. Handlers only decode the request, call the work service, and
 // encode the result; they hold no SQL and no state rules.
 //
@@ -149,6 +151,7 @@ func New(cfg Config) http.Handler {
 	v1.HandleFunc("GET /api/v1/work/{id}/sandboxes", h.listSandboxes)
 	v1.HandleFunc("GET /api/v1/work/{id}/sandboxes/{name}/logs", h.sandboxLogs)
 	v1.HandleFunc("POST /api/v1/work/{id}/replan", h.replan)
+	v1.HandleFunc("POST /api/v1/adapters/{source}/deliveries/{id}/replay", h.replay)
 	v1.HandleFunc("POST /api/v1/steps/{id}/stage", h.stepStage)
 	v1.HandleFunc("POST /api/v1/steps/{id}/result", h.stepResult)
 	v1.HandleFunc("POST /api/v1/steps/{id}/release", h.stepRelease)
