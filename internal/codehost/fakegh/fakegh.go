@@ -1,5 +1,6 @@
 // Package fakegh is a stateful fake of the GitHub REST endpoints a worker
-// calls for one repository: the repository, pulls (list, create, edit
+// calls for one repository, and of reading one of its issues (SeedIssue),
+// which the GitHub input adapter does: the repository, pulls (list, create, edit
 // base, title and body, merge), pull request comments, check runs and their Actions job logs,
 // branch protection, a branch's head commit and file contents, token revocation, and one GraphQL answer for the
 // merge queue and a pull request's status (state, review decision, and the check runs on HeadSHA). List endpoints honor per_page and page. Merge can be told to
@@ -38,6 +39,13 @@ type Pull struct {
 	// State is "open" or "closed". Empty is open.
 	State  string `json:"state,omitempty"`
 	Merged bool   `json:"merged,omitempty"`
+}
+
+// Issue is an issue as the fake stores it.
+type Issue struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	Body   string `json:"body"`
 }
 
 // CheckRun is one check run on a commit.
@@ -97,6 +105,8 @@ type Server struct {
 	files map[string]string
 	// approved are the approved pull request numbers.
 	approved []int
+	// issues are the repository's issues by number.
+	issues map[int]Issue
 }
 
 // New starts a fake for repo ("owner/name") that accepts only token. It is
@@ -228,6 +238,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.editPull(w, r, parts[1])
 	case r.Method == http.MethodPut && len(parts) == 3 && parts[0] == "pulls" && parts[2] == "merge":
 		s.merge(w, r, parts[1])
+	case r.Method == http.MethodGet && len(parts) == 2 && parts[0] == "issues":
+		n, _ := strconv.Atoi(parts[1])
+		i, ok := s.issues[n]
+		if !ok {
+			writeError(w, http.StatusNotFound, "Not Found", "https://docs.github.com/rest/issues/issues#get-an-issue")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"number": i.Number, "title": i.Title, "body": i.Body, "state": "open",
+			"html_url": "https://github.com/" + s.repo + "/issues/" + parts[1], "repository_url": "https://api.github.com/repos/" + s.repo,
+		})
 	case r.Method == http.MethodPost && len(parts) == 3 && parts[0] == "issues" && parts[2] == "comments":
 		s.comment(w, r, parts[1])
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/branches/") && strings.HasSuffix(path, "/protection"):
@@ -517,6 +538,16 @@ func (s *Server) SeedPull(p Pull) Pull {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.add(p)
+}
+
+// SeedIssue adds an issue to the repository.
+func (s *Server) SeedIssue(i Issue) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.issues == nil {
+		s.issues = map[int]Issue{}
+	}
+	s.issues[i.Number] = i
 }
 
 // SetChecks sets the check runs every commit has.

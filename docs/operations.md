@@ -85,7 +85,8 @@ create the Secret, set `github.webhookSecretName: factory-github-webhook` and `g
 owners to take deliveries from), and register the webhook in GitHub as [adapters.md](adapters.md#registering-the-github-webhook)
 describes. GitHub must be able to reach the server, which the cluster cannot offer yet (it has no public address or
 TLS; see [Known limitations](#known-limitations)); until then the launcher's poll records merges and closes, and
-issues are enqueued through the API.
+issues are enqueued through the API. Enqueueing an issue by its URL (`factory work enqueue <url>`) reads it with the
+GitHub App, which needs the **Issues: read** repository permission for that.
 
 ```sh
 kubectl -n factory create secret generic factory-github-webhook --from-literal=secret="$(openssl rand -hex 32)"

@@ -19,11 +19,17 @@ import (
 func workEnqueueCommand() command {
 	return command{
 		name:    "work enqueue",
-		summary: "Enqueue work by value, from a JSON file, or a batch from a JSONL file.",
+		args:    "[<url>]",
+		summary: "Enqueue work by value, by tracker URL, or a batch from a JSONL file.",
 		about: `Enqueue one work item by value: --title and the other flags, or --file with
 the JSON body POST /api/v1/work takes (docs/api.md). Enqueueing an item that
 exists, by --source and --external-id or by --idempotency-key, returns it and
 creates nothing.
+
+With <url>, enqueue by reference: the server reads the item's title, body,
+repository and URL from its tracker, such as
+https://github.com/OWNER/REPO/issues/NUMBER. --state, --priority,
+--blocked-by and --requires still apply.
 
 --from-file enqueues a batch: one such JSON item per line, sent 100 to a
 request (POST /api/v1/work:batch). Each line is enqueued or refused on its
@@ -44,7 +50,7 @@ own; the refused ones are named by line, and the command then exits 1.`,
 			blockedBy := fs.String("blocked-by", "", "comma-separated `items` (IDs or source:external_id) that must finish first")
 			requires := fs.String("requires", "", "comma-separated `capabilities` a worker needs, such as claude")
 			key := fs.String("idempotency-key", "", "a `key` for work with no source: a repeat with the same key creates nothing")
-			return func(ctx context.Context, _ []string, s streams) int {
+			return func(ctx context.Context, args []string, s streams) int {
 				const name = "work enqueue"
 				// itemFlags are the item flags given besides from.
 				itemFlags := func(from string) []string {
@@ -57,7 +63,7 @@ own; the refused ones are named by line, and the command then exits 1.`,
 					return given
 				}
 				if *fromFile != "" {
-					if given := itemFlags("from-file"); len(given) > 0 {
+					if given := append(itemFlags("from-file"), args...); len(given) > 0 {
 						return usageError(s, name, "--from-file holds the items; drop "+strings.Join(given, " ")+" or put it in the file")
 					}
 					items, lines, err := readItems(*fromFile, s.in)
@@ -72,7 +78,22 @@ own; the refused ones are named by line, and the command then exits 1.`,
 					return enqueueBatches(ctx, c, s, items, lines, *key)
 				}
 				var item any
-				if *file != "" {
+				switch {
+				case len(args) == 1:
+					given := slices.DeleteFunc(itemFlags(""), func(f string) bool {
+						return slices.Contains([]string{"--state", "--priority", "--blocked-by", "--requires"}, f)
+					})
+					if len(given) > 0 {
+						return usageError(s, name, "the tracker fills the item from <url>; drop "+strings.Join(given, " ")+", or enqueue by value without <url>")
+					}
+					if *state != "" && *state != work.Design && *state != work.Ready {
+						return usageError(s, name, fmt.Sprintf("--state %q: new work starts in design or ready", *state))
+					}
+					item = map[string]any{
+						"ref": args[0], "state": *state, "priority": *priority,
+						"blocked_by": splitList(*blockedBy), "requires": splitList(*requires),
+					}
+				case *file != "":
 					if given := itemFlags("file"); len(given) > 0 {
 						return usageError(s, name, "--file holds the whole item; drop "+strings.Join(given, " ")+" or put it in the file")
 					}
@@ -82,7 +103,7 @@ own; the refused ones are named by line, and the command then exits 1.`,
 						return 1
 					}
 					item = raw
-				} else {
+				default:
 					if strings.TrimSpace(*title) == "" {
 						return usageError(s, name, "give the item a --title, or pass --file with its JSON")
 					}

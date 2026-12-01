@@ -83,11 +83,16 @@ func fakeApp(t *testing.T, key *rsa.PublicKey, expires time.Time) *httptest.Serv
 				"workflows":      "write",
 				"merge_queues":   "write",
 			}
-			if fmt.Sprint(body.Permissions) != fmt.Sprint(want) {
-				t.Errorf("permissions = %v, want %v", body.Permissions, want)
+			token := "ghs_fake"
+			switch fmt.Sprint(body.Permissions) {
+			case fmt.Sprint(want):
+			case fmt.Sprint(map[string]string{"issues": "read"}):
+				token = "ghs_issues"
+			default:
+				t.Errorf("permissions = %v, want %v, or issues: read alone", body.Permissions, want)
 			}
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(Token{Token: "ghs_fake", ExpiresAt: expires})
+			_ = json.NewEncoder(w).Encode(Token{Token: token, ExpiresAt: expires})
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
@@ -114,6 +119,22 @@ func TestMintIsScopedToOneRepository(t *testing.T) {
 	}
 	if _, err := (TokenMinter{AppID: "12345", Key: parsed, API: gh.URL}).Mint(t.Context(), "no-slash"); err == nil {
 		t.Error("Mint for a repository without an owner: no error")
+	}
+}
+
+func TestMintIssueReader(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParsePrivateKey(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh := fakeApp(t, &key.PublicKey, time.Now().Add(time.Hour))
+	got, err := TokenMinter{AppID: "12345", Key: parsed, API: gh.URL}.MintIssueReader(t.Context(), "o/r")
+	if err != nil || got.Token != "ghs_issues" {
+		t.Fatalf("MintIssueReader = %+v, %v; want a token that reads issues alone", got, err)
 	}
 }
 

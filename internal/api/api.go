@@ -7,8 +7,9 @@
 // runs it through the guards and the work service (see webhook);
 // POST /api/v1/adapters/{source}/deliveries/{id}/replay applies a stored one
 // again. POST /api/v1/work and /api/v1/work:batch are the API input adapter
-// (#18): each call is recorded the same way, under source "api", with the
-// enqueued repos checked against Config.RepoOwners. Every other
+// (#18): by value, or by reference to a tracker's item, which one of
+// Config.Resolvers reads. Each call is recorded the same way, under source
+// "api", with the enqueued repos checked against Config.RepoOwners. Every other
 // path goes to Config.UI, the web UI, when one is set. Handlers only decode the request, call the work service, and
 // encode the result; they hold no SQL and no state rules.
 //
@@ -101,6 +102,10 @@ type Config struct {
 	// WebhookRate is how many deliveries a minute each source may send;
 	// zero means adapters.DefaultRate.
 	WebhookRate int
+	// Resolvers read an item from its tracker for an enqueue by reference
+	// ({"ref": "<url>"}), each for its own source. None refuses every
+	// reference.
+	Resolvers []adapters.Resolver
 	// RepoOwners are the repository owners (organizations or users) the
 	// factory takes work for, matched without regard to case: every entry
 	// of an enqueued item's repos must be owned by one. Empty checks none.
@@ -382,6 +387,7 @@ func classify(err error) (status int, code, message string, extra map[string]any
 		{work.ErrConfigUnavailable, http.StatusServiceUnavailable, "config_unavailable"},
 		{work.ErrAlreadyRegistered, http.StatusConflict, "already_registered"},
 		{work.ErrRepoNotAllowed, http.StatusForbidden, "repo_not_allowed"},
+		{adapters.ErrSourceUnavailable, http.StatusBadGateway, "source_unavailable"},
 	} {
 		if errors.Is(err, c.err) {
 			return c.status, c.code, err.Error(), nil

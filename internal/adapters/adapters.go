@@ -5,7 +5,11 @@
 // knows a source's payloads, headers and words; each lives in its own package
 // under internal/adapters and implements Adapter.
 //
-// The package holds the Adapter interface, Change, Apply, which makes Changes
+// An adapter may also be a Resolver: it reads one item from its source by
+// reference (a tracker URL), with the factory's own credential for that
+// source, for the by-reference form of enqueue (#18).
+//
+// The package holds the Adapter and Resolver interfaces, Change, Apply, which makes Changes
 // through the work service as the adapter's actor, and Limiter, the
 // per-minute cap on each source's deliveries. Change, Apply and Limiter have
 // no HTTP in them, and the package holds no SQL: the work service stores
@@ -14,7 +18,11 @@
 // limit, replay, parse, apply). The package knows no source itself.
 package adapters
 
-import "net/http"
+import (
+	"context"
+	"errors"
+	"net/http"
+)
 
 // An Adapter authenticates and translates one source's webhooks.
 type Adapter interface {
@@ -32,6 +40,30 @@ type Adapter interface {
 	// delivery is stored as rejected. It has no side effects.
 	Parse(r *http.Request, body []byte) (deliveryID string, changes []Change, err error)
 }
+
+// A Resolver reads one item from its source by reference.
+type Resolver interface {
+	// Source names the source, as Adapter's does: the source of the item
+	// Resolve returns.
+	Source() string
+	// RefForm describes the references Resolve takes, such as
+	// https://github.com/OWNER/REPO/issues/NUMBER, for an error that lists
+	// the accepted ones.
+	RefForm() string
+	// Resolve reads the item ref names and returns it as an Upsert with no
+	// State. It returns ErrUnknownRef when ref is not one of its references,
+	// an error wrapping work.ErrInvalid when the source has no such item,
+	// and one wrapping ErrSourceUnavailable when the source cannot be read.
+	Resolve(ctx context.Context, ref string) (Change, error)
+}
+
+var (
+	// ErrUnknownRef is returned by Resolve for a reference it does not take.
+	ErrUnknownRef = errors.New("not a reference this adapter resolves")
+	// ErrSourceUnavailable is returned by Resolve when it cannot read the
+	// source: no credential, or the source failed.
+	ErrSourceUnavailable = errors.New("the source cannot be read")
+)
 
 // Change kinds.
 const (

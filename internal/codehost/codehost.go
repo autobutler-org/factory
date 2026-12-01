@@ -3,7 +3,8 @@
 // queue, branch protection, one file at a branch (for the server to read a
 // repository's config), and GitHub App installation tokens. GitHub
 // implements Host over HTTP for one repository, asking for the token before
-// each call; TokenMinter mints those tokens and looks up the App bot's commit
+// each call; TokenMinter mints those tokens (and, for the GitHub input
+// adapter, one that only reads issues) and looks up the App bot's commit
 // identity, IdentityCache keeps that identity, and RefreshingToken keeps one
 // token fresh. Fake implements Host in memory for tests, and the fakegh
 // subpackage is a fake GitHub API server.

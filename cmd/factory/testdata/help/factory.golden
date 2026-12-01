@@ -18,7 +18,7 @@ Commands:
   serve            Serve the HTTP API and the web UI.
   status           Show work counts by state, workers, the oldest ready item, and recent failures.
   version          Print the version stamped into this binary.
-  work enqueue     Enqueue work by value, from a JSON file, or a batch from a JSONL file.
+  work enqueue     Enqueue work by value, by tracker URL, or a batch from a JSONL file.
   work list        List work items, highest priority first, then oldest.
   work move        Ask to move a work item to another state.
   work show        Show one work item with its step graph and event timeline.

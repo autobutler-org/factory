@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/autobutler-org/factory/internal/adapters"
+	"github.com/autobutler-org/factory/internal/adapters/github"
 	"github.com/autobutler-org/factory/internal/api"
+	"github.com/autobutler-org/factory/internal/codehost/fakegh"
 	"github.com/autobutler-org/factory/internal/db/dbtest"
 	"github.com/autobutler-org/factory/internal/work"
 )
@@ -48,6 +52,9 @@ func TestWriteCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string][]string{
+		"enqueue_ref":                 {"work", "enqueue", "https://github.com/autobutler-org/quark/issues/123", "--state", "design"},
+		"enqueue_ref_and_title":       {"work", "enqueue", "https://github.com/autobutler-org/quark/issues/123", "--title", "x", "--repos", "o/r"},
+		"enqueue_two_refs":            {"work", "enqueue", "https://github.com/o/r/issues/1", "https://github.com/o/r/issues/2"},
 		"enqueue_from_file":           {"work", "enqueue", "--from-file", items},
 		"enqueue_from_file_json":      {"work", "enqueue", "--from-file", items, "--output", "json"},
 		"enqueue_from_file_and_flags": {"work", "enqueue", "--from-file", items, "--file", file},
@@ -125,5 +132,30 @@ func TestWriteCommandsAgainstTheAPI(t *testing.T) {
 	}
 	if shown := runOK("work", "show", id); !strings.Contains(shown, "transition design -> ready: designed") {
 		t.Errorf("show = %q, want the move on the timeline", shown)
+	}
+}
+
+// TestEnqueueByReferenceAgainstTheAPI enqueues a GitHub issue by its URL
+// against the real API, which reads it from fakegh.
+func TestEnqueueByReferenceAgainstTheAPI(t *testing.T) {
+	gh := fakegh.New(t, "autobutler-org/quark", "ghs_issues")
+	gh.SeedIssue(fakegh.Issue{Number: 123, Title: "add null check to the importer", Body: "it panics on empty rows"})
+	resolver := github.New(github.Config{API: gh.URL, Token: func(context.Context, string) (string, error) { return "ghs_issues", nil }})
+	srv := httptest.NewServer(api.New(api.Config{
+		Work: work.New(dbtest.NewDB(t)), Logger: slog.New(slog.DiscardHandler), Resolvers: []adapters.Resolver{resolver},
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv(serverEnv, srv.URL)
+	t.Setenv(apiTokenEnv, "")
+	var stdout, stderr bytes.Buffer
+	if code := run(t.Context(), []string{"work", "enqueue", "https://github.com/autobutler-org/quark/issues/123", "--state", "design"}, &stdout, &stderr); code != 0 ||
+		!strings.Contains(stdout.String(), ": add null check to the importer (design)") {
+		t.Errorf("by reference: exit %d, stdout %q, stderr %q; want the issue enqueued in design", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run(t.Context(), []string{"work", "enqueue", "https://jira.example.com/browse/ABC-1"}, &stdout, &stderr); code != 1 ||
+		!strings.Contains(stderr.String(), "https://github.com/OWNER/REPO/issues/NUMBER") {
+		t.Errorf("unknown reference: exit %d, stderr %q; want the accepted forms", code, stderr.String())
 	}
 }

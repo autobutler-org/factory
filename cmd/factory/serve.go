@@ -165,7 +165,7 @@ func serveSetup(fs *flag.FlagSet) runner {
 		apiConfig := api.Config{
 			Work: svc, Ready: ready, Token: token, Logger: logger, MintToken: mintToken, CommitIdentity: commitIdentity,
 			UI: server.UI(server.Public()), Version: version, Doctor: serverChecks(ready, app, jobs, svc), Adapters: inputs,
-			RepoOwners: owners,
+			RepoOwners: owners, Resolvers: referenceResolvers(app, owners, *githubAPI),
 		}
 		if jobs != nil {
 			// Assigned only when set: a nil *Jobs in the interface would not be nil.

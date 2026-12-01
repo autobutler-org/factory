@@ -176,7 +176,7 @@ the output. As with the sandbox logs, every holder of the shared API token can r
 
 ### Enqueueing work
 
-`POST /api/v1/work` takes work by value:
+`POST /api/v1/work` takes work by value, or by reference (below):
 
 ```json
 {
@@ -223,10 +223,26 @@ an invalid item does not stop the rest. It answers `200` with one result per ite
 ]}
 ```
 
-`status` and `error` are what `POST /api/v1/work` would have answered for that item alone. The batch itself is
+`status` and `error` are what `POST /api/v1/work` would have answered for that item alone. An item may be a
+reference too. The batch itself is
 refused only when it cannot be read (`400 malformed_request`) or holds no items or more than 100
 (`422 invalid_request`). With an `Idempotency-Key` header, item `i` is made with the key `<key>/<i>`, so a retried
 batch returns the items the first one made.
+
+**By reference**, the caller sends a tracker URL and the server reads the rest from the tracker, with its own
+credential for it:
+
+```json
+{"ref": "https://github.com/autobutler-org/quark/issues/123", "state": "ready"}
+```
+
+The input adapter that recognizes the URL fills `source`, `external_id`, `external_url`, `title`, `body` and
+`repos`, so the item is the one a webhook for the same issue names; `state`, `priority`, `blocked_by` and
+`requires` may still be given, and the fields the tracker fills may not (`422 invalid_request`). GitHub resolves
+`https://github.com/OWNER/REPO/issues/NUMBER` when the server has a GitHub App
+([adapters.md](adapters.md#the-api-input-adapter)). A URL no adapter recognizes, or an issue GitHub does not have,
+is `422 invalid_request`, whose message lists the forms the server takes; `502 source_unavailable` when the tracker
+cannot be read (no installation token for the repository, or GitHub failed).
 
 Each call to either route is recorded in `inbound_events` under source `api`, like a webhook delivery: the delivery
 ID is `work-<random>` or `batch-<random>`, the caller is in `actor`, and the result is `applied` when any item was
@@ -334,6 +350,7 @@ Every error has the same shape:
 | 413 | `body_too_large` | The body is over 1 MiB, or a gate output upload is over 5 MiB. |
 | 422 | `invalid_request` | The body parsed but a value is invalid, including an unknown `blocked_by`. |
 | 503 | `config_unavailable` | Replanning while the code host cannot be read; retry later. |
+| 502 | `source_unavailable` | Enqueueing by reference while the tracker cannot be read; retry later. |
 | 503 | `not_ready` | From `/readyz` only. |
 | 500 | `internal` | Anything else; the server log has the details under the same request ID. |
 
