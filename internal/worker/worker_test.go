@@ -5,12 +5,16 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/autobutler-org/factory/internal/codehost"
 	"github.com/autobutler-org/factory/internal/harness"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func serve(t *testing.T, h http.Handler) string {
@@ -31,6 +35,8 @@ type fakeServer struct {
 	claims   int
 	calls    []string
 	leaseSec string
+	// traceparents is each call's traceparent header, by call.
+	traceparents map[string]string
 }
 
 func (s *fakeServer) handler(step string) http.Handler {
@@ -39,6 +45,10 @@ func (s *fakeServer) handler(step string) http.Handler {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.calls = append(s.calls, r.Method+" "+r.URL.Path)
+		if s.traceparents == nil {
+			s.traceparents = map[string]string{}
+		}
+		s.traceparents[r.Method+" "+r.URL.Path] = r.Header.Get("Traceparent")
 	}
 	mux.HandleFunc("POST /api/v1/workers", func(w http.ResponseWriter, r *http.Request) {
 		record(r)
@@ -202,5 +212,36 @@ func TestRunSwitchesToItsCredential(t *testing.T) {
 	}
 	if len(auth["Bearer fwc_secret"]) < 3 || len(auth) != 2 {
 		t.Errorf("requests by token = %v, want everything after registering on the credential", auth)
+	}
+}
+
+func TestRunContinuesTheClaimsTrace(t *testing.T) {
+	const traceID, claimSpan = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
+	step := strings.Replace(mergeStep, `"results":{}`, `"results":{},"trace":{"traceparent":"00-`+traceID+`-`+claimSpan+`-01"}`, 1)
+	s := &fakeServer{leaseSec: "300", held: []string{"s1"}}
+	host := &codehost.Fake{Repo: "o/r", Pulls: []codehost.Pull{{Number: 1, State: "open"}}}
+	exporter := tracetest.NewInMemoryExporter()
+	cfg := runConfig(t, serve(t, s.handler(step)), host)
+	cfg.Tracer = sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)).Tracer("test")
+	cfg.Client.Propagator = propagation.TraceContext{}
+	if err := Run(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	spans := exporter.GetSpans()
+	if len(spans) != 1 {
+		t.Fatalf("%d spans, want the merge step's", len(spans))
+	}
+	got := spans[0]
+	if got.Name != "merge" || got.SpanContext.TraceID().String() != traceID || got.Parent.SpanID().String() != claimSpan {
+		t.Errorf("span %q in %s under %s, want merge in %s under %s", got.Name, got.SpanContext.TraceID(), got.Parent.SpanID(), traceID, claimSpan)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	want := "00-" + traceID + "-" + got.SpanContext.SpanID().String() + "-01"
+	if tp := s.traceparents["POST /api/v1/steps/s1/result"]; tp != want {
+		t.Errorf("the result was sent with traceparent %q, want %q", tp, want)
+	}
+	if tp := s.traceparents["POST /api/v1/workers/w1/claim"]; tp != "" {
+		t.Errorf("the claim was sent with traceparent %q, want none", tp)
 	}
 }

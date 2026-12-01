@@ -18,6 +18,7 @@ wins over the environment.
 | `--github-app-key-file` | `FACTORY_GITHUB_APP_KEY_FILE` | unset | Path to the App's PEM private key. Read once at startup and never logged. |
 | `--github-api-url` | `FACTORY_GITHUB_API_URL` | `https://api.github.com` | GitHub REST API base URL; for GitHub Enterprise, `https://<host>/api/v3`. Off github.com workers commit as `factory`, not the App's bot ([commit identity](architecture/codehost.md#commit-identity)). |
 | none | `FACTORY_API_TOKEN` | unset | Bearer token required on every `/api/v1` route. Environment only, so it does not show up in process listings. With `--launcher` it cannot act as a worker ([workload identity](architecture/workers.md#workload-identity)). |
+| none | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Where to export spans over OTLP/HTTP (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` also turns it on). The other `OTEL_EXPORTER_OTLP_*` settings, such as `_HEADERS`, apply. Unset, nothing is exported and nothing connects ([observability.md](observability.md#traces)). |
 | `--launcher` | `FACTORY_LAUNCHER` | `false` | Run the launcher: start worker sandboxes as Kubernetes Jobs and run server-side steps (`merge`). Needs in-cluster config. |
 | `--launcher-namespace` | `FACTORY_LAUNCHER_NAMESPACE` | `factory-workers` | Namespace the worker Jobs run in. |
 | `--launcher-image` | `FACTORY_LAUNCHER_IMAGE` | none, required with `--launcher` | Default worker image, for every chain whose repository names no `image`. |
@@ -77,6 +78,7 @@ Runs inside a worker sandbox; see [architecture/worker.md](architecture/worker.m
 | `--url` | `FACTORY_URL` | none, required | The factory server, for example `http://factory:8080`. |
 | `--token-file` | `FACTORY_TOKEN_FILE` | unset | The pod's projected ServiceAccount token, sent once to register; the worker uses the credential the server answers with from then on. |
 | none | `FACTORY_API_TOKEN` | unset | Bearer token when `--token-file` is not set: for a worker outside Kubernetes against a server without `--launcher`. |
+| none | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Where to export spans over OTLP/HTTP (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` also turns it on). The other `OTEL_EXPORTER_OTLP_*` settings, such as `_HEADERS`, apply. Unset, nothing is exported and nothing connects ([observability.md](observability.md#traces)). |
 | `--contained` | `FACTORY_CONTAINED` | `false` | The worker has a container of its own, as in a sandbox Job (which sets it): refuse to start unless a child process cannot read the worker's memory, and kill every other process of the user before a git command gets a code host token ([the session boundary](architecture/worker.md#the-session-boundary)). Linux only. Never set it on a shared machine. |
 | `--sandbox` | `FACTORY_SANDBOX` | the host name | The worker's name: the sandbox it runs in. The same name registers as the same worker. |
 | `--sandbox-key` | `FACTORY_SANDBOX_KEY` | unset | Claim only this chain's steps (`<item id>/<owner>/<repo>`). |

@@ -87,12 +87,16 @@ The body is optional: `{"sandbox_key": "b2e9.../autobutler-org/quark"}` restrict
            "available_at": "...", "result": null, "started_at": "...", "finished_at": null},
   "item": {"id": "b2e9...", "title": "...", "body": "...", "repos": ["autobutler-org/quark"], "state": "in_progress", "...": "..."},
   "results": {"autobutler-org/quark/workspace": {"branch": "b2e9c0de_add-null-check", "base": "main", "head": "9fceb02"}},
-  "outputs": []
+  "outputs": [],
+  "trace": {"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}
 }
 ```
 
 `item` is the work item as every route returns it (below); `outputs` are output rows as
-`POST /api/v1/work/{id}/outputs` returns them.
+`POST /api/v1/work/{id}/outputs` returns them. `trace` is the W3C trace context of the step's claim, `{}` when the
+server does not trace. A worker that traces starts its span for the step under it and sends that span's
+`traceparent` header on its calls for the step (stage, result, release, output, code host token), so the attempt
+is one trace ([observability.md](../observability.md#traces)). A worker may ignore it.
 
 ### Report a step's stage: `POST /api/v1/steps/{id}/stage`
 

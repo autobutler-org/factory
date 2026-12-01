@@ -11,6 +11,7 @@ import (
 
 	"github.com/autobutler-org/factory/internal/apiclient"
 	"github.com/autobutler-org/factory/internal/codehost"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 // ErrLost matches an error that says the worker no longer holds the step:
@@ -32,6 +33,9 @@ type Client struct {
 	Token func() (string, error)
 	// HTTP is the client to use; nil means http.DefaultClient.
 	HTTP *http.Client
+	// Propagator, when set, sends the trace context of each call's ctx in
+	// its headers, so the server's spans join the step's trace.
+	Propagator propagation.TextMapPropagator
 }
 
 // Step is a claimed step, as the claim response carries it.
@@ -72,6 +76,9 @@ type Claim struct {
 	Item    Item                       `json:"item"`
 	Results map[string]json.RawMessage `json:"results"`
 	Outputs []Output                   `json:"outputs"`
+	// Trace is the W3C trace context of the step's attempt; the worker's
+	// span for the step continues it. Empty when the server does not trace.
+	Trace map[string]string `json:"trace"`
 }
 
 // Result is how a step ended. Outcome is succeeded, failed or blocked.
@@ -87,11 +94,21 @@ type Result struct {
 // for a 204. An error reply that means the claim is gone also matches ErrLost.
 func (c *Client) call(ctx context.Context, method, path string, in, out any) (ok bool, err error) {
 	api := apiclient.Client{URL: c.URL, Token: c.Token, HTTP: c.HTTP}
-	ok, err = api.Call(ctx, method, path, nil, in, out)
+	ok, err = api.Call(ctx, method, path, c.traceHeader(ctx), in, out)
 	if err != nil {
 		return false, lost(err)
 	}
 	return ok, nil
+}
+
+// traceHeader carries ctx's trace context, or is nil without a propagator.
+func (c *Client) traceHeader(ctx context.Context) http.Header {
+	if c.Propagator == nil {
+		return nil
+	}
+	header := http.Header{}
+	c.Propagator.Inject(ctx, propagation.HeaderCarrier(header))
+	return header
 }
 
 // lost wraps an error reply that means the claim is gone in ErrLost.
@@ -192,7 +209,7 @@ func (c *Client) CodehostToken(ctx context.Context, itemID, workerID, repo strin
 func (c *Client) UploadOutput(ctx context.Context, stepID, workerID string, output []byte) error {
 	api := apiclient.Client{URL: c.URL, Token: c.Token, HTTP: c.HTTP}
 	path := "/api/v1/steps/" + stepID + "/output?worker_id=" + url.QueryEscape(workerID)
-	if _, err := api.Send(ctx, http.MethodPut, path, nil, "text/plain; charset=utf-8", output, nil); err != nil {
+	if _, err := api.Send(ctx, http.MethodPut, path, c.traceHeader(ctx), "text/plain; charset=utf-8", output, nil); err != nil {
 		return fmt.Errorf("upload the gate output: %w", lost(err))
 	}
 	return nil

@@ -64,7 +64,9 @@ Cluster workers claim steps (`POST /api/v1/workers/{id}/claim`) and report on th
 `POST /api/v1/steps/{id}/complete`. Developers claim whole items under `/api/v1/work/{id}/` (`claim`, `stage`,
 `result`, `release`, `outputs`). Either kind of claimant gets code host tokens, and the identity to commit as, from
 `POST /api/v1/work/{id}/codehost-token`. All of it is specified in [architecture/workers.md](architecture/workers.md), with
-the error codes workers handle (`not_claimant`, `lease_expired`, `worker_not_active`, `not_waiting`).
+the error codes workers handle (`not_claimant`, `lease_expired`, `worker_not_active`, `not_waiting`). A step claim
+carries `trace`, the W3C trace context of the attempt; every route accepts a `traceparent` header and continues
+that trace ([observability.md](observability.md#traces)).
 
 ## Sandbox logs
 

@@ -1,15 +1,19 @@
-// Package telemetry is the server's OpenTelemetry metrics: a meter provider
-// exported in the Prometheus format at /metrics, HTTP server metrics for
-// every other request, and the work metrics of the catalog in
-// docs/observability.md.
+// Package telemetry is factory's OpenTelemetry setup. For the server: a
+// meter provider exported in the Prometheus format at /metrics, HTTP server
+// metrics and spans for every other request, and the work metrics of the
+// catalog in docs/observability.md. For the server and the worker: tracing
+// (NewTracing), exported over OTLP only when OTEL_EXPORTER_OTLP_ENDPOINT is
+// set, and a slog handler that puts the trace ID on log lines.
 //
 // The work gauges and the database pool's metrics are read from the database
 // and the pool at each scrape. The work counters and histograms are derived
 // from work_events: Work.Follow reads the events committed since its last
 // pass and records them, so a metric counts only what was committed. The
 // package writes nothing to the database and changes no state; it does not
-// listen or decide who may scrape (cmd/factory serves its handler). Traces
-// and log correlation are not here yet (#13).
+// listen or decide who may scrape (cmd/factory serves its handler), and it
+// sets no OpenTelemetry globals: the tracer provider and propagator are
+// passed down. Which spans make up a work item's trace is internal/work's
+// and internal/worker's (docs/observability.md).
 package telemetry
 
 import (
@@ -30,7 +34,6 @@ import (
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/resource"
 )
 
 const (
@@ -48,15 +51,18 @@ const (
 	batch = 500
 )
 
-// Telemetry is the server's meter provider and the handler that serves it.
+// Telemetry is the server's meter provider, the handler that serves it, and
+// the tracing its HTTP spans go to.
 type Telemetry struct {
 	provider *sdkmetric.MeterProvider
 	scrape   http.Handler
+	tracing  Tracing
 }
 
 // New returns a meter provider whose metrics are served by Handler at
-// /metrics, as the service factory at version.
-func New(version string) (*Telemetry, error) {
+// /metrics, as the service factory at version. Handler's HTTP spans go to
+// tracing.
+func New(version string, tracing Tracing) (*Telemetry, error) {
 	registry := prometheus.NewRegistry()
 	exporter, err := otelprom.New(
 		otelprom.WithRegisterer(registry),
@@ -65,26 +71,29 @@ func New(version string) (*Telemetry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create the Prometheus exporter: %w", err)
 	}
-	res, err := resource.Merge(resource.Default(), resource.NewSchemaless(
-		attribute.String("service.name", "factory"), attribute.String("service.version", version),
-	))
+	res, err := serviceResource("factory", version)
 	if err != nil {
-		return nil, fmt.Errorf("describe the service: %w", err)
+		return nil, err
 	}
 	return &Telemetry{
 		provider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(exporter), sdkmetric.WithResource(res)),
 		scrape:   promhttp.HandlerFor(registry, promhttp.HandlerOpts{}),
+		tracing:  tracing,
 	}, nil
 }
 
 // Handler serves GET /metrics, with no credential, and sends every other
-// request to next, measured with the OpenTelemetry HTTP server metrics.
+// request to next, measured with the OpenTelemetry HTTP server metrics and
+// traced with a span named by its method that continues the caller's trace
+// context.
 func (t *Telemetry) Handler(next http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", t.scrape)
 	// A fixed server name keeps the Host header, which the client chooses,
 	// out of the labels.
-	mux.Handle("/", otelhttp.NewHandler(next, "factory", otelhttp.WithMeterProvider(t.provider), otelhttp.WithServerName("factory")))
+	mux.Handle("/", otelhttp.NewHandler(next, "factory", otelhttp.WithMeterProvider(t.provider), otelhttp.WithServerName("factory"),
+		otelhttp.WithTracerProvider(t.tracing.Provider), otelhttp.WithPropagators(t.tracing.Propagator),
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method })))
 	return mux
 }
 

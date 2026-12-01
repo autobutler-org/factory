@@ -27,7 +27,9 @@
 // when it registers, bound to its worker and sandbox key; the API decides
 // what a credential may reach. PutStepOutput and StepOutput keep and read
 // the output of a step's gate run, capped at MaxStepOutputBytes and kept for
-// StepOutputRetention.
+// StepOutputRetention. With WithTracer, each attempt at an item is one
+// trace: its context is stored on the planned or claimed event and handed
+// to workers in step claims (trace.go, docs/observability.md).
 package work
 
 import (
@@ -46,6 +48,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // The work states.
@@ -172,11 +175,13 @@ type Service struct {
 	// configs reads repositories' configs at plan time; nil plans with
 	// defaults.
 	configs *Configs
+	// tracer records each attempt's server spans (trace.go).
+	tracer trace.Tracer
 }
 
 // New returns a Service backed by pool with lease.DefaultPolicy.
 func New(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, policy: lease.DefaultPolicy()}
+	return &Service{pool: pool, policy: lease.DefaultPolicy(), tracer: noTracer()}
 }
 
 // WithPolicy returns a copy of s that leases work with p.

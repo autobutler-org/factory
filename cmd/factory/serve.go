@@ -39,7 +39,11 @@ in-cluster config.`,
 		env: `  FACTORY_API_TOKEN    bearer token required on /api/v1. When unset the API is
                        unauthenticated and --addr must be a loopback address.
                        With --launcher it cannot act as a worker: workers
-                       register with their pod's ServiceAccount token.`,
+                       register with their pod's ServiceAccount token.
+  OTEL_EXPORTER_OTLP_ENDPOINT
+                       when set, spans are exported there over OTLP/HTTP, with
+                       the other OTEL_EXPORTER_OTLP_* settings. Unset, nothing
+                       is exported (docs/observability.md).`,
 		fromEnv: true,
 		setup:   serveSetup,
 	}
@@ -103,7 +107,13 @@ func serveSetup(fs *flag.FlagSet) runner {
 			return 1
 		}
 
-		logger := slog.New(slog.NewJSONHandler(stderr, nil))
+		logger := slog.New(telemetry.LogHandler(slog.NewJSONHandler(stderr, nil)))
+		tracing, err := telemetry.NewTracing(ctx, "factory", version)
+		if err != nil {
+			fmt.Fprintf(stderr, "factory serve: %v. Fix the OTEL_EXPORTER_OTLP_* settings, or unset %s to trace nothing.\n", err, telemetry.EndpointEnv)
+			return 1
+		}
+		defer shutdownTracing(ctx, tracing, logger)
 		pool, err := db.Open(ctx, *databaseURL)
 		if err != nil {
 			fmt.Fprintf(stderr, "factory serve: %v\n", err)
@@ -125,7 +135,7 @@ func serveSetup(fs *flag.FlagSet) runner {
 		if app != nil {
 			mintToken = app.Mint
 		}
-		svc := work.New(pool).WithPolicy(policy)
+		svc := work.New(pool).WithPolicy(policy).WithTracer(tracing.Provider.Tracer(telemetry.TracerName))
 		codeHost := githubHost(mintToken, *githubAPI)
 		if codeHost != nil {
 			// With a GitHub App the server plans each item with its
@@ -149,7 +159,7 @@ func serveSetup(fs *flag.FlagSet) runner {
 			// The launcher's workers authenticate as their pods (#15).
 			apiConfig.IdentifyWorker = jobs.Identify
 		}
-		tel, err := telemetry.New(version)
+		tel, err := telemetry.New(version, tracing)
 		if err != nil {
 			fmt.Fprintf(stderr, "factory serve: %v\n", err)
 			return 1
@@ -220,6 +230,16 @@ func serveSetup(fs *flag.FlagSet) runner {
 		}
 		logger.Info("stopped")
 		return 0
+	}
+}
+
+// shutdownTracing sends the spans still buffered, giving up after
+// shutdownTimeout.
+func shutdownTracing(ctx context.Context, tracing telemetry.Tracing, logger *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	if err := tracing.Shutdown(ctx); err != nil {
+		logger.Warn("could not send the last spans", "err", err)
 	}
 }
 

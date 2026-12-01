@@ -80,4 +80,8 @@ Environment:
                        unauthenticated and --addr must be a loopback address.
                        With --launcher it cannot act as a worker: workers
                        register with their pod's ServiceAccount token.
+  OTEL_EXPORTER_OTLP_ENDPOINT
+                       when set, spans are exported there over OTLP/HTTP, with
+                       the other OTEL_EXPORTER_OTLP_* settings. Unset, nothing
+                       is exported (docs/observability.md).
 --- stderr

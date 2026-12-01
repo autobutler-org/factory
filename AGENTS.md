@@ -22,7 +22,7 @@ internal/api/       the HTTP API handlers and middleware (docs/api.md); no SQL, 
 internal/codehost/  the code host (GitHub): pull requests, checks, merge, App tokens; codehost.Fake and fakegh/ for tests and cmd/fakegh (#10)
 internal/sandbox/   starts, tracks, and destroys worker sandboxes (Kubernetes Jobs), execs into them (#9), reads their logs (#50), verifies their pods' tokens (#15)
 internal/doctor/    the checks `factory doctor` reports (server side, worker image, version); pass, fail or skip with a fix
-internal/telemetry/ OpenTelemetry metrics: the /metrics handler (Prometheus exporter), HTTP server metrics, the work gauges, and counters derived from work_events (docs/observability.md)
+internal/telemetry/ OpenTelemetry: the /metrics handler (Prometheus exporter), HTTP server metrics and spans, the work gauges, counters derived from work_events, OTLP tracing when OTEL_EXPORTER_OTLP_ENDPOINT is set, and the slog handler that adds trace_id (docs/observability.md)
 internal/apiclient/ the HTTP client of the factory API that the worker and the CLI share; errors as *apiclient.Error
 internal/worker/    the step executor `factory worker` runs: protocol client, heartbeat, and each step kind (#11)
 internal/harness/   drives agent CLIs (Claude Code, Grok) for a session; harness.Fake for tests

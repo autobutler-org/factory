@@ -13,6 +13,7 @@ import (
 
 	"github.com/autobutler-org/factory/internal/codehost"
 	"github.com/autobutler-org/factory/internal/harness"
+	"github.com/autobutler-org/factory/internal/telemetry"
 	"github.com/autobutler-org/factory/internal/worker"
 )
 
@@ -25,7 +26,11 @@ time, run each, and report the result. Exits 0 when the server has nothing
 left to hand out. On SIGTERM the step in hand is released, which counts no
 attempt.`,
 		env: `  FACTORY_API_TOKEN    bearer token when --token-file is not set: for a worker
-                       outside Kubernetes, against a server without --launcher`,
+                       outside Kubernetes, against a server without --launcher
+  OTEL_EXPORTER_OTLP_ENDPOINT
+                       when set, spans are exported there over OTLP/HTTP, with
+                       the other OTEL_EXPORTER_OTLP_* settings. Unset, nothing
+                       is exported (docs/observability.md).`,
 		fromEnv: true,
 		setup:   workerSetup,
 	}
@@ -90,9 +95,16 @@ func workerSetup(fs *flag.FlagSet) runner {
 			return 1
 		}
 
-		logger := slog.New(slog.NewJSONHandler(stderr, nil))
+		logger := slog.New(telemetry.LogHandler(slog.NewJSONHandler(stderr, nil)))
+		tracing, err := telemetry.NewTracing(ctx, "factory-worker", version)
+		if err != nil {
+			fmt.Fprintf(stderr, "factory worker: %v. Fix the OTEL_EXPORTER_OTLP_* settings, or unset %s to trace nothing.\n", err, telemetry.EndpointEnv)
+			return 1
+		}
+		defer shutdownTracing(ctx, tracing, logger)
 		err = worker.Run(ctx, worker.Config{
-			Client:     &worker.Client{URL: *url, Token: bearer(*tokenFile)},
+			Client:     &worker.Client{URL: *url, Token: bearer(*tokenFile), Propagator: tracing.Propagator},
+			Tracer:     tracing.Provider.Tracer(telemetry.TracerName),
 			Name:       *name,
 			Version:    version,
 			SandboxKey: *sandboxKey,

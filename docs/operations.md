@@ -472,7 +472,8 @@ kubectl -n factory exec factory-postgres-0 -- pg_dump -U factory -d factory --fo
   file contents the session printed. Logs are not kept after a worker Job is deleted.
 - `/metrics` needs no credential. It carries counts and durations only, no IDs or names, but with the default
   `service.type: LoadBalancer` anyone who reaches the Service can read it.
-- No traces, dashboards or alerts yet (#13).
+- No traces are exported: the chart does not set `OTEL_EXPORTER_OTLP_ENDPOINT` until a destination is chosen
+  ([observability.md](observability.md#traces)). No dashboards or alerts yet (#13).
 - The server pods' NetworkPolicy is off by default and untried on a live cluster
   ([Server NetworkPolicy](#server-networkpolicy)).
 - The in-cluster Postgres has no backups and one replica ([In-cluster Postgres](#in-cluster-postgres)).
