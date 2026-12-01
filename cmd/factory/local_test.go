@@ -12,6 +12,7 @@ import (
 
 	"github.com/autobutler-org/factory/internal/api"
 	"github.com/autobutler-org/factory/internal/db/dbtest"
+	"github.com/autobutler-org/factory/internal/sandbox"
 	"github.com/autobutler-org/factory/internal/work"
 )
 
@@ -156,5 +157,90 @@ func TestLocalCommandsAgainstTheAPI(t *testing.T) {
 	}
 	if out := runCmd(0, "work", "show", id); !strings.Contains(out, "released in_progress -> ready: later") {
 		t.Errorf("show = %q", out)
+	}
+}
+
+func TestExecCommand(t *testing.T) {
+	routes := map[string]reply{
+		"GET /api/v1/work/idle/exec":                      apiError(409, "no_sandbox", "work item idle is ready and no cluster worker holds a step of it now: no sandbox to exec into"),
+		"GET /api/v1/work/two/exec":                       apiError(422, "invalid_request", "invalid input: work item two has 2 sandboxes (worker-a, worker-b); choose one"),
+		"GET /api/v1/work/busy/exec?command=ls":           apiError(403, "insufficient_scope", "GET /api/v1/work/busy/exec needs the admin scope, which token:dev does not hold. Ask an admin for a token that does ('factory tokens create --scopes admin', or a role that includes it)"),
+		"GET /api/v1/work/off/exec?command=ls&command=-l": apiError(503, "sandboxes_not_configured", "the launcher is off, so this server runs no sandboxes; start factory serve with --launcher"),
+		"GET /api/v1/work/nope/exec":                      apiError(404, "not_found", "work item nope: not found"),
+	}
+	cases := map[string][]string{
+		"exec_no_sandbox":   {"work", "exec", "idle"},
+		"exec_two":          {"work", "exec", "two"},
+		"exec_not_admin":    {"work", "exec", "busy", "--", "ls"},
+		"exec_launcher_off": {"work", "exec", "off", "--", "ls", "-l"},
+		"exec_not_found":    {"work", "exec", "nope"},
+		"exec_no_id":        {"work", "exec", "--", "ls"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			fakeServer(t, routes)
+			golden(t, "local/"+name, transcript(t.Context(), args...))
+		})
+	}
+	t.Run("not_signed_in", func(t *testing.T) {
+		t.Setenv(apiTokenEnv, "")
+		fakeServer(t, map[string]reply{"GET /api/v1/work/idle/exec": apiError(401, "unauthorized", "send an API token")})
+		golden(t, "local/exec_not_signed_in", transcript(t.Context(), "work", "exec", "idle"))
+	})
+}
+
+// exitRuntime is the fake sandbox runtime, but "fail" exits 3.
+type exitRuntime struct{ *sandbox.Fake }
+
+type exitStatus int
+
+func (e exitStatus) Error() string   { return "command terminated with non-zero exit code" }
+func (e exitStatus) ExitStatus() int { return int(e) }
+
+func (r exitRuntime) Exec(ctx context.Context, name string, req sandbox.ExecRequest) error {
+	if req.Command[0] == "fail" {
+		return exitStatus(3)
+	}
+	return r.Fake.Exec(ctx, name, req)
+}
+
+// TestExecAgainstTheAPI runs a command in a fake sandbox through the real
+// API and its WebSocket.
+func TestExecAgainstTheAPI(t *testing.T) {
+	ctx := t.Context()
+	svc := work.New(dbtest.NewDB(t))
+	rt := sandbox.NewFake()
+	srv := httptest.NewServer(api.New(api.Config{Work: svc, Logger: slog.New(slog.DiscardHandler), Sandboxes: exitRuntime{rt}}))
+	t.Cleanup(srv.Close)
+	t.Setenv(serverEnv, srv.URL)
+	t.Setenv(apiTokenEnv, "")
+	res, err := svc.Upsert(ctx, work.NewItem{Title: "t", Repos: []string{"o/a"}}, work.Actor{Kind: work.ActorUser, ID: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := res.Item.ID
+	w, err := svc.RegisterWorker(ctx, work.WorkerInput{Name: "worker-abc", Kind: work.WorkerCluster})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := svc.ClaimStep(ctx, w.ID, ""); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	if _, err := rt.Ensure(ctx, "worker-abc", id+"/o/a", ""); err != nil {
+		t.Fatal(err)
+	}
+	rt.SetPhase("worker-abc", sandbox.PhaseRunning)
+
+	var stdout, stderr bytes.Buffer
+	if code := run(ctx, []string{"work", "exec", id, "--", "ls", "-la"}, &stdout, &stderr); code != 0 || stdout.String() != "worker-abc: ls -la\n" {
+		t.Fatalf("exec: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	if code := run(ctx, []string{"work", "exec", id, "--", "fail"}, &stdout, &stderr); code != 3 {
+		t.Fatalf("failing command: exit %d, want 3; stderr %q", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := run(ctx, []string{"work", "show", id}, &stdout, &stderr); code != 0 ||
+		strings.Count(stdout.String(), "exec_started") != 2 || strings.Count(stdout.String(), "exec_ended") != 2 {
+		t.Errorf("show = %q, want the sessions on the timeline", stdout.String())
 	}
 }

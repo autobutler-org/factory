@@ -25,6 +25,7 @@ Commands:
   work checkout    Print the setup to work a claimed item locally.
   work claim       Claim a ready work item for your own machine.
   work enqueue     Enqueue work by value, by tracker URL, or a batch from a JSONL file.
+  work exec        Open a shell, or run a command, in the sandbox working an item (admin).
   work list        List work items, highest priority first, then oldest.
   work logs        Print the log of the sandbox working an item.
   work move        Ask to move a work item to another state.

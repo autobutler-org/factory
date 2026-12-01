@@ -1,0 +1,5 @@
+$ factory work exec idle
+exit 1
+--- stdout
+--- stderr
+factory work exec: work item idle is ready and no cluster worker holds a step of it now: no sandbox to exec into. A sandbox exists only while a cluster worker runs a step of the item: run 'factory work show idle' to see its state, or 'factory work logs idle' for the last sandbox's log.

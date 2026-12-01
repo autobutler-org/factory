@@ -1,0 +1,5 @@
+$ factory work exec two
+exit 1
+--- stdout
+--- stderr
+factory work exec: invalid input: work item two has 2 sandboxes (worker-a, worker-b); choose one. Pass --sandbox with one of them.

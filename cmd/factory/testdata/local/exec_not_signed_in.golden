@@ -1,0 +1,5 @@
+$ factory work exec idle
+exit 1
+--- stdout
+--- stderr
+factory work exec: the server needs an API token: set FACTORY_API_TOKEN to one an admin created with 'factory tokens create', or to the token the server was started with.

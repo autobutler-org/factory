@@ -33,7 +33,8 @@
 // hashes of their IDs. ClaimLocal, ReleaseLocal and Steal are a person's
 // local claims (#12), held by the person's own local worker (LocalWorker)
 // and recorded as the person; Steal takes an in_progress item from whoever
-// works it.
+// works it. StartExec picks the sandbox an exec session goes into and, with
+// EndExec, records the session; the API runs it.
 // PutStepOutput and StepOutput keep and read
 // the output of a step's gate run, capped at MaxStepOutputBytes and kept for
 // StepOutputRetention. With WithTracer, each attempt at an item is one

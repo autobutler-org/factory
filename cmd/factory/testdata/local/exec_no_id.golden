@@ -1,0 +1,6 @@
+$ factory work exec -- ls
+exit 2
+--- stdout
+--- stderr
+factory work exec: missing <id>
+Run 'factory work exec --help' for usage.

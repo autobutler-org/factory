@@ -1,0 +1,5 @@
+$ factory work exec nope
+exit 1
+--- stdout
+--- stderr
+factory work exec: work item nope: not found. Run 'factory work list' to find an item's ID.
