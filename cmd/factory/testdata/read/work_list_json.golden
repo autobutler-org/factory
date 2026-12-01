@@ -30,7 +30,9 @@ exit 0
       "available_at": "2026-11-18T12:00:00Z",
       "requires": [
         "claude"
-      ]
+      ],
+      "kind": "",
+      "fixes_output_id": null
     },
     {
       "id": "0b8c1f9e-0000-4000-8000-000000000002",
@@ -57,7 +59,9 @@ exit 0
       "lease_expires_at": null,
       "stage_reported_at": null,
       "available_at": "2026-11-18T11:00:00Z",
-      "requires": []
+      "requires": [],
+      "kind": "",
+      "fixes_output_id": null
     }
   ],
   "next_cursor": ""

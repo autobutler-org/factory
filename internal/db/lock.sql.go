@@ -18,6 +18,17 @@ func (q *Queries) AdvisoryUnlock(ctx context.Context, key int64) error {
 	return err
 }
 
+const lockRepoDelivery = `-- name: LockRepoDelivery :exec
+SELECT pg_advisory_xact_lock(hashtext('delivery:' || $1::text))
+`
+
+// Serializes the transactions that record a repository's deployments and change failures, so attributing outputs
+// and resolving failures see each other's rows. Released at commit.
+func (q *Queries) LockRepoDelivery(ctx context.Context, repo string) error {
+	_, err := q.db.Exec(ctx, lockRepoDelivery, repo)
+	return err
+}
+
 const tryAdvisoryLock = `-- name: TryAdvisoryLock :one
 SELECT pg_try_advisory_lock($1::bigint)::boolean AS locked
 `

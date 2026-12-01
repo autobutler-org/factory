@@ -115,7 +115,9 @@ exit 0
     "available_at": "2026-11-18T12:00:00Z",
     "requires": [
       "claude"
-    ]
+    ],
+    "kind": "",
+    "fixes_output_id": null
   }
 }
 --- stderr

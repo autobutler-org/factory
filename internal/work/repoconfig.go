@@ -85,7 +85,8 @@ func (c Configs) read(ctx context.Context, repo string) (repoconfig.Config, conf
 	}
 	f, err := host.ReadFile(ctx, branch, repoconfig.Path)
 	if errors.Is(err, codehost.ErrFileNotFound) {
-		return repoconfig.Config{}, configRead{}, fmt.Errorf("%w: %s not found on %s; add it with at least gate = \"<command>\" (docs/config.md)", ErrBadRepoConfig, repoconfig.Path, branch)
+		return repoconfig.Config{}, configRead{}, fmt.Errorf("%w: %s not found on %s; add it with at least gate = \"<command>\" (docs/config.md): %w",
+			ErrBadRepoConfig, repoconfig.Path, branch, err)
 	}
 	if err != nil {
 		return repoconfig.Config{}, configRead{}, fmt.Errorf("%w: read %s: %w", ErrConfigUnavailable, repoconfig.Path, err)

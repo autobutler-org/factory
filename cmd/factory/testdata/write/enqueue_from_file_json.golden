@@ -31,7 +31,9 @@ exit 1
       "lease_expires_at": null,
       "stage_reported_at": null,
       "available_at": "2026-11-18T11:00:00Z",
-      "requires": []
+      "requires": [],
+      "kind": "",
+      "fixes_output_id": null
     },
     "created": true,
     "changed": true

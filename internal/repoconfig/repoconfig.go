@@ -45,12 +45,18 @@
 //	# "on" merges (or enqueues) the pull request once it is ready; "off"
 //	# leaves it for a person. Absent or empty means "on".
 //	merge = "on"
+//
+//	[delivery]
+//	# Optional. The deployment environments that count as production for
+//	# the delivery metrics (docs/dora.md). Absent means ["production"].
+//	production_environments = ["production"]
 package repoconfig
 
 import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -101,7 +107,14 @@ type Config struct {
 	// empty means the server's default. Parse checks only that it is one
 	// word; the server checks it against its allowlist.
 	Image string
+	// ProductionEnvironments are the deployment environments whose
+	// deployments count as production for the delivery metrics.
+	ProductionEnvironments []string
 }
+
+// DefaultProductionEnvironments are the production environments of a
+// repository whose config names none, or that has no config.
+func DefaultProductionEnvironments() []string { return []string{"production"} }
 
 // Plan is the part of c the planner reads.
 func (c Config) Plan() plan.RepoConfig {
@@ -120,6 +133,9 @@ type file struct {
 	Automate        struct {
 		Merge string `toml:"merge"`
 	} `toml:"automate"`
+	Delivery struct {
+		ProductionEnvironments []string `toml:"production_environments"`
+	} `toml:"delivery"`
 }
 
 // Parse validates config bytes. name, usually the path, is used in error
@@ -172,15 +188,24 @@ func Parse(name string, data []byte) (Config, error) {
 			return Config{}, fmt.Errorf("%w: %s: image = %q is empty or not one image reference; set a full reference such as image = \"ghcr.io/owner/name:tag\", or remove the key to use the default image", ErrInvalid, name, image)
 		}
 	}
+	production := DefaultProductionEnvironments()
+	if raw.Delivery.ProductionEnvironments != nil {
+		production = raw.Delivery.ProductionEnvironments
+		if len(production) == 0 || slices.ContainsFunc(production, func(e string) bool { return strings.TrimSpace(e) == "" }) {
+			return Config{}, fmt.Errorf("%w: %s: delivery.production_environments = %q must name at least one environment and no empty ones; "+
+				"remove the key to use [\"production\"]", ErrInvalid, name, production)
+		}
+	}
 	return Config{
-		Image:           image,
-		Gate:            raw.Gate,
-		GateTimeout:     gateTimeout,
-		SessionTimeout:  sessionTimeout,
-		ReviewRounds:    rounds,
-		RequireApproval: raw.RequireApproval,
-		Merge:           merge,
-		After:           raw.After,
+		ProductionEnvironments: production,
+		Image:                  image,
+		Gate:                   raw.Gate,
+		GateTimeout:            gateTimeout,
+		SessionTimeout:         sessionTimeout,
+		ReviewRounds:           rounds,
+		RequireApproval:        raw.RequireApproval,
+		Merge:                  merge,
+		After:                  raw.After,
 	}, nil
 }
 

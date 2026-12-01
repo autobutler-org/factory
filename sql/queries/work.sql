@@ -1,8 +1,9 @@
 -- name: InsertItem :one
 -- Conflicts on (source, external_id) or idempotency_key insert nothing.
-INSERT INTO work_items (source, external_id, external_url, title, body, repos, state, priority, idempotency_key, requires)
+INSERT INTO work_items (source, external_id, external_url, title, body, repos, state, priority, idempotency_key, requires,
+                        kind, fixes_output_id)
 VALUES (sqlc.narg(source), sqlc.narg(external_id), sqlc.narg(external_url), @title, @body, @repos::text[], @state, @priority,
-        sqlc.narg(idempotency_key), @requires::text[])
+        sqlc.narg(idempotency_key), @requires::text[], @kind, sqlc.narg(fixes_output_id))
 ON CONFLICT DO NOTHING
 RETURNING *;
 
@@ -91,22 +92,29 @@ JOIN work_items b ON b.id = d.blocked_by_id
 WHERE d.work_item_id = @work_item_id AND b.state NOT IN ('completed', 'wont_fix');
 
 -- name: UpsertPullRequest :one
--- The WHERE stops an upsert from taking over another item's output.
-INSERT INTO work_outputs (work_item_id, repo, kind, branch, url, sha, status)
-VALUES (@work_item_id, @repo, 'pull_request', @branch, @url, @sha, @status)
+-- The WHERE stops an upsert from taking over another item's output. first_commit_at defaults to when the output is
+-- first recorded and only moves earlier; merged_at is when it was first seen merged.
+INSERT INTO work_outputs (work_item_id, repo, kind, branch, url, sha, status, first_commit_at, merged_at)
+VALUES (@work_item_id, @repo, 'pull_request', @branch, @url, @sha, @status, coalesce(sqlc.narg(first_commit_at), now()),
+        CASE WHEN @status = 'merged' THEN now() END)
 ON CONFLICT (repo, kind, url) WHERE kind = 'pull_request'
 DO UPDATE SET branch = coalesce(nullif(EXCLUDED.branch, ''), work_outputs.branch),
               sha = coalesce(nullif(EXCLUDED.sha, ''), work_outputs.sha),
-              status = EXCLUDED.status, updated_at = now()
+              status = EXCLUDED.status,
+              first_commit_at = least(work_outputs.first_commit_at, coalesce(sqlc.narg(first_commit_at), work_outputs.first_commit_at)),
+              merged_at = CASE WHEN EXCLUDED.status = 'merged' THEN coalesce(work_outputs.merged_at, now()) END,
+              updated_at = now()
 WHERE work_outputs.work_item_id = EXCLUDED.work_item_id
 RETURNING *;
 
 -- name: UpsertCommit :one
-INSERT INTO work_outputs (work_item_id, repo, kind, branch, url, sha, status)
-VALUES (@work_item_id, @repo, 'commit', @branch, @url, @sha, 'merged')
+INSERT INTO work_outputs (work_item_id, repo, kind, branch, url, sha, status, first_commit_at, merged_at)
+VALUES (@work_item_id, @repo, 'commit', @branch, @url, @sha, 'merged', coalesce(sqlc.narg(first_commit_at), now()), now())
 ON CONFLICT (repo, sha) WHERE kind = 'commit'
 DO UPDATE SET branch = coalesce(nullif(EXCLUDED.branch, ''), work_outputs.branch),
-              url = coalesce(nullif(EXCLUDED.url, ''), work_outputs.url), updated_at = now()
+              url = coalesce(nullif(EXCLUDED.url, ''), work_outputs.url),
+              first_commit_at = least(work_outputs.first_commit_at, coalesce(sqlc.narg(first_commit_at), work_outputs.first_commit_at)),
+              updated_at = now()
 WHERE work_outputs.work_item_id = EXCLUDED.work_item_id
 RETURNING *;
 

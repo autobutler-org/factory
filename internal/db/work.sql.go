@@ -91,7 +91,7 @@ func (q *Queries) CountUnfinishedDependencies(ctx context.Context, workItemID st
 }
 
 const getItem = `-- name: GetItem :one
-SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires FROM work_items WHERE id = $1
+SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id FROM work_items WHERE id = $1
 `
 
 func (q *Queries) GetItem(ctx context.Context, id string) (WorkItem, error) {
@@ -121,12 +121,14 @@ func (q *Queries) GetItem(ctx context.Context, id string) (WorkItem, error) {
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }
 
 const getItemByIdempotencyKeyForUpdate = `-- name: GetItemByIdempotencyKeyForUpdate :one
-SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires FROM work_items WHERE idempotency_key = $1 FOR UPDATE
+SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id FROM work_items WHERE idempotency_key = $1 FOR UPDATE
 `
 
 func (q *Queries) GetItemByIdempotencyKeyForUpdate(ctx context.Context, idempotencyKey *string) (WorkItem, error) {
@@ -156,12 +158,14 @@ func (q *Queries) GetItemByIdempotencyKeyForUpdate(ctx context.Context, idempote
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }
 
 const getItemBySource = `-- name: GetItemBySource :one
-SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires FROM work_items WHERE source = $1 AND external_id = $2
+SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id FROM work_items WHERE source = $1 AND external_id = $2
 `
 
 type GetItemBySourceParams struct {
@@ -196,12 +200,14 @@ func (q *Queries) GetItemBySource(ctx context.Context, arg GetItemBySourceParams
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }
 
 const getItemBySourceForUpdate = `-- name: GetItemBySourceForUpdate :one
-SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires FROM work_items WHERE source = $1 AND external_id = $2 FOR UPDATE
+SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id FROM work_items WHERE source = $1 AND external_id = $2 FOR UPDATE
 `
 
 type GetItemBySourceForUpdateParams struct {
@@ -236,12 +242,14 @@ func (q *Queries) GetItemBySourceForUpdate(ctx context.Context, arg GetItemBySou
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }
 
 const getItemForUpdate = `-- name: GetItemForUpdate :one
-SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires FROM work_items WHERE id = $1 FOR UPDATE
+SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id FROM work_items WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetItemForUpdate(ctx context.Context, id string) (WorkItem, error) {
@@ -271,6 +279,8 @@ func (q *Queries) GetItemForUpdate(ctx context.Context, id string) (WorkItem, er
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }
@@ -317,11 +327,12 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (WorkE
 }
 
 const insertItem = `-- name: InsertItem :one
-INSERT INTO work_items (source, external_id, external_url, title, body, repos, state, priority, idempotency_key, requires)
+INSERT INTO work_items (source, external_id, external_url, title, body, repos, state, priority, idempotency_key, requires,
+                        kind, fixes_output_id)
 VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8,
-        $9, $10::text[])
+        $9, $10::text[], $11, $12)
 ON CONFLICT DO NOTHING
-RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires
+RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id
 `
 
 type InsertItemParams struct {
@@ -335,6 +346,8 @@ type InsertItemParams struct {
 	Priority       int32    `json:"priority"`
 	IdempotencyKey *string  `json:"idempotency_key"`
 	Requires       []string `json:"requires"`
+	Kind           string   `json:"kind"`
+	FixesOutputID  *int64   `json:"fixes_output_id"`
 }
 
 // Conflicts on (source, external_id) or idempotency_key insert nothing.
@@ -350,6 +363,8 @@ func (q *Queries) InsertItem(ctx context.Context, arg InsertItemParams) (WorkIte
 		arg.Priority,
 		arg.IdempotencyKey,
 		arg.Requires,
+		arg.Kind,
+		arg.FixesOutputID,
 	)
 	var i WorkItem
 	err := row.Scan(
@@ -376,6 +391,8 @@ func (q *Queries) InsertItem(ctx context.Context, arg InsertItemParams) (WorkIte
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }
@@ -439,7 +456,7 @@ func (q *Queries) ListEvents(ctx context.Context, workItemID string) ([]WorkEven
 }
 
 const listItems = `-- name: ListItems :many
-SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires FROM work_items
+SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id FROM work_items
 WHERE ($1::text IS NULL OR state = $1)
   AND ($2::text IS NULL OR source = $2)
   AND ($3::text IS NULL OR $3 = ANY (repos))
@@ -507,6 +524,8 @@ func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]WorkIte
 			&i.StageReportedAt,
 			&i.AvailableAt,
 			&i.Requires,
+			&i.Kind,
+			&i.FixesOutputID,
 		); err != nil {
 			return nil, err
 		}
@@ -519,7 +538,7 @@ func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]WorkIte
 }
 
 const listOutputs = `-- name: ListOutputs :many
-SELECT id, work_item_id, repo, kind, branch, url, sha, status, created_at, updated_at FROM work_outputs WHERE work_item_id = $1 ORDER BY id
+SELECT id, work_item_id, repo, kind, branch, url, sha, status, created_at, updated_at, first_commit_at, merged_at FROM work_outputs WHERE work_item_id = $1 ORDER BY id
 `
 
 func (q *Queries) ListOutputs(ctx context.Context, workItemID string) ([]WorkOutput, error) {
@@ -542,6 +561,8 @@ func (q *Queries) ListOutputs(ctx context.Context, workItemID string) ([]WorkOut
 			&i.Status,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.FirstCommitAt,
+			&i.MergedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -554,7 +575,7 @@ func (q *Queries) ListOutputs(ctx context.Context, workItemID string) ([]WorkOut
 }
 
 const oldestReadyItem = `-- name: OldestReadyItem :many
-SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires FROM work_items WHERE state = 'ready' ORDER BY state_changed_at, id LIMIT 1
+SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id FROM work_items WHERE state = 'ready' ORDER BY state_changed_at, id LIMIT 1
 `
 
 // The item that has waited in ready longest; none when nothing is ready.
@@ -591,6 +612,8 @@ func (q *Queries) OldestReadyItem(ctx context.Context) ([]WorkItem, error) {
 			&i.StageReportedAt,
 			&i.AvailableAt,
 			&i.Requires,
+			&i.Kind,
+			&i.FixesOutputID,
 		); err != nil {
 			return nil, err
 		}
@@ -609,7 +632,7 @@ SET title = coalesce($1, title),
     priority = coalesce($3, priority),
     updated_at = now()
 WHERE id = $4
-RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires
+RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id
 `
 
 type PatchItemParams struct {
@@ -651,12 +674,14 @@ func (q *Queries) PatchItem(ctx context.Context, arg PatchItemParams) (WorkItem,
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }
 
 const recentFailedItems = `-- name: RecentFailedItems :many
-SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires FROM work_items WHERE state = 'failed' ORDER BY state_changed_at DESC, id LIMIT $1
+SELECT id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id FROM work_items WHERE state = 'failed' ORDER BY state_changed_at DESC, id LIMIT $1
 `
 
 func (q *Queries) RecentFailedItems(ctx context.Context, maxRows int32) ([]WorkItem, error) {
@@ -692,6 +717,8 @@ func (q *Queries) RecentFailedItems(ctx context.Context, maxRows int32) ([]WorkI
 			&i.StageReportedAt,
 			&i.AvailableAt,
 			&i.Requires,
+			&i.Kind,
+			&i.FixesOutputID,
 		); err != nil {
 			return nil, err
 		}
@@ -721,7 +748,7 @@ func (q *Queries) RemoveDependency(ctx context.Context, arg RemoveDependencyPara
 }
 
 const setOutputsDone = `-- name: SetOutputsDone :one
-UPDATE work_items SET outputs_done = true, updated_at = now() WHERE id = $1 RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires
+UPDATE work_items SET outputs_done = true, updated_at = now() WHERE id = $1 RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id
 `
 
 func (q *Queries) SetOutputsDone(ctx context.Context, id string) (WorkItem, error) {
@@ -751,6 +778,8 @@ func (q *Queries) SetOutputsDone(ctx context.Context, id string) (WorkItem, erro
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }
@@ -759,7 +788,7 @@ const updateItemContent = `-- name: UpdateItemContent :one
 UPDATE work_items
 SET title = $1, body = $2, external_url = coalesce($3, external_url), updated_at = now()
 WHERE id = $4
-RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires
+RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id
 `
 
 type UpdateItemContentParams struct {
@@ -801,6 +830,8 @@ func (q *Queries) UpdateItemContent(ctx context.Context, arg UpdateItemContentPa
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }
@@ -814,7 +845,7 @@ SET state = $1, state_reason = $2, outputs_done = $3,
     lease_expires_at = CASE WHEN $1::text = 'in_progress' THEN lease_expires_at END,
     stage_reported_at = CASE WHEN $1::text = 'in_progress' THEN stage_reported_at END
 WHERE id = $4
-RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires
+RETURNING id, source, external_id, external_url, title, body, repos, state, stage, state_reason, priority, attempts, outputs_done, created_at, updated_at, state_changed_at, idempotency_key, claimed_by, claimed_at, lease_expires_at, stage_reported_at, available_at, requires, kind, fixes_output_id
 `
 
 type UpdateItemStateParams struct {
@@ -857,26 +888,31 @@ func (q *Queries) UpdateItemState(ctx context.Context, arg UpdateItemStateParams
 		&i.StageReportedAt,
 		&i.AvailableAt,
 		&i.Requires,
+		&i.Kind,
+		&i.FixesOutputID,
 	)
 	return i, err
 }
 
 const upsertCommit = `-- name: UpsertCommit :one
-INSERT INTO work_outputs (work_item_id, repo, kind, branch, url, sha, status)
-VALUES ($1, $2, 'commit', $3, $4, $5, 'merged')
+INSERT INTO work_outputs (work_item_id, repo, kind, branch, url, sha, status, first_commit_at, merged_at)
+VALUES ($1, $2, 'commit', $3, $4, $5, 'merged', coalesce($6, now()), now())
 ON CONFLICT (repo, sha) WHERE kind = 'commit'
 DO UPDATE SET branch = coalesce(nullif(EXCLUDED.branch, ''), work_outputs.branch),
-              url = coalesce(nullif(EXCLUDED.url, ''), work_outputs.url), updated_at = now()
+              url = coalesce(nullif(EXCLUDED.url, ''), work_outputs.url),
+              first_commit_at = least(work_outputs.first_commit_at, coalesce($6, work_outputs.first_commit_at)),
+              updated_at = now()
 WHERE work_outputs.work_item_id = EXCLUDED.work_item_id
-RETURNING id, work_item_id, repo, kind, branch, url, sha, status, created_at, updated_at
+RETURNING id, work_item_id, repo, kind, branch, url, sha, status, created_at, updated_at, first_commit_at, merged_at
 `
 
 type UpsertCommitParams struct {
-	WorkItemID string `json:"work_item_id"`
-	Repo       string `json:"repo"`
-	Branch     string `json:"branch"`
-	Url        string `json:"url"`
-	Sha        string `json:"sha"`
+	WorkItemID    string      `json:"work_item_id"`
+	Repo          string      `json:"repo"`
+	Branch        string      `json:"branch"`
+	Url           string      `json:"url"`
+	Sha           string      `json:"sha"`
+	FirstCommitAt interface{} `json:"first_commit_at"`
 }
 
 func (q *Queries) UpsertCommit(ctx context.Context, arg UpsertCommitParams) (WorkOutput, error) {
@@ -886,6 +922,7 @@ func (q *Queries) UpsertCommit(ctx context.Context, arg UpsertCommitParams) (Wor
 		arg.Branch,
 		arg.Url,
 		arg.Sha,
+		arg.FirstCommitAt,
 	)
 	var i WorkOutput
 	err := row.Scan(
@@ -899,31 +936,39 @@ func (q *Queries) UpsertCommit(ctx context.Context, arg UpsertCommitParams) (Wor
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FirstCommitAt,
+		&i.MergedAt,
 	)
 	return i, err
 }
 
 const upsertPullRequest = `-- name: UpsertPullRequest :one
-INSERT INTO work_outputs (work_item_id, repo, kind, branch, url, sha, status)
-VALUES ($1, $2, 'pull_request', $3, $4, $5, $6)
+INSERT INTO work_outputs (work_item_id, repo, kind, branch, url, sha, status, first_commit_at, merged_at)
+VALUES ($1, $2, 'pull_request', $3, $4, $5, $6, coalesce($7, now()),
+        CASE WHEN $6 = 'merged' THEN now() END)
 ON CONFLICT (repo, kind, url) WHERE kind = 'pull_request'
 DO UPDATE SET branch = coalesce(nullif(EXCLUDED.branch, ''), work_outputs.branch),
               sha = coalesce(nullif(EXCLUDED.sha, ''), work_outputs.sha),
-              status = EXCLUDED.status, updated_at = now()
+              status = EXCLUDED.status,
+              first_commit_at = least(work_outputs.first_commit_at, coalesce($7, work_outputs.first_commit_at)),
+              merged_at = CASE WHEN EXCLUDED.status = 'merged' THEN coalesce(work_outputs.merged_at, now()) END,
+              updated_at = now()
 WHERE work_outputs.work_item_id = EXCLUDED.work_item_id
-RETURNING id, work_item_id, repo, kind, branch, url, sha, status, created_at, updated_at
+RETURNING id, work_item_id, repo, kind, branch, url, sha, status, created_at, updated_at, first_commit_at, merged_at
 `
 
 type UpsertPullRequestParams struct {
-	WorkItemID string `json:"work_item_id"`
-	Repo       string `json:"repo"`
-	Branch     string `json:"branch"`
-	Url        string `json:"url"`
-	Sha        string `json:"sha"`
-	Status     string `json:"status"`
+	WorkItemID    string      `json:"work_item_id"`
+	Repo          string      `json:"repo"`
+	Branch        string      `json:"branch"`
+	Url           string      `json:"url"`
+	Sha           string      `json:"sha"`
+	Status        string      `json:"status"`
+	FirstCommitAt interface{} `json:"first_commit_at"`
 }
 
-// The WHERE stops an upsert from taking over another item's output.
+// The WHERE stops an upsert from taking over another item's output. first_commit_at defaults to when the output is
+// first recorded and only moves earlier; merged_at is when it was first seen merged.
 func (q *Queries) UpsertPullRequest(ctx context.Context, arg UpsertPullRequestParams) (WorkOutput, error) {
 	row := q.db.QueryRow(ctx, upsertPullRequest,
 		arg.WorkItemID,
@@ -932,6 +977,7 @@ func (q *Queries) UpsertPullRequest(ctx context.Context, arg UpsertPullRequestPa
 		arg.Url,
 		arg.Sha,
 		arg.Status,
+		arg.FirstCommitAt,
 	)
 	var i WorkOutput
 	err := row.Scan(
@@ -945,6 +991,8 @@ func (q *Queries) UpsertPullRequest(ctx context.Context, arg UpsertPullRequestPa
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FirstCommitAt,
+		&i.MergedAt,
 	)
 	return i, err
 }

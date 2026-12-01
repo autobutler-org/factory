@@ -506,11 +506,14 @@ and so an adapter or operator can record that a pull request merged or closed.
 With `worker_id` the caller must be the live claimant. Without it the call is an operator or adapter update and
 is allowed in any state. `kind` is `pull_request` (needs `url` and `status`: `open`, `merged` or `closed`) or
 `commit` (needs `sha`; always `merged`). Recording the same pull request (`repo`, `url`) or commit (`repo`, `sha`)
-again updates it. `200` with the output:
+again updates it. An optional `first_commit_at` (RFC 3339) says when the output's first commit was made, which starts
+its lead time ([dora.md](../dora.md)); without it, the time the output is first recorded stands in, and a later,
+earlier `first_commit_at` replaces it. `200` with the output, with `merged_at` set from when it was first seen merged:
 
 ```json
 {"id": 12, "work_item_id": "b2e9...", "repo": "autobutler-org/quark", "kind": "commit", "branch": "main",
- "url": "", "sha": "9fceb02", "status": "merged", "created_at": "...", "updated_at": "..."}
+ "url": "", "sha": "9fceb02", "status": "merged", "created_at": "...", "updated_at": "...",
+ "first_commit_at": "...", "merged_at": "..."}
 ```
 
 The outputs decide how an item ends; see [work.md](work.md#outputs-and-completion).
