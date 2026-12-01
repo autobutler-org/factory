@@ -60,6 +60,10 @@ spec:
               value: {{ required "oidc.roles is required with oidc.issuer" .roles | quote }}
             - name: FACTORY_PUBLIC_URL
               value: {{ required "oidc.publicUrl is required with oidc.issuer" .publicUrl | quote }}
+            {{- with .cliClientId }}
+            - name: FACTORY_OIDC_CLI_CLIENT_ID
+              value: {{ . | quote }}
+            {{- end }}
             - name: FACTORY_OIDC_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:

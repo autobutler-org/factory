@@ -26,7 +26,8 @@ Run the server against a migrated database with `factory migrate up` then `facto
 routes. The server serves the web UI on every other path: a board of work by state, each item with its step graph
 and timeline, and the workers. From it a person creates a work item and moves one to any state the server allows,
 with a reason. People sign in with the OIDC provider when one is configured, or enter an API token once per tab; it refreshes every 5 seconds until
-**Pause updates** in the header stops it. Trackers reach it through input adapters:
+**Pause updates** in the header stops it. From a terminal, `factory login` signs in with the same provider
+([docs/cli.md](docs/cli.md#signing-in)). Trackers reach it through input adapters:
 [docs/adapters.md](docs/adapters.md) covers the GitHub webhook. [docs/operations.md](docs/operations.md) covers the container images and installing the Helm chart in
 `deploy/chart`, which each release also publishes to `oci://ghcr.io/autobutler-org/charts/factory`. Metrics are at
 `/metrics`, and traces are exported over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set;

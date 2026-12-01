@@ -8,7 +8,8 @@ wins over the environment.
 
 | Flag | Environment | Default | Meaning |
 | --- | --- | --- | --- |
-| `--addr` | `FACTORY_ADDR` | `127.0.0.1:8080` | Address the HTTP API listens on. |
+| `--addr` | `FACTORY_ADDR` | `127.0.0.1:8080` with authentication off, `:8080` with it on | Address the HTTP API listens on. |
+| `--allow-unauthenticated` | `FACTORY_ALLOW_UNAUTHENTICATED` | `false` | Serve on a non-loopback `--addr` with authentication off. Anyone who reaches the server is admin; it logs a warning at startup. |
 | `--database-url` | `FACTORY_DATABASE_URL` | none, required | Postgres URL, for example `postgres://factory:factory@127.0.0.1:5432/factory?sslmode=disable`. |
 | `--lease` | `FACTORY_LEASE` | `5m` | How long a claim lasts without a heartbeat. A worker silent this long is marked gone. |
 | `--stuck-after` | `FACTORY_STUCK_AFTER` | `3h` | A claim with no stage report for this long is revoked and counted as an attempt. |
@@ -26,6 +27,7 @@ wins over the environment.
 | `--oidc-client-id` | `FACTORY_OIDC_CLIENT_ID` | none, required with `--oidc-issuer` | The factory's client ID at the issuer. |
 | none | `FACTORY_OIDC_CLIENT_SECRET` | none, required with `--oidc-issuer` | The client secret. Environment only, so it does not show up in process listings. |
 | `--oidc-roles` | `FACTORY_OIDC_ROLES` | none, required with `--oidc-issuer` | Comma-separated `group=role` pairs, such as `factory-admins=admin,factory-devs=operator`, mapping a group in the ID token's `groups` claim to `viewer`, `operator` or `admin`. |
+| `--oidc-cli-client-id` | `FACTORY_OIDC_CLI_CLIENT_ID` | unset | The public client `factory login` signs in with by the device flow ([CLI sign-in](api.md#cli-sign-in)). Needs `--oidc-issuer`; unset leaves CLI sign-in off. |
 | `--public-url` | `FACTORY_PUBLIC_URL` | none, required with `--oidc-issuer` | The URL people reach the factory at, such as `https://factory.example.com`. The redirect URI is it plus `/auth/callback`. |
 | `--launcher` | `FACTORY_LAUNCHER` | `false` | Run the launcher: start worker sandboxes as Kubernetes Jobs and run server-side steps (`merge`). Needs in-cluster config. |
 | `--launcher-namespace` | `FACTORY_LAUNCHER_NAMESPACE` | `factory-workers` | Namespace the worker Jobs run in. |
@@ -44,10 +46,11 @@ wins over the environment.
 | `--launcher-model-key-secret` | `FACTORY_LAUNCHER_MODEL_KEY_SECRET` | `factory-model-api-key` | Secret in the worker namespace whose key `api-key` workers get as `ANTHROPIC_API_KEY`. |
 | `--launcher-runtime-class` | `FACTORY_LAUNCHER_RUNTIME_CLASS` | unset | RuntimeClass of worker pods, such as `gvisor`. |
 
-When `FACTORY_API_TOKEN` is unset, a request without an API token acts as the local admin. The server then refuses
-any `--addr` that is not a loopback address, and logs a warning at startup that it is bound to loopback only. With it
-set, the shared token creates API tokens with roles and scopes (`factory tokens create`) for people and scripts;
-with `--oidc-issuer`, people sign in instead ([Sign-in](#sign-in)). Workers the
+Authentication is on when `FACTORY_API_TOKEN` or `--oidc-issuer` is set. With it on, `--addr` defaults to `:8080`,
+every interface. With it off, a request without an API token acts as the local admin: `--addr` defaults to
+`127.0.0.1:8080`, the server refuses any `--addr` that is not a loopback address unless `--allow-unauthenticated` is
+given, and it logs a warning at startup either way. The shared token creates API tokens with roles and scopes
+(`factory tokens create`) for people and scripts; with `--oidc-issuer`, people sign in instead ([Sign-in](#sign-in)). Workers the
 launcher starts already authenticate as their pods, verified with a TokenReview, which needs the server's
 ServiceAccount bound to the ClusterRole `system:auth-delegator` (the chart does it). `--launcher-api-token-secret` is
 gone: workers get no shared token. Every credential is listed in
@@ -62,6 +65,11 @@ when it cannot, naming `--oidc-issuer`. Nothing is specific to one provider: any
 flow with PKCE, and a `groups` claim in its ID tokens works. Sign-in cookies are `Secure`, so browsers send them only
 over HTTPS (and to `localhost`): put TLS in front of the server before turning sign-in on. Without `--oidc-issuer`
 nothing about authentication changes; API tokens and the shared token work either way.
+
+`--oidc-cli-client-id` also lets people sign in from a terminal with `factory login`. It names a second client at
+the issuer: a public one (no secret) that allows the OAuth device authorization grant, and ideally refresh tokens
+(`offline_access`), with the same `groups` claim. The server tells the CLI the issuer and this client at
+`GET /auth/cli` and accepts the ID tokens issued to it as bearer tokens ([api.md](api.md#cli-sign-in)).
 
 Without a GitHub App, `POST /api/v1/work/{id}/codehost-token` answers `503 codehost_not_configured`. The token flow
 is in [architecture/codehost.md](architecture/codehost.md#tokens).

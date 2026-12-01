@@ -1,0 +1,7 @@
+$ factory login
+exit 1
+--- stdout
+--- stderr
+To sign in, open $ISSUER/activate in a browser and enter the code ABCD-EFGH.
+Waiting for you to approve it (the code expires at $TIME UTC)...
+factory login: the identity provider signed you in, but the factory server did not accept it: you signed in, but you are in no group that has a factory role. Ask an admin to add you to one, then run 'factory login' again. Nothing was stored.

@@ -18,7 +18,7 @@ func workersListCommand() command {
 		setup: func(fs *flag.FlagSet) runner {
 			cf := addClientFlags(fs)
 			return func(ctx context.Context, _ []string, s streams) int {
-				c, code := cf.connect(s, "workers list")
+				c, code := cf.connect(ctx, s, "workers list")
 				if c == nil {
 					return code
 				}
@@ -66,7 +66,7 @@ that has waited in ready longest, and the latest failures.`,
 		setup: func(fs *flag.FlagSet) runner {
 			cf := addClientFlags(fs)
 			return func(ctx context.Context, _ []string, s streams) int {
-				c, code := cf.connect(s, "status")
+				c, code := cf.connect(ctx, s, "status")
 				if c == nil {
 					return code
 				}

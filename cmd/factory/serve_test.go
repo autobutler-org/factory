@@ -35,7 +35,9 @@ func TestServeRefusesBeforeListening(t *testing.T) {
 		{name: "extra argument", args: []string{"now"}, wantCode: 2, wantStderr: "unexpected argument"},
 		{name: "bad addr", args: []string{"--addr", "nope"}, wantCode: 2, wantStderr: "--addr"},
 		{name: "public bind without a token", args: []string{"--addr", "0.0.0.0:8080"}, wantCode: 2, wantStderr: "Set FACTORY_API_TOKEN"},
-		{name: "all interfaces without a token", args: []string{"--addr", ":8080"}, wantCode: 2, wantStderr: "Set FACTORY_API_TOKEN"},
+		{name: "all interfaces without a token", args: []string{"--addr", ":8080"}, wantCode: 2, wantStderr: "--allow-unauthenticated"},
+		{name: "public bind allowed without authentication", args: []string{"--addr", ":8080", "--allow-unauthenticated"}, wantCode: 1, wantStderr: db.ErrNoDatabaseURL.Error()},
+		{name: "CLI client without an issuer", args: []string{"--oidc-cli-client-id", "factory-cli"}, wantCode: 2, wantStderr: "--oidc-issuer"},
 		{name: "zero attempts", args: []string{"--max-attempts", "0"}, wantCode: 2, wantStderr: "max-attempts"},
 		{name: "bad duration", args: []string{"--lease", "soon"}, wantCode: 2, wantStderr: "lease"},
 		{name: "no database", args: nil, wantCode: 1, wantStderr: db.ErrNoDatabaseURL.Error()},
@@ -123,6 +125,41 @@ func TestServeShutsDownGracefully(t *testing.T) {
 	for _, want := range []string{"loopback only", "stopped"} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("log %q does not mention %q", stderr.String(), want)
+		}
+	}
+}
+
+// TestServeWarnsWhenUnauthenticatedOnAPublicAddress: with
+// --allow-unauthenticated a public bind starts, and says at startup that
+// anyone who reaches it is admin.
+func TestServeWarnsWhenUnauthenticatedOnAPublicAddress(t *testing.T) {
+	t.Setenv("FACTORY_API_TOKEN", "")
+	databaseURL := dbtest.URL(t)
+	if err := db.Up(databaseURL); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	code := run(ctx, []string{"serve", "--addr", "0.0.0.0:0", "--allow-unauthenticated", "--database-url", databaseURL}, &stdout, &stderr)
+	if code != 0 || !strings.Contains(stderr.String(), `"level":"WARN","msg":"serving without authentication`) {
+		t.Errorf("exit %d, log %q; want a startup warning", code, stderr.String())
+	}
+}
+
+func TestListenAddress(t *testing.T) {
+	for _, tt := range []struct {
+		addr   string
+		authOn bool
+		want   string
+	}{
+		{"", false, "127.0.0.1:8080"},
+		{"", true, ":8080"},
+		{"10.0.0.1:9000", false, "10.0.0.1:9000"},
+		{"127.0.0.1:9000", true, "127.0.0.1:9000"},
+	} {
+		if got := listenAddress(tt.addr, tt.authOn); got != tt.want {
+			t.Errorf("listenAddress(%q, %v) = %q, want %q", tt.addr, tt.authOn, got, tt.want)
 		}
 	}
 }

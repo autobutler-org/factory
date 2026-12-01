@@ -16,15 +16,16 @@ import (
 const oidcSecretEnv = "FACTORY_OIDC_CLIENT_SECRET"
 
 type signInFlags struct {
-	issuer, clientID, roles, publicURL *string
+	issuer, clientID, roles, publicURL, cliClientID *string
 }
 
 func addSignInFlags(fs *flag.FlagSet) signInFlags {
 	return signInFlags{
-		issuer:    fs.String("oidc-issuer", "", "OIDC issuer `URL` people sign in with; sign-in is off when unset. Needs --oidc-client-id, --oidc-roles, --public-url and "+oidcSecretEnv),
-		clientID:  fs.String("oidc-client-id", "", "the factory's OIDC client `ID` at the issuer"),
-		roles:     fs.String("oidc-roles", "", "comma-separated `group=role` pairs mapping a group in the ID token's groups claim to viewer, operator or admin, such as factory-admins=admin"),
-		publicURL: fs.String("public-url", "", "the `URL` people reach the factory at, such as https://factory.example.com; the OIDC redirect URI is it plus /auth/callback"),
+		issuer:      fs.String("oidc-issuer", "", "OIDC issuer `URL` people sign in with; sign-in is off when unset. Needs --oidc-client-id, --oidc-roles, --public-url and "+oidcSecretEnv),
+		clientID:    fs.String("oidc-client-id", "", "the factory's OIDC client `ID` at the issuer"),
+		roles:       fs.String("oidc-roles", "", "comma-separated `group=role` pairs mapping a group in the ID token's groups claim to viewer, operator or admin, such as factory-admins=admin"),
+		cliClientID: fs.String("oidc-cli-client-id", "", "the public OIDC client `ID` 'factory login' signs in with by the device flow; CLI sign-in is off when unset"),
+		publicURL:   fs.String("public-url", "", "the `URL` people reach the factory at, such as https://factory.example.com; the OIDC redirect URI is it plus /auth/callback"),
 	}
 }
 
@@ -33,8 +34,8 @@ func addSignInFlags(fs *flag.FlagSet) signInFlags {
 func (f signInFlags) config() (cfg signin.Config, ok bool, err error) {
 	secret := os.Getenv(oidcSecretEnv)
 	if *f.issuer == "" {
-		if *f.clientID != "" || *f.roles != "" || secret != "" {
-			return cfg, false, errors.New("--oidc-client-id, --oidc-roles and " + oidcSecretEnv + " need --oidc-issuer; set it, or unset them to leave sign-in off")
+		if *f.clientID != "" || *f.roles != "" || *f.cliClientID != "" || secret != "" {
+			return cfg, false, errors.New("--oidc-client-id, --oidc-cli-client-id, --oidc-roles and " + oidcSecretEnv + " need --oidc-issuer; set it, or unset them to leave sign-in off")
 		}
 		return cfg, false, nil
 	}
@@ -59,6 +60,6 @@ func (f signInFlags) config() (cfg signin.Config, ok bool, err error) {
 	}
 	return signin.Config{
 		Issuer: *f.issuer, ClientID: *f.clientID, ClientSecret: secret,
-		RedirectURL: strings.TrimSuffix(*f.publicURL, "/") + "/auth/callback", Roles: roles,
+		RedirectURL: strings.TrimSuffix(*f.publicURL, "/") + "/auth/callback", Roles: roles, CLIClientID: *f.cliClientID,
 	}, true, nil
 }

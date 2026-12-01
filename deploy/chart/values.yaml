@@ -72,6 +72,8 @@ oidc:
   publicUrl: ""
   # An existing Secret in the release namespace with the key `client-secret`.
   clientSecretName: ""
+  # Optional: a public client that allows the device flow, for `factory login`. Empty leaves CLI sign-in off.
+  cliClientId: ""
 
 # GitHub App that mints workers' repository tokens. Leave appId empty to run without one.
 # The private key Secret must have the key `private-key.pem`; it is mounted read-only into the server.

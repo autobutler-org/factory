@@ -3,9 +3,13 @@ package main
 import (
 	"bytes"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/autobutler-org/factory/internal/signin"
 )
 
 const (
@@ -44,7 +48,43 @@ func TestDoctor(t *testing.T) {
 		})
 	}
 	t.Run("unreachable", func(t *testing.T) {
+		noStoredLogin(t)
 		golden(t, "doctor/unreachable", transcript(t.Context(), "doctor", "--server", "http://127.0.0.1:1"))
+	})
+}
+
+// TestDoctorStoredSignIn checks the sign-in 'factory login' stored: none
+// where the server wants one, expired, and valid.
+func TestDoctorStoredSignIn(t *testing.T) {
+	t.Setenv(apiTokenEnv, "")
+	wantsSignIn := reply{401, `{"error":{"code":"unauthorized","message":"sign in at /auth/login","sign_in_url":"/auth/login"}}`}
+	store := func(t *testing.T, expiry time.Time) {
+		t.Helper()
+		path, err := signin.LoginPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		l := signin.Login{Server: os.Getenv(serverEnv), Name: "alice@example.com", IDToken: "id-token", Expiry: expiry}
+		if err := signin.SaveLogin(path, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("missing", func(t *testing.T) {
+		fakeServer(t, map[string]reply{"GET /healthz": ok(healthy), "GET /api/v1/admin/doctor": wantsSignIn})
+		golden(t, "doctor/signin_missing", transcript(t.Context(), "doctor"))
+	})
+	t.Run("expired", func(t *testing.T) {
+		fakeServer(t, map[string]reply{"GET /healthz": ok(healthy)})
+		store(t, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
+		golden(t, "doctor/signin_expired", transcript(t.Context(), "doctor"))
+	})
+	t.Run("valid", func(t *testing.T) {
+		fakeServer(t, map[string]reply{
+			"GET /healthz": ok(healthy), "GET /api/v1/admin/doctor": ok(passing),
+			"GET /api/v1/me": ok(`{"name":"alice@example.com","scopes":["work:enqueue","work:read","work:write"],"via":"sign-in"}`),
+		})
+		store(t, time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC))
+		golden(t, "doctor/signin_valid", transcript(t.Context(), "doctor"))
 	})
 }
 

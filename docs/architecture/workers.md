@@ -430,8 +430,8 @@ Heartbeats do not, because they would bury the history; they only move `workers.
 ## HTTP contract
 
 All paths are under `factory serve`'s address. When the server has `FACTORY_API_TOKEN` set, every request needs
-`Authorization: Bearer <token>`, the shared token or an API token with `work:write`; a server without a shared token
-listens on loopback only. With the launcher on, a cluster
+`Authorization: Bearer <token>`, the shared token or an API token with `work:write`; a server with no authentication
+(no shared token, no sign-in) listens on loopback only unless started with `--allow-unauthenticated`. With the launcher on, a cluster
 worker's bearer token is its pod's ServiceAccount token to register and its credential after
 ([workload identity](#workload-identity)). Request and response bodies
 are JSON. Unknown request fields are refused with `400 malformed_request`. Every response has an `X-Request-ID`.

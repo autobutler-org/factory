@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/autobutler-org/factory/internal/apiclient"
 	"github.com/autobutler-org/factory/internal/doctor"
+	"github.com/autobutler-org/factory/internal/signin"
 )
 
 // notChecked are the doctor checks #16 names whose feature has not landed.
@@ -21,7 +23,6 @@ import (
 func notChecked() []string {
 	return []string{
 		"each configured adapter has its secret (adapters: #7, #8)",
-		"the stored sign-in is valid and its role (sign-in: #15)",
 		"the telemetry exporter is delivering (telemetry: #13)",
 	}
 }
@@ -30,8 +31,8 @@ func doctorCommand() command {
 	return command{
 		name:    "doctor",
 		summary: "Check the setup and say how to fix what is wrong.",
-		about: `Check that the server is reachable, its version is compatible, the token is
-accepted, and the server's own checks: its database is reachable and migrated,
+		about: `Check that the server is reachable, the stored sign-in is current, its
+version is compatible, the token is accepted, and the server's own checks: its database is reachable and migrated,
 the code host credential works, the sandbox runtime answers, and a cluster
 worker is active. With --worker, check this machine as a worker image instead:
 git, the agent CLIs and their logins, and the workspace directory.
@@ -49,7 +50,7 @@ with a factory command that fixes it offers to run it.`,
 				if *asWorker {
 					return workerDoctor(ctx, s, *cf.output, *workDir, *harnesses)
 				}
-				c, code := cf.connect(s, "doctor")
+				c, code := cf.connect(ctx, s, "doctor")
 				if c == nil {
 					return code
 				}
@@ -62,12 +63,22 @@ with a factory command that fixes it offers to run it.`,
 // serverDoctor runs the client's checks and fetches the server's.
 func serverDoctor(ctx context.Context, c *client) []doctor.Result {
 	reach := doctor.Result{Name: "server reachable", Status: doctor.Pass, Detail: c.URL}
-	if _, err := c.Call(ctx, http.MethodGet, "/healthz", nil, nil, nil); err != nil {
+	login := signInCheck(ctx, c)
+	// /healthz takes no credential, so a bad one does not hide the answer.
+	if _, err := (&apiclient.Client{URL: c.URL}).Call(ctx, http.MethodGet, "/healthz", nil, nil, nil); err != nil {
 		reach.Status, reach.Detail = doctor.Fail, c.explain(err, "Check that --server or FACTORY_SERVER is the factory server's URL.")
 		reach.Fix = "start the server, or point --server or FACTORY_SERVER at it"
 		skipped := "not checked: the server is unreachable"
 		return []doctor.Result{
-			reach,
+			reach, login,
+			{Name: "token accepted", Status: doctor.Skip, Detail: skipped},
+			{Name: "server checks", Status: doctor.Skip, Detail: skipped},
+		}
+	}
+	if login.Status == doctor.Fail {
+		skipped := "not checked: the stored sign-in is not usable"
+		return []doctor.Result{
+			reach, login,
 			{Name: "token accepted", Status: doctor.Skip, Detail: skipped},
 			{Name: "server checks", Status: doctor.Skip, Detail: skipped},
 		}
@@ -78,7 +89,12 @@ func serverDoctor(ctx context.Context, c *client) []doctor.Result {
 	}
 	_, err := c.Call(ctx, http.MethodGet, "/api/v1/admin/doctor", nil, nil, &answer)
 	token := doctor.Result{Name: "token accepted", Status: doctor.Pass}
-	if os.Getenv(apiTokenEnv) == "" {
+	switch {
+	case c.envToken != "":
+		token.Detail = "FACTORY_API_TOKEN"
+	case c.signedIn:
+		token.Detail = "the stored sign-in"
+	default:
 		token.Detail = "the server asks for no token: it is unauthenticated, on loopback"
 	}
 	var apiErr *apiclient.Error
@@ -86,19 +102,60 @@ func serverDoctor(ctx context.Context, c *client) []doctor.Result {
 	case errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized:
 		token.Status, token.Detail = doctor.Fail, c.explain(err, "")
 		token.Fix = "set FACTORY_API_TOKEN to an API token ('factory tokens create') or the token the server was started with"
-		return []doctor.Result{reach, token, {Name: "server checks", Status: doctor.Skip, Detail: "not checked: the token was refused"}}
+		if apiErr.SignInURL != "" && c.envToken == "" {
+			token.Fix = "sign in with 'factory login', or " + token.Fix
+			if login.Status == doctor.Skip {
+				login.Status, login.Fix, login.Command = doctor.Fail, "run 'factory login'", "factory login --server "+c.URL
+			}
+		}
+		return []doctor.Result{reach, login, token, {Name: "server checks", Status: doctor.Skip, Detail: "not checked: the token was refused"}}
 	case errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound:
-		return []doctor.Result{reach, token, {
+		return []doctor.Result{reach, login, token, {
 			Name: "server checks", Status: doctor.Fail, Detail: "the server has no doctor endpoint: it is older than this factory (" + version + ")",
 			Fix: "upgrade the server to this factory's version",
 		}}
 	case err != nil:
-		return []doctor.Result{reach, token, {
+		return []doctor.Result{reach, login, token, {
 			Name: "server checks", Status: doctor.Fail, Detail: c.explain(err, ""),
 			Fix: "read the server's log for the request, then run factory doctor again",
 		}}
 	}
-	return append([]doctor.Result{reach, token, doctor.Version(version, answer.Version)}, answer.Checks...)
+	if login.Status == doctor.Pass {
+		var me struct {
+			Scopes []string `json:"scopes"`
+		}
+		if _, err := c.Call(ctx, http.MethodGet, "/api/v1/me", nil, nil, &me); err == nil {
+			login.Detail += ", scopes " + strings.Join(me.Scopes, ", ")
+		}
+	}
+	return append([]doctor.Result{reach, login, token, doctor.Version(version, answer.Version)}, answer.Checks...)
+}
+
+// signInCheck reports the sign-in 'factory login' stored for c's server:
+// not used, missing, expired, or valid until when. A missing one is a skip
+// here; serverDoctor fails it when the server asks for a sign-in.
+func signInCheck(ctx context.Context, c *client) doctor.Result {
+	r := doctor.Result{Name: "stored sign-in"}
+	if c.envToken != "" {
+		r.Status, r.Detail = doctor.Skip, "not used: FACTORY_API_TOKEN is set, and commands send it instead"
+		return r
+	}
+	l, ok, err := storedLogin(ctx, c.URL)
+	switch {
+	case err != nil && errors.Is(err, signin.ErrLoginExpired):
+		r.Status, r.Detail = doctor.Fail, err.Error()
+		r.Fix, r.Command = "run 'factory login' to sign in again", "factory login --server "+c.URL
+	case err != nil:
+		r.Status, r.Detail, r.Fix = doctor.Fail, err.Error(), "fix the stored sign-in as the error says, or delete it and run 'factory login'"
+	case !ok:
+		r.Status, r.Detail = doctor.Skip, "none for "+c.URL
+	default:
+		r.Status, r.Detail = doctor.Pass, l.Name+", valid until "+when(l.Expiry)+" UTC"
+		if l.RefreshToken != "" {
+			r.Detail += " and refreshed on its own"
+		}
+	}
+	return r
 }
 
 // workerDoctor checks this machine as a worker image.
@@ -183,10 +240,15 @@ func offerFixes(ctx context.Context, s streams, results []doctor.Result) {
 	}
 }
 
-// isCommand reports whether args name exactly one command of the table.
+// isCommand reports whether args name exactly one command of the table,
+// followed by nothing but its flags.
 func isCommand(args []string) bool {
+	words := args
+	if i := slices.IndexFunc(args, func(a string) bool { return strings.HasPrefix(a, "-") }); i >= 0 {
+		words = args[:i]
+	}
 	for _, c := range commands() {
-		if c.name == strings.Join(args, " ") {
+		if c.name == strings.Join(words, " ") {
 			return true
 		}
 	}

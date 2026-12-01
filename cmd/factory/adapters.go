@@ -28,7 +28,7 @@ or rejected, and why.`,
 			source := fs.String("source", "github", "the `source` the delivery came from, as in /webhooks/{source}")
 			return func(ctx context.Context, args []string, s streams) int {
 				const name = "adapters replay"
-				c, code := cf.connect(s, name)
+				c, code := cf.connect(ctx, s, name)
 				if c == nil {
 					return code
 				}

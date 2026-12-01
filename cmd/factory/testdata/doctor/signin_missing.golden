@@ -1,0 +1,15 @@
+$ factory doctor
+exit 1
+--- stdout
+pass  server reachable  $SERVER
+fail  stored sign-in    none for $SERVER
+        fix:            run 'factory login'
+fail  token accepted    the server needs you to sign in: run 'factory login', or set FACTORY_API_TOKEN to an API token an admin created with 'factory tokens create'.
+        fix:            sign in with 'factory login', or set FACTORY_API_TOKEN to an API token ('factory tokens create') or the token the server was started with
+skip  server checks     not checked: the token was refused
+
+Not checked yet, because the feature has not landed:
+  each configured adapter has its secret (adapters: #7, #8)
+  the telemetry exporter is delivering (telemetry: #13)
+--- stderr
+factory doctor: 2 check(s) failed: stored sign-in, token accepted. Fix each as shown, then run 'factory doctor' again.

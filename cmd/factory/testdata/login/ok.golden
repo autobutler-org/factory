@@ -1,0 +1,8 @@
+$ factory login
+exit 0
+--- stdout
+Signed in to $SERVER as alice@example.com (work:enqueue, work:read, work:write).
+The sign-in refreshes on its own; when the identity provider stops allowing that, run 'factory login' again.
+--- stderr
+To sign in, open $ISSUER/activate in a browser and enter the code ABCD-EFGH.
+Waiting for you to approve it (the code expires at $TIME UTC)...

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/autobutler-org/factory/internal/auth"
 	"github.com/autobutler-org/factory/internal/signin"
 	"github.com/autobutler-org/factory/internal/work"
 )
@@ -124,6 +125,51 @@ func (h handlers) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	setCookie(w, sessionCookie, "", -1, http.SameSiteStrictMode)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// cliClient is GET /auth/cli: the issuer and client `factory login` signs
+// in with. It answers without a credential, because it is how a person
+// gets one, and says nothing that is secret.
+func (h handlers) cliClient(w http.ResponseWriter, r *http.Request) {
+	if h.cfg.SignIn == nil {
+		writeError(w, r, http.StatusNotFound, "sign_in_off", "this server has no sign-in: set FACTORY_API_TOKEN to an API token "+
+			"an admin created with 'factory tokens create', or ask the server's operator to turn sign-in on (--oidc-issuer)", nil)
+		return
+	}
+	c, ok := h.cfg.SignIn.CLI()
+	if !ok {
+		writeError(w, r, http.StatusNotFound, "cli_sign_in_off", "this server signs people in from the browser only: "+
+			"ask its operator to set --oidc-cli-client-id, or set FACTORY_API_TOKEN to an API token ('factory tokens create')", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+// idToken authenticates a request by the ID token `factory login`
+// obtained: the same person and role as a browser sign-in. It is a bearer
+// token, not a cookie, so writes need no CSRF token.
+func (h handlers) idToken(w http.ResponseWriter, r *http.Request, raw string, people http.Handler) {
+	person, err := h.cfg.SignIn.Bearer(r.Context(), raw)
+	switch {
+	case errors.Is(err, signin.ErrNoRole):
+		h.cfg.Logger.WarnContext(r.Context(), "CLI sign-in without a role", "err", err)
+		writeError(w, r, http.StatusForbidden, "no_role", "you signed in, but you are in no group that has a factory role. "+
+			"Ask an admin to add you to one, then run 'factory login' again", nil)
+		return
+	case errors.Is(err, signin.ErrRefused):
+		h.unauthorized(w, r, `, error="invalid_token"`, "the server refused your sign-in ("+strings.TrimPrefix(err.Error(), signin.ErrRefused.Error()+": ")+"); run 'factory login' to sign in again")
+		return
+	case err != nil:
+		h.fail(w, r, err)
+		return
+	}
+	people.ServeHTTP(w, withCaller(r, auth.Principal{Name: person.Name, Scopes: person.Role.Scopes()}, "sign-in", ""))
+}
+
+// isJWT reports whether a bearer token has the shape of a JWT: three
+// base64url parts, the first a JSON object ("eyJ" is "{\"" encoded).
+func isJWT(s string) bool {
+	return strings.HasPrefix(s, "eyJ") && strings.Count(s, ".") == 2
 }
 
 // session authenticates a request by its session cookie. Writes must also

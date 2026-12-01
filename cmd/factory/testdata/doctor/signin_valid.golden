@@ -1,0 +1,18 @@
+$ factory doctor
+exit 0
+--- stdout
+pass  server reachable                 $SERVER
+pass  stored sign-in                   alice@example.com, valid until 2099-01-01 00:00:00 UTC, scopes work:enqueue, work:read, work:write
+pass  token accepted                   the stored sign-in
+pass  version compatible               this factory dev, server dev
+pass  database reachable and migrated  
+pass  code host credential             the App authenticates and has 1 installation(s)
+skip  sandbox runtime reachable        the launcher is off (--launcher=false), so the server starts no sandboxes
+pass  cluster worker active            1 active
+
+Not checked yet, because the feature has not landed:
+  each configured adapter has its secret (adapters: #7, #8)
+  the telemetry exporter is delivering (telemetry: #13)
+
+Every check passed.
+--- stderr

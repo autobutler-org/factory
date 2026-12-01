@@ -1,0 +1,22 @@
+$ factory login -h
+exit 0
+--- stdout
+usage: factory login [flags]
+
+Sign in to the server with its identity provider, by the OAuth device flow:
+factory asks the server which issuer and client to use (GET /auth/cli), prints
+a URL and a code, and waits while you approve the sign-in in a browser on any
+device. The sign-in is stored, readable by you only, in factory/login.json
+under your user config directory, and every other command sends it to this
+server when FACTORY_API_TOKEN is not set. It refreshes on its own while the
+identity provider allows; when it no longer can, run factory login again.
+The sign-in is never printed. Signing in to another server replaces it.
+
+Flags:
+  --server URL
+      the factory server's URL, such as https://factory.example.com (default
+      $FACTORY_SERVER)
+
+Environment:
+  FACTORY_SERVER       the server's URL when --server is not given
+--- stderr

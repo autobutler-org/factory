@@ -22,12 +22,14 @@
 // access logs and a request body limit, and authenticates and authorizes
 // every /api/v1 request: a person or script's credential (an API token, the
 // shared token, the bootstrap admin, or with Config.SignIn a sign-in
-// session's cookie, whose writes also carry a CSRF token) resolves to an
+// session's cookie, whose writes also carry a CSRF token, or an ID token
+// `factory login` obtained, sent as a bearer token) resolves to an
 // auth.Principal, each
 // route requires one scope (routes), and changes are recorded in
 // work_events as that principal. It manages API tokens for admins
 // (/api/v1/tokens) through the work service, and with Config.SignIn serves
 // the OIDC sign-in routes /auth/login, /auth/callback and /auth/logout.
+// GET /auth/cli tells `factory login` which issuer and client to use.
 //
 // With Config.IdentifyWorker set (workload identity, #15), a cluster worker
 // registers with its pod's projected ServiceAccount token and gets a
@@ -76,10 +78,11 @@ type Config struct {
 	// and migrated. /readyz returns its error.
 	Ready func(context.Context) error
 	// Token is the shared token, the bootstrap admin (principal
-	// shared-token). When set, every /api/v1 route needs it, an API token or
-	// a worker credential as "Authorization: Bearer <token>". When empty, a
+	// shared-token). When it or SignIn is set, authentication is on and
+	// every /api/v1 route needs a credential. When both are empty, a
 	// request without an API token acts as the local admin (principal
-	// local); cmd/factory allows that on loopback only.
+	// local); cmd/factory allows that on loopback, or with
+	// --allow-unauthenticated.
 	Token  string
 	Logger *slog.Logger
 	// MintToken mints a code host token for one repository. Nil means no
@@ -180,6 +183,7 @@ func New(cfg Config) http.Handler {
 			"upload their gate output, and get code host tokens for them; "+r.Method+" "+r.URL.Path+" is not one of those", nil)
 	})
 	mux.Handle("/api/v1/", h.authenticate(v1, workers))
+	mux.HandleFunc("GET /auth/cli", h.cliClient)
 	if cfg.SignIn != nil {
 		mux.HandleFunc("GET /auth/login", h.login)
 		mux.HandleFunc("GET /auth/callback", h.callback)
@@ -341,9 +345,11 @@ func (h handlers) authenticate(people, workers http.Handler) http.Handler {
 			people.ServeHTTP(w, withCaller(r, p, "token", ""))
 		case identity && hasBearer && r.Method == http.MethodPost && r.URL.Path == "/api/v1/workers":
 			h.registerPod(w, r, presented)
+		case hasBearer && h.cfg.SignIn != nil && isJWT(presented):
+			h.idToken(w, r, presented, people)
 		case !hasBearer && h.cfg.SignIn != nil && hasCookie(r, sessionCookie):
 			h.session(w, r, people)
-		case h.cfg.Token == "":
+		case h.cfg.Token == "" && h.cfg.SignIn == nil:
 			people.ServeHTTP(w, withCaller(r, localPrincipal(), "local", ""))
 		default:
 			msg := "send an API token as \"Authorization: Bearer <token>\": one an admin created with 'factory tokens create', or the server's FACTORY_API_TOKEN"

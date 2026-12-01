@@ -17,7 +17,7 @@ internal/db/        pgx pool, embedded golang-migrate migrations (migrations/), 
 internal/db/dbtest/ NewDB(t): a Postgres schema per test with the real migrations applied
 internal/work/      the work item service and state machine, step graphs, step leases, gate outputs, deployments and change failures, worker credentials, API tokens and sign-in sessions; the only code that changes state
 internal/auth/      who a person or script is: scopes (one per endpoint class), the roles viewer, operator and admin, the Principal; no SQL, no HTTP
-internal/signin/    OIDC sign-in for people: the code flow with PKCE, ID token verification (go-oidc), groups to role, the sign-in rate limiter; signintest/ is a fake issuer for tests
+internal/signin/    OIDC sign-in for people: the code flow with PKCE, ID token verification (go-oidc), groups to role, the sign-in rate limiter, the CLI's device flow and its 0600 login file; signintest/ is a fake issuer for tests
 internal/lease/     lease protocol rules (policy, claimant check, retry or give up); no SQL
 internal/plan/      the pure planner: work item to step graph, and which step may run next; no SQL
 internal/dora/      the pure delivery metrics (#23): DORA's four, lead time segments and rework over rows; no SQL

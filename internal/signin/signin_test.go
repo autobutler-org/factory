@@ -19,7 +19,7 @@ func provider(t *testing.T, groups ...string) (*signin.Provider, *signintest.Iss
 	t.Helper()
 	is := signintest.New(t, "factory", "client-secret", groups...)
 	p, err := signin.New(context.Background(), signin.Config{
-		Issuer: is.URL, ClientID: "factory", ClientSecret: "client-secret", RedirectURL: redirect,
+		Issuer: is.URL, ClientID: "factory", ClientSecret: "client-secret", RedirectURL: redirect, CLIClientID: signintest.CLIClientID,
 		Roles: map[string]auth.Role{"factory-admins": auth.Admin, "factory-viewers": auth.Viewer},
 	})
 	if err != nil {
@@ -153,5 +153,71 @@ func TestLimiter(t *testing.T) {
 	}
 	if !l.Allow("a", now.Add(time.Minute)) {
 		t.Error("a new minute did not reset the budget")
+	}
+}
+
+// TestBearer checks an ID token the CLI sends as a bearer token: the same
+// person and role as a browser sign-in, and each refusal.
+func TestBearer(t *testing.T) {
+	p, is := provider(t, "factory-viewers", "factory-admins")
+	if c, ok := p.CLI(); !ok || c.Issuer != is.URL || c.ClientID != signintest.CLIClientID {
+		t.Errorf("CLI() = %+v, %v", c, ok)
+	}
+	person, err := p.Bearer(context.Background(), is.IDToken(t, signintest.CLIClientID, nil))
+	if err != nil || person.Subject != "alice" || person.Name != "alice@example.com" || person.Role != auth.Admin {
+		t.Fatalf("Bearer = %+v, %v; want alice, admin", person, err)
+	}
+	other, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		aud  string
+		edit func(map[string]any)
+		key  *rsa.PrivateKey
+		want error
+	}{
+		{name: "expired", edit: func(c map[string]any) { c["exp"] = time.Now().Add(-time.Minute).Unix() }, want: signin.ErrRefused},
+		{name: "wrong issuer", edit: func(c map[string]any) { c["iss"] = "https://elsewhere.example" }, want: signin.ErrRefused},
+		{name: "the web client's token", aud: "factory", want: signin.ErrRefused},
+		{name: "bad signature", key: other, want: signin.ErrRefused},
+		{name: "no subject", edit: func(c map[string]any) { delete(c, "sub") }, want: signin.ErrRefused},
+		{name: "no role", edit: func(c map[string]any) { c["groups"] = []string{"unrelated"} }, want: signin.ErrNoRole},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.key != nil {
+				is.SignWith(tt.key)
+				defer is.SignWith(nil)
+			}
+			aud := tt.aud
+			if aud == "" {
+				aud = signintest.CLIClientID
+			}
+			if _, err := p.Bearer(context.Background(), is.IDToken(t, aud, tt.edit)); !errors.Is(err, tt.want) {
+				t.Errorf("Bearer: %v, want %v", err, tt.want)
+			}
+		})
+	}
+	if _, err := p.Bearer(context.Background(), "not-a-jwt"); !errors.Is(err, signin.ErrRefused) {
+		t.Errorf("Bearer of garbage: %v, want ErrRefused", err)
+	}
+}
+
+func TestBearerWithoutACLIClient(t *testing.T) {
+	is := signintest.New(t, "factory", "client-secret", "factory-admins")
+	p, err := signin.New(context.Background(), signin.Config{
+		Issuer: is.URL, ClientID: "factory", ClientSecret: "client-secret", RedirectURL: redirect,
+		Roles: map[string]auth.Role{"factory-admins": auth.Admin},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.CLI(); ok {
+		t.Error("CLI() offered a client that was not configured")
+	}
+	if _, err := p.Bearer(context.Background(), is.IDToken(t, "factory", nil)); !errors.Is(err, signin.ErrRefused) {
+		t.Errorf("Bearer without a CLI client: %v, want ErrRefused", err)
 	}
 }

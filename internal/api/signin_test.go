@@ -36,17 +36,25 @@ type signInEnv struct {
 // factory-viewers viewer.
 func signInServer(t *testing.T, groups ...string) signInEnv {
 	t.Helper()
+	return signInServerWith(t, token, groups...)
+}
+
+// signInServerWith is signInServer with shared as the shared token ("" for
+// none). Its CLI client is signintest.CLIClientID.
+func signInServerWith(t *testing.T, shared string, groups ...string) signInEnv {
+	t.Helper()
 	is := signintest.New(t, "factory", "client-secret", groups...)
 	p, err := signin.New(context.Background(), signin.Config{
 		Issuer: is.URL, ClientID: "factory", ClientSecret: "client-secret", RedirectURL: "https://factory.test/auth/callback",
-		Roles: map[string]auth.Role{"factory-admins": auth.Admin, "factory-devs": auth.Operator, "factory-viewers": auth.Viewer},
+		Roles:       map[string]auth.Role{"factory-admins": auth.Admin, "factory-devs": auth.Operator, "factory-viewers": auth.Viewer},
+		CLIClientID: signintest.CLIClientID,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	pool := dbtest.NewDB(t)
 	srv := httptest.NewServer(api.New(api.Config{
-		Work: work.New(pool), Ready: func(context.Context) error { return nil }, Token: token, Logger: slog.New(slog.DiscardHandler), SignIn: p,
+		Work: work.New(pool), Ready: func(context.Context) error { return nil }, Token: shared, Logger: slog.New(slog.DiscardHandler), SignIn: p,
 	}))
 	t.Cleanup(srv.Close)
 	return signInEnv{&client{t: t, srv: srv}, is, pool}
@@ -328,8 +336,14 @@ func TestSignInOff(t *testing.T) {
 	if resp := e.browse(http.MethodGet, "/auth/login", nil); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("/auth/login with sign-in off: %d, want 404", resp.StatusCode)
 	}
+	var off apiError
+	resp := e.browse(http.MethodGet, "/auth/cli", nil)
+	_ = decodeBody(resp, &off)
+	if resp.StatusCode != http.StatusNotFound || off.Error.Code != "sign_in_off" || !strings.Contains(off.Error.Message, "FACTORY_API_TOKEN") {
+		t.Errorf("/auth/cli with sign-in off: %d %+v, want 404 sign_in_off naming FACTORY_API_TOKEN", resp.StatusCode, off.Error)
+	}
 	var body map[string]map[string]any
-	resp := e.browse(http.MethodGet, "/api/v1/work", map[string]string{sessionCookie: "anything"})
+	resp = e.browse(http.MethodGet, "/api/v1/work", map[string]string{sessionCookie: "anything"})
 	_ = decodeBody(resp, &body)
 	if resp.StatusCode != http.StatusUnauthorized || body["error"]["sign_in_url"] != nil {
 		t.Errorf("a session cookie with sign-in off: %d %v, want 401 without sign_in_url", resp.StatusCode, body)
@@ -338,6 +352,102 @@ func TestSignInOff(t *testing.T) {
 	c.do(http.MethodGet, "/api/v1/me", "", &me)
 	if me["name"] != "shared-token" || me["via"] != "shared" || me["csrf_token"] != nil {
 		t.Errorf("me with the shared token: %v", me)
+	}
+}
+
+// bearer sends one request with an ID token as its bearer token.
+func (e signInEnv) bearer(method, path, idToken string, out any) int {
+	e.t.Helper()
+	req, err := http.NewRequest(method, e.srv.URL+path, strings.NewReader(`{"title":"x","repos":["o/r"]}`))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+idToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if out != nil {
+		_ = decodeBody(resp, out)
+	}
+	return resp.StatusCode
+}
+
+// TestCLISignIn: the CLI learns the issuer and client from /auth/cli, and
+// an ID token for that client is a bearer credential that resolves to the
+// same person and role as a browser sign-in.
+func TestCLISignIn(t *testing.T) {
+	e := signInServer(t, "factory-devs")
+	var cli map[string]string
+	resp := e.browse(http.MethodGet, "/auth/cli", nil)
+	_ = decodeBody(resp, &cli)
+	if resp.StatusCode != http.StatusOK || cli["issuer"] != e.is.URL || cli["client_id"] != signintest.CLIClientID {
+		t.Fatalf("/auth/cli: %d %v", resp.StatusCode, cli)
+	}
+
+	id := e.is.IDToken(t, signintest.CLIClientID, nil)
+	var me map[string]any
+	if status := e.bearer(http.MethodGet, "/api/v1/me", id, &me); status != http.StatusOK || me["name"] != "alice@example.com" || me["via"] != "sign-in" {
+		t.Fatalf("me with an ID token: %d %v", status, me)
+	}
+	if status := e.bearer(http.MethodPost, "/api/v1/work", id, nil); status != http.StatusCreated {
+		t.Errorf("an operator's enqueue: %d, want 201 (no CSRF token: a bearer is not a cookie)", status)
+	}
+	var actor string
+	if err := e.pool.QueryRow(context.Background(), `SELECT actor_kind || '/' || actor_id FROM work_events WHERE type = 'created'`).Scan(&actor); err != nil {
+		t.Fatal(err)
+	}
+	if actor != "user/alice@example.com" {
+		t.Errorf("the enqueue was recorded by %s, want user/alice@example.com, as a browser sign-in is", actor)
+	}
+	if status := e.bearer(http.MethodPost, "/api/v1/tokens", id, nil); status != http.StatusForbidden {
+		t.Errorf("an operator creating a token: %d, want 403", status)
+	}
+}
+
+func TestCLISignInRefusals(t *testing.T) {
+	e := signInServer(t, "factory-viewers")
+	tests := []struct {
+		name   string
+		aud    string
+		edit   func(map[string]any)
+		status int
+		code   string
+	}{
+		{name: "expired", edit: func(c map[string]any) { c["exp"] = time.Now().Add(-time.Minute).Unix() }, status: 401, code: "unauthorized"},
+		{name: "wrong issuer", edit: func(c map[string]any) { c["iss"] = "https://elsewhere.example" }, status: 401, code: "unauthorized"},
+		{name: "the web client's token", aud: "factory", status: 401, code: "unauthorized"},
+		{name: "no role", edit: func(c map[string]any) { c["groups"] = []string{"unrelated"} }, status: 403, code: "no_role"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			aud := tt.aud
+			if aud == "" {
+				aud = signintest.CLIClientID
+			}
+			id := e.is.IDToken(t, aud, tt.edit)
+			var body apiError
+			status := e.bearer(http.MethodGet, "/api/v1/work", id, &body)
+			if status != tt.status || body.Error.Code != tt.code || !strings.Contains(body.Error.Message, "factory login") || strings.Contains(body.Error.Message, id) {
+				t.Errorf("%d %+v, want %d %s saying to run factory login, without the token", status, body.Error, tt.status, tt.code)
+			}
+		})
+	}
+	if status := e.bearer(http.MethodPost, "/api/v1/work", e.is.IDToken(t, signintest.CLIClientID, nil), nil); status != http.StatusForbidden {
+		t.Errorf("a viewer's enqueue: %d, want 403", status)
+	}
+}
+
+// TestSignInWithoutASharedToken: with sign-in on, a server without the
+// shared token has authentication on, so no request is the local admin.
+func TestSignInWithoutASharedToken(t *testing.T) {
+	e := signInServerWith(t, "", "factory-viewers")
+	if resp := e.browse(http.MethodGet, "/api/v1/work", nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("no credential, sign-in on, no shared token: %d, want 401", resp.StatusCode)
+	}
+	if status := e.bearer(http.MethodGet, "/api/v1/work", e.is.IDToken(t, signintest.CLIClientID, nil), nil); status != http.StatusOK {
+		t.Errorf("an ID token: %d, want 200", status)
 	}
 }
 

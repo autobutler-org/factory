@@ -67,6 +67,18 @@ func fakeServer(t *testing.T, routes map[string]reply) {
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv(serverEnv, srv.URL)
+	noStoredLogin(t)
+}
+
+// noStoredLogin points the user config directory at an empty one, so a
+// test never reads or writes the sign-in of the person running it. It
+// returns the home directory.
+func noStoredLogin(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	return home
 }
 
 type reply struct {
@@ -142,6 +154,11 @@ func TestClientErrors(t *testing.T) {
 		t.Setenv(apiTokenEnv, "")
 		fakeServer(t, unauthorized)
 		golden(t, "client/no_token", transcript(t.Context(), "status"))
+	})
+	t.Run("sign_in", func(t *testing.T) {
+		t.Setenv(apiTokenEnv, "")
+		fakeServer(t, map[string]reply{"GET /api/v1/status": {401, `{"error":{"code":"unauthorized","message":"sign in","sign_in_url":"/auth/login"}}`}})
+		golden(t, "client/sign_in", transcript(t.Context(), "status"))
 	})
 	t.Run("wrong_token", func(t *testing.T) {
 		t.Setenv(apiTokenEnv, "wrong")

@@ -12,6 +12,7 @@ Commands:
   adapters replay  Apply a stored webhook delivery again.
   completion       Print a shell completion script.
   doctor           Check the setup and say how to fix what is wrong.
+  login            Sign in to a server from this terminal.
   migrate down     Roll back the most recent migration only.
   migrate status   Print the applied version and each migration as applied or pending.
   migrate up       Apply every pending migration.

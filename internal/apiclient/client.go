@@ -33,6 +33,8 @@ type Error struct {
 	// state and the states it may move to from there.
 	CurrentState string
 	Allowed      []string
+	// SignInURL comes with a 401 from a server that has sign-in.
+	SignInURL string
 }
 
 func (e *Error) Error() string {
@@ -117,12 +119,13 @@ func (c *Client) Send(ctx context.Context, method, path string, header http.Head
 				RequestID    string   `json:"request_id"`
 				CurrentState string   `json:"current_state"`
 				Allowed      []string `json:"allowed"`
+				SignInURL    string   `json:"sign_in_url"`
 			} `json:"error"`
 		}
 		_ = json.Unmarshal(data, &e)
 		return false, fmt.Errorf("%s %s: %w", method, path, &Error{
 			Status: resp.StatusCode, Code: e.Error.Code, Message: e.Error.Message, RequestID: e.Error.RequestID,
-			CurrentState: e.Error.CurrentState, Allowed: e.Error.Allowed,
+			CurrentState: e.Error.CurrentState, Allowed: e.Error.Allowed, SignInURL: e.Error.SignInURL,
 		})
 	case out != nil:
 		if err := json.Unmarshal(data, out); err != nil {
