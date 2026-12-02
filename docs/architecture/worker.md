@@ -208,7 +208,8 @@ session not to edit.
   passed to a session. The pre-push secret scan refuses a change that contains it.
 - **Agent sessions** see only the base environment (`PATH`, `HOME`, locale, proxy and CA settings) plus `ANTHROPIC_*`,
   `CLAUDE_*` and `XAI_*`. **The gate and git** see only the base environment, with `HOME` and `TMPDIR` pointed at a
-  scratch directory for the gate; the model API key never reaches them. Nothing named `FACTORY_*` reaches either.
+  scratch directory for the gate, emptied before each run even when the last run left read-only directories in it (a
+  Go module cache, #126); the model API key never reaches them. Nothing named `FACTORY_*` reaches either.
 - Commits are authored and committed as the identity the server sends beside the code host token
   (`commit_identity`): the GitHub App's bot, for example
   `autobutler-factory[bot] <342131938+autobutler-factory[bot]@users.noreply.github.com>`, so GitHub links them to the
