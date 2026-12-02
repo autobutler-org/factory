@@ -10,7 +10,7 @@ import (
 )
 
 const advisoryUnlock = `-- name: AdvisoryUnlock :exec
-SELECT pg_advisory_unlock($1::bigint)
+SELECT pg_advisory_unlock(hashtextextended(current_schema() || '/' || $1::bigint, 0))
 `
 
 func (q *Queries) AdvisoryUnlock(ctx context.Context, key int64) error {
@@ -30,11 +30,13 @@ func (q *Queries) LockRepoDelivery(ctx context.Context, repo string) error {
 }
 
 const tryAdvisoryLock = `-- name: TryAdvisoryLock :one
-SELECT pg_try_advisory_lock($1::bigint)::boolean AS locked
+SELECT pg_try_advisory_lock(hashtextextended(current_schema() || '/' || $1::bigint, 0))::boolean AS locked
 `
 
 // A session-level advisory lock: held until unlocked or the connection ends,
-// so a replica that dies mid-pass releases it.
+// so a replica that dies mid-pass releases it. Advisory locks are shared by
+// the whole database, so the key is hashed with the schema: factories, or
+// tests, in other schemas of one database never hold each other's locks.
 func (q *Queries) TryAdvisoryLock(ctx context.Context, key int64) (bool, error) {
 	row := q.db.QueryRow(ctx, tryAdvisoryLock, key)
 	var locked bool

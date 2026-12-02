@@ -37,3 +37,22 @@ func TestTryLockRunsOneHolderAtATime(t *testing.T) {
 		t.Errorf("TryLock after a failed holder = %v, %v; want the lock released", ran, err)
 	}
 }
+
+// TestTryLockIsPerSchema keeps two databases in schemas of one Postgres, as
+// dbtest gives each test, from holding each other's locks.
+func TestTryLockIsPerSchema(t *testing.T) {
+	ctx := context.Background()
+	a, b := dbtest.NewDB(t), dbtest.NewDB(t)
+	const key = 7
+
+	held, err := db.TryLock(ctx, a, key, func(ctx context.Context) error {
+		other, err := db.TryLock(ctx, b, key, func(context.Context) error { return nil })
+		if err != nil || !other {
+			t.Errorf("TryLock in another schema = %v, %v; want it to run", other, err)
+		}
+		return nil
+	})
+	if err != nil || !held {
+		t.Fatalf("TryLock = %v, %v", held, err)
+	}
+}
