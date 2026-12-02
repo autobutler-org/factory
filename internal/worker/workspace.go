@@ -121,7 +121,7 @@ func openTree(ctx context.Context, s treeSpec) (*tree, error) {
 			return nil, err
 		}
 	}
-	if err := os.RemoveAll(t.dir); err != nil {
+	if err := removeTree(t.dir); err != nil {
 		return nil, fmt.Errorf("clear a leftover worktree: %w", err)
 	}
 	for _, args := range [][]string{
@@ -277,7 +277,7 @@ func (t *tree) secure(ctx context.Context) error {
 		"hooks", "info/attributes", "info/grafts", "shallow", "commondir", "config.worktree",
 		"objects/info/alternates", "objects/info/http-alternates", "refs/replace",
 	} {
-		if err := os.RemoveAll(filepath.Join(t.repoDir, filepath.FromSlash(p))); err != nil {
+		if err := removeTree(filepath.Join(t.repoDir, filepath.FromSlash(p))); err != nil {
 			return fmt.Errorf("reset the clone: %w", err)
 		}
 	}
@@ -480,6 +480,23 @@ func (t *tree) ancestorOf(ctx context.Context, commit, head string) bool {
 	return err == nil
 }
 
+// removeTree removes path and everything under it, even when a gate or
+// session left directories in it read-only, as Go does its module cache
+// (#126). It makes each directory in the tree writable by its owner; it does
+// not follow symlinks, so nothing outside the tree changes.
+func removeTree(path string) error {
+	if os.RemoveAll(path) == nil {
+		return nil
+	}
+	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(path)
+}
+
 // errGateTimeout is a gate canceled at its deadline.
 var errGateTimeout = errors.New("the gate timed out")
 
@@ -490,7 +507,7 @@ var errGateTimeout = errors.New("the gate timed out")
 func (t *tree) runGate(ctx context.Context, command string, limit time.Duration) (*capture, error) {
 	out := newCapture(maxGateOutput)
 	scratch := filepath.Join(t.root, "scratch")
-	if err := os.RemoveAll(scratch); err != nil {
+	if err := removeTree(scratch); err != nil {
 		return out, fmt.Errorf("clear the gate's scratch directory: %w", err)
 	}
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
