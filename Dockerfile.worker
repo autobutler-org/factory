@@ -63,7 +63,7 @@ ARG NODE_VERSION=26.13.1
 # renovate: datasource=github-releases depName=cli/cli
 ARG GH_VERSION=2.105.0
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.327
+ARG CLAUDE_CODE_VERSION=2.1.337
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS build
 ARG TARGETOS
