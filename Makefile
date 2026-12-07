@@ -178,7 +178,7 @@ MODE ?= fake
 # renovate: datasource=github-releases depName=kubernetes-sigs/kind
 KIND_VERSION ?= 0.33.0
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
-KUBECTL_VERSION ?= 1.37.2
+KUBECTL_VERSION ?= 1.37.3
 # renovate: datasource=github-releases depName=helm/helm
 HELM_VERSION ?= 4.3.2
 DEV_KIND := MODE=$(MODE) KIND_VERSION=$(KIND_VERSION) KUBECTL_VERSION=$(KUBECTL_VERSION) HELM_VERSION=$(HELM_VERSION) \
