@@ -57,7 +57,7 @@
 # pinned one by one: they come from the pinned base image's release.
 # Go: keep in step with the go line of go.mod.
 # renovate: datasource=golang-version depName=go
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 # renovate: datasource=node-version depName=node
 ARG NODE_VERSION=26.13.1
 # renovate: datasource=github-releases depName=cli/cli
