@@ -47,6 +47,7 @@ kind:
   - cmd/**
   - internal/launcher/**
   - internal/sandbox/**
+  - internal/sessionexec/**
   - internal/worker/**
   - internal/harness/**
   - internal/codehost/**

@@ -13,6 +13,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
@@ -23,17 +24,32 @@ import (
 )
 
 const (
-	labelName       = "app.kubernetes.io/name"
-	labelManagedBy  = "app.kubernetes.io/managed-by"
-	nameValue       = "factory-worker"
-	managedByValue  = "factory"
-	workerContainer = "worker"
+	labelName        = "app.kubernetes.io/name"
+	labelManagedBy   = "app.kubernetes.io/managed-by"
+	nameValue        = "factory-worker"
+	managedByValue   = "factory"
+	workerContainer  = "worker"
+	sessionContainer = "session"
+	workerUID        = int64(1000)
+	sessionUID       = int64(1001)
+	workerGID        = int64(1000)
 	// annotationKey holds the sandbox key of the chain a Job serves.
 	annotationKey = "factory.autobutler.org/sandbox-key"
 
-	// WorkspaceDir is where the worker's emptyDir workspace is mounted.
+	// WorkspaceDir is where the shared emptyDir workspace is mounted in both
+	// the worker and session containers.
 	WorkspaceDir    = "/workspace"
 	workspaceVolume = "workspace"
+
+	// ClonesDir is where the worker's private bare clones live (worker container only).
+	ClonesDir    = "/var/lib/factory/clones"
+	clonesVolume = "clones"
+
+	// SessionSocketDir and SessionSocketPath are where the session container's
+	// session-agent listens for commands from the worker container.
+	SessionSocketDir    = "/run/factory-session"
+	SessionSocketPath   = SessionSocketDir + "/exec.sock"
+	sessionSocketVolume = "session-socket"
 
 	// The key in the Secret the model API key comes from.
 	modelKeySecretKey = "api-key"
@@ -162,6 +178,50 @@ func secretEnv(name, secret, key string) []corev1.EnvVar {
 	}}}}
 }
 
+// splitResources divides total pod resources between the worker container (25%)
+// and the session sidecar container (75%) so their sum equals total for every
+// resource key and requests never exceed limits, preserving the namespace
+// ResourceQuota budget.
+func splitResources(total corev1.ResourceRequirements) (worker, session corev1.ResourceRequirements) {
+	splitList := func(in corev1.ResourceList) (w, s corev1.ResourceList) {
+		if len(in) == 0 {
+			return nil, nil
+		}
+		w = make(corev1.ResourceList, len(in))
+		s = make(corev1.ResourceList, len(in))
+		for name, q := range in {
+			wq, sq := splitQuantity(name, q)
+			w[name] = wq
+			s[name] = sq
+		}
+		return w, s
+	}
+	worker.Requests, session.Requests = splitList(total.Requests)
+	worker.Limits, session.Limits = splitList(total.Limits)
+	return worker, session
+}
+
+func splitQuantity(name corev1.ResourceName, q resource.Quantity) (worker, session resource.Quantity) {
+	if name == corev1.ResourceCPU {
+		m := q.MilliValue()
+		w := splitInt64(m)
+		return *resource.NewMilliQuantity(w, q.Format), *resource.NewMilliQuantity(m-w, q.Format)
+	}
+	v := q.Value()
+	w := splitInt64(v)
+	return *resource.NewQuantity(w, q.Format), *resource.NewQuantity(v-w, q.Format)
+}
+
+func splitInt64(total int64) int64 {
+	if total <= 0 {
+		return 0
+	}
+	if total == 1 {
+		return 1
+	}
+	return max(total/4, 1)
+}
+
 func (j *Jobs) job(name, key, image string) *batchv1.Job {
 	if image == "" {
 		image = j.cfg.Image
@@ -170,25 +230,33 @@ func (j *Jobs) job(name, key, image string) *batchv1.Job {
 	if j.cfg.RuntimeClassName != "" {
 		runtimeClass = new(j.cfg.RuntimeClassName)
 	}
-	env := []corev1.EnvVar{
+	workerRes, sessionRes := splitResources(j.cfg.Resources)
+
+	workerEnv := []corev1.EnvVar{
 		{Name: "FACTORY_URL", Value: j.cfg.ServerURL},
 		// The name the worker registers under, and the chain it claims.
 		{Name: "FACTORY_SANDBOX", Value: name},
 		{Name: "FACTORY_SANDBOX_KEY", Value: key},
 		{Name: "FACTORY_WORK_DIR", Value: WorkspaceDir},
+		{Name: "FACTORY_CLONE_DIR", Value: ClonesDir},
+		{Name: "FACTORY_SESSION_SOCKET", Value: SessionSocketPath},
 		// The worker image installs Claude Code only.
 		{Name: "FACTORY_HARNESSES", Value: "claude-code"},
 		// The pod's own identity, sent once to register.
 		{Name: "FACTORY_TOKEN_FILE", Value: TokenPath},
-		// The pod is the worker's alone: keep sessions out of its memory and
-		// kill what they leave before any push (#48).
-		{Name: "FACTORY_CONTAINED", Value: "true"},
 	}
 	if j.cfg.ModelProxy {
-		env = append(env, corev1.EnvVar{Name: "FACTORY_MODEL_PROXY", Value: "true"})
-	} else {
-		env = append(env, secretEnv("ANTHROPIC_API_KEY", j.cfg.ModelKeySecret, modelKeySecretKey)...)
+		workerEnv = append(workerEnv, corev1.EnvVar{Name: "FACTORY_MODEL_PROXY", Value: "true"})
 	}
+
+	sessionEnv := []corev1.EnvVar{
+		{Name: "HOME", Value: "/home/session"},
+		{Name: "USER", Value: "session"},
+	}
+	if !j.cfg.ModelProxy {
+		sessionEnv = append(sessionEnv, secretEnv("ANTHROPIC_API_KEY", j.cfg.ModelKeySecret, modelKeySecretKey)...)
+	}
+
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name, Namespace: j.cfg.Namespace, Labels: workerLabels(),
@@ -211,25 +279,62 @@ func (j *Jobs) job(name, key, image string) *batchv1.Job {
 					RuntimeClassName:              runtimeClass,
 					NodeSelector:                  j.cfg.NodeSelector,
 					Tolerations:                   j.cfg.Tolerations,
-					// What Pod Security "restricted" requires. The image runs
-					// as a numeric non-root user.
+					// What Pod Security "restricted" requires. Worker (uid 1000) and
+					// session (uid 1001) share gid 1000 via FSGroup; PID namespaces
+					// stay separate (ShareProcessNamespace unset).
 					SecurityContext: &corev1.PodSecurityContext{
 						RunAsNonRoot:   new(true),
+						FSGroup:        new(workerGID),
 						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 					},
+					// Native sidecar container (k8s >= 1.29): starts before worker,
+					// stays alive for the pod's lifetime, and terminates cleanly when
+					// worker exits so the Job completes.
+					InitContainers: []corev1.Container{{
+						Name:          sessionContainer,
+						Image:         image,
+						RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
+						Args:          []string{"session-agent", "--socket", SessionSocketPath},
+						Env:           sessionEnv,
+						Resources:     sessionRes,
+						SecurityContext: &corev1.SecurityContext{
+							RunAsUser:                new(sessionUID),
+							RunAsGroup:               new(workerGID),
+							AllowPrivilegeEscalation: new(false),
+							Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+						},
+						StartupProbe: &corev1.Probe{
+							ProbeHandler: corev1.ProbeHandler{
+								Exec: &corev1.ExecAction{
+									Command: []string{"factory", "session-agent", "--ping", "--socket", SessionSocketPath},
+								},
+							},
+							PeriodSeconds:    1,
+							TimeoutSeconds:   2,
+							FailureThreshold: 30,
+						},
+						VolumeMounts: []corev1.VolumeMount{
+							{Name: workspaceVolume, MountPath: WorkspaceDir},
+							{Name: sessionSocketVolume, MountPath: SessionSocketDir},
+						},
+					}},
 					Containers: []corev1.Container{{
 						Name:      workerContainer,
 						Image:     image,
 						Args:      []string{"worker"},
-						Env:       env,
-						Resources: j.cfg.Resources,
+						Env:       workerEnv,
+						Resources: workerRes,
 						SecurityContext: &corev1.SecurityContext{
+							RunAsUser:                new(workerUID),
+							RunAsGroup:               new(workerGID),
 							AllowPrivilegeEscalation: new(false),
 							Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 						},
 						VolumeMounts: []corev1.VolumeMount{
 							{Name: tokenVolume, MountPath: tokenDir, ReadOnly: true},
+							{Name: clonesVolume, MountPath: ClonesDir},
 							{Name: workspaceVolume, MountPath: WorkspaceDir},
+							{Name: sessionSocketVolume, MountPath: SessionSocketDir},
 						},
 					}},
 					Volumes: []corev1.Volume{
@@ -243,7 +348,9 @@ func (j *Jobs) job(name, key, image string) *batchv1.Job {
 								}}},
 							}},
 						},
+						{Name: clonesVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 						{Name: workspaceVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+						{Name: sessionSocketVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 					},
 				},
 			},

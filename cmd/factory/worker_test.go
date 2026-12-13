@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWorkerRefusesBeforeRegistering(t *testing.T) {
@@ -112,5 +113,53 @@ func TestWorkerModelProxyAllowsLoggedOutClaude(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "no agent harness can run") {
 		t.Errorf("missing claude with --model-proxy: stderr = %q, want harness check failure", stderr.String())
+	}
+}
+
+func TestSessionAgentServeAndPing(t *testing.T) {
+	sockDir, err := os.MkdirTemp("/tmp", "fsa-") //nolint:usetesting // Unix socket path must stay under macOS's 104-byte limit.
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "exec.sock")
+
+	// Ping before starting fails with exit 1 and actionable advice.
+	var stdout, stderr bytes.Buffer
+	if code := run(t.Context(), []string{"session-agent", "--ping", "--socket", sock}, &stdout, &stderr); code != 1 {
+		t.Fatalf("ping before start = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "Check") {
+		t.Errorf("ping failure stderr = %q, want next-step guidance", stderr.String())
+	}
+
+	// Start session-agent in background, wait for --ping to return 0, then cancel cleanly.
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan int, 1)
+	go func() {
+		done <- run(ctx, []string{"session-agent", "--socket", sock}, &bytes.Buffer{}, &bytes.Buffer{})
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var pOut, pErr bytes.Buffer
+		if run(t.Context(), []string{"session-agent", "--ping", "--socket", sock}, &pOut, &pErr) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("session-agent --ping never returned 0")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("session-agent exit code after shutdown = %d, want 0", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("session-agent did not exit on context cancel")
 	}
 }

@@ -144,23 +144,33 @@ Make the gate pass, with the smallest change that fixes the cause, and keep what
 `, gateFixLead, task(item, repo), gate, strings.TrimSpace(failure), repoconfig.Path, blockedNote)
 }
 
-// readNote reads and removes the file a session left at rel. ok is false
-// when there is none.
+// readNote reads and removes the file a session left at rel inside dir,
+// refusing symlinks or paths that escape dir. ok is false when there is none.
 func readNote(dir, rel string) (text string, ok bool) {
-	file := filepath.Join(dir, filepath.FromSlash(rel))
-	data, err := os.ReadFile(file)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return "", false
 	}
-	_ = os.Remove(file)
+	defer root.Close()
+	path := filepath.FromSlash(rel)
+	data, err := root.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	_ = root.Remove(path)
 	return strings.TrimSpace(string(data)), true
 }
 
 // dropNotes removes every file a session uses to talk to the worker, so a
-// commit does not record them.
+// commit does not record them. Paths are confined to dir via os.OpenRoot.
 func dropNotes(dir string) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
 	for _, rel := range []string{prTextPath, reviewTextPath, blockedPath, gateOutputPath} {
-		_ = os.Remove(filepath.Join(dir, filepath.FromSlash(rel)))
+		_ = root.Remove(filepath.FromSlash(rel))
 	}
 }
 

@@ -24,12 +24,14 @@
 // define the gate; the worker names them in the step's result, flags them in
 // the pull request body, and tells the review sessions.
 //
-// Sessions and the gate run as the worker's children, as the same user, so
-// the worker keeps them away from its credentials itself: it is
-// non-dumpable, and with Config.Contained it checks that at startup and
-// kills every other process before git gets a code host token; git with a
-// token only runs in a clone reset to state the worker wrote (the session
-// boundary in docs/architecture/worker.md).
+// In Kubernetes sandboxes (#82), sessions and the gate run in a separate
+// sidecar container (uid 1001) over Config.SessionSocket, with a separate PID
+// namespace, no access to the worker's token volume or private bare clones
+// (Config.CloneDir), and a shared workspace volume. As defense in depth, the
+// worker also makes itself non-dumpable and verifies that at startup; in
+// legacy single-container --contained mode it kills every other process before
+// git gets a code host token (the session boundary in
+// docs/architecture/worker.md).
 //
 // Each step is a span named by its kind, continuing the trace context the
 // claim hands over, with an event per stage report (Config.Tracer); the
@@ -56,6 +58,7 @@ import (
 
 	"github.com/autobutler-org/factory/internal/codehost"
 	"github.com/autobutler-org/factory/internal/harness"
+	"github.com/autobutler-org/factory/internal/sessionexec"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
@@ -84,8 +87,18 @@ type Config struct {
 	Version string
 	// SandboxKey, when set, restricts claims to that chain's steps.
 	SandboxKey string
-	// WorkDir holds one checkout per sandbox key.
+	// WorkDir holds one shared working-tree checkout per sandbox key.
 	WorkDir string
+	// CloneDir holds one worker-private bare clone per sandbox key. When empty,
+	// bare clones live alongside working trees under WorkDir.
+	CloneDir string
+	// SessionSocket is the Unix domain socket of the session container's
+	// session-agent (#82). When set, agent sessions and the gate run over it
+	// instead of as children of the worker.
+	SessionSocket string
+	// Runner executes gate commands (and identifies remote session mode). When
+	// nil and SessionSocket is set, Run constructs sessionexec.NewClient.
+	Runner sessionexec.Runner
 	// Harnesses run agent sessions, in order of preference.
 	Harnesses []harness.Harness
 	// GitURL is the base of a repository's clone URL:
@@ -174,7 +187,7 @@ func Run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("resolve git: %w", err)
 	}
 	var sweepFn func(context.Context) error
-	if cfg.Contained {
+	if cfg.Contained || cfg.SessionSocket != "" {
 		checkCtx, cancel := context.WithTimeout(ctx, checkTimeout)
 		err := checkProtected(checkCtx)
 		cancel()
@@ -185,7 +198,12 @@ func Run(ctx context.Context, cfg Config) error {
 			return fmt.Errorf("the session boundary does not hold, so no session is started: %w. "+
 				"Run the worker on a runtime that honors non-dumpable processes (docs/architecture/worker.md)", err)
 		}
+	}
+	if cfg.Contained && cfg.SessionSocket == "" {
 		sweepFn = sweep
+	}
+	if cfg.Runner == nil && cfg.SessionSocket != "" {
+		cfg.Runner = sessionexec.NewClient(cfg.SessionSocket)
 	}
 	names := make([]string, len(cfg.Harnesses))
 	for i, h := range cfg.Harnesses {

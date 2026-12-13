@@ -61,15 +61,31 @@ func TestWorkerJobEnvironmentIsWhatTheWorkerReads(t *testing.T) {
 			fs, _ := workerCommand().flags()
 			for _, e := range c.Env {
 				switch {
-				case e.Name == apiTokenEnv, e.Name == "ANTHROPIC_API_KEY":
+				case e.Name == apiTokenEnv:
 					continue
 				case !strings.HasPrefix(e.Name, "FACTORY_"):
-					t.Errorf("%s is not a factory worker setting", e.Name)
+					t.Errorf("worker container env %s is not a factory worker setting", e.Name)
 					continue
 				}
 				flagName := strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(e.Name, "FACTORY_"), "_", "-"))
 				if envName(flagName) != e.Name || fs.Lookup(flagName) == nil {
 					t.Errorf("the Job sets %s, but factory worker has no --%s flag", e.Name, flagName)
+				}
+			}
+			if len(job.Spec.Template.Spec.InitContainers) != 1 {
+				t.Fatalf("initContainers = %d, want 1 (session sidecar)", len(job.Spec.Template.Spec.InitContainers))
+			}
+			sess := job.Spec.Template.Spec.InitContainers[0]
+			if len(sess.Args) == 0 || sess.Args[0] != "session-agent" {
+				t.Errorf("session args = %v, want session-agent ...", sess.Args)
+			}
+			sfs, _ := sessionAgentCommand().flags()
+			if err := sfs.Parse(sess.Args[1:]); err != nil {
+				t.Errorf("session-agent flags %v failed to parse: %v", sess.Args[1:], err)
+			}
+			for _, e := range sess.Env {
+				if strings.HasPrefix(e.Name, "FACTORY_") {
+					t.Errorf("session container env must not contain %s", e.Name)
 				}
 			}
 		})

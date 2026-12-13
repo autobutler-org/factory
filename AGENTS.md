@@ -31,6 +31,7 @@ internal/sandbox/   starts, tracks, and destroys worker sandboxes (Kubernetes Jo
 internal/doctor/    the checks `factory doctor` reports (server side, worker image, version); pass, fail or skip with a fix
 internal/telemetry/ OpenTelemetry: the /metrics handler (Prometheus exporter), HTTP server metrics and spans, the work gauges, counters derived from work_events, OTLP tracing when OTEL_EXPORTER_OTLP_ENDPOINT is set, and the slog handler that adds trace_id (docs/observability.md)
 internal/apiclient/ the HTTP client of the factory API that the worker and the CLI share; errors as *apiclient.Error
+internal/sessionexec/ runs agent sessions and repository gates locally or in the pod's session sidecar container over a Unix socket (#82); no HTTP, CLI, or SQL
 internal/worker/    the step executor `factory worker` runs: protocol client, heartbeat, and each step kind (#11)
 internal/harness/   drives agent CLIs (Claude Code, Grok) for a session; harness.Fake for tests
 internal/repoconfig/ parses a repository's .factory/config.toml
@@ -73,7 +74,7 @@ comment so `make help` lists it.
 | `make test`      | `go test ./...`                                                               |
 | `make test/race` | the tests under the race detector, as CI runs them                            |
 | `make test/e2e`  | the worker's end-to-end tests (build tag `e2e`) against Postgres              |
-| `make test/contained` | the session-boundary tests in the worker image, as uid 1000 with no capabilities (needs Docker) |
+| `make test/contained` | the two-container session-boundary tests in the worker image (uid 1000 worker + uid 1001 session, no capabilities; needs Docker) |
 | `make test/golden` | rewrites the CLI's golden files in `cmd/factory/testdata` from current output |
 | `make check`     | `check/go` (`check/format`, `check/tidy`, `check/lint`, `check/sqlc`, `check/migrations`, `test`), `check/web` (ESLint, `tsc`, Prettier), then `test/web`; changes no files |
 | `make format`    | `golangci-lint fmt` (gci, gofumpt, goimports); rewrites files                 |

@@ -14,6 +14,7 @@ import (
 
 	"github.com/autobutler-org/factory/internal/codehost"
 	"github.com/autobutler-org/factory/internal/harness"
+	"github.com/autobutler-org/factory/internal/sessionexec"
 	"github.com/autobutler-org/factory/internal/telemetry"
 	"github.com/autobutler-org/factory/internal/worker"
 )
@@ -46,6 +47,8 @@ func workerSetup(fs *flag.FlagSet) runner {
 	name := fs.String("sandbox", "", "the worker's `name`, the sandbox it runs in (default: the host name)")
 	sandboxKey := fs.String("sandbox-key", "", "claim only this chain's steps (<item id>/<owner>/<repo>)")
 	workDir := fs.String("work-dir", "", "`directory` where checkouts live (default $TMPDIR/factory-worker)")
+	cloneDir := fs.String("clone-dir", "", "`directory` where worker-private bare clones live (default: --work-dir)")
+	sessionSocket := fs.String("session-socket", "", "Unix domain `socket` of the session container's session-agent; when set, agent sessions and the gate run there instead of as children")
 	harnesses := fs.String("harnesses", "claude-code,grok", "agent CLIs to use, in order; those not installed or not logged in are skipped")
 	gitURL := fs.String("git-url", "https://github.com", "base `URL` of clone URLs, <git-url>/<owner>/<repo>.git")
 	githubAPI := fs.String("github-api-url", codehost.DefaultGitHubAPI, "GitHub REST API base `URL`")
@@ -64,6 +67,14 @@ func workerSetup(fs *flag.FlagSet) runner {
 			return 2
 		}
 		*workDir = abs
+		if *cloneDir != "" {
+			absClone, err := filepath.Abs(*cloneDir)
+			if err != nil {
+				fmt.Fprintf(stderr, "factory worker: --clone-dir %q: %v\n", *cloneDir, err)
+				return 2
+			}
+			*cloneDir = absClone
+		}
 		if *url == "" {
 			fmt.Fprint(stderr, "factory worker: set --url (or FACTORY_URL) to the factory server, e.g. --url http://127.0.0.1:8080\nRun 'factory worker --help' for usage.\n")
 			return 2
@@ -76,7 +87,11 @@ func workerSetup(fs *flag.FlagSet) runner {
 			}
 			*name = host
 		}
-		chosen, err := pickHarnesses(*harnesses)
+		var execRunner sessionexec.Runner
+		if *sessionSocket != "" {
+			execRunner = sessionexec.NewClient(*sessionSocket)
+		}
+		chosen, err := pickHarnesses(*harnesses, execRunner)
 		if err != nil {
 			fmt.Fprintf(stderr, "factory worker: %v\nRun 'factory worker --help' for usage.\n", err)
 			return 2
@@ -109,14 +124,17 @@ func workerSetup(fs *flag.FlagSet) runner {
 		}
 		defer shutdownTracing(ctx, tracing, logger)
 		err = worker.Run(ctx, worker.Config{
-			Client:     &worker.Client{URL: *url, Token: bearer(*tokenFile), Propagator: tracing.Propagator},
-			Tracer:     tracing.Provider.Tracer(telemetry.TracerName),
-			Name:       *name,
-			Version:    version,
-			SandboxKey: *sandboxKey,
-			WorkDir:    *workDir,
-			Harnesses:  ready,
-			GitURL:     *gitURL,
+			Client:        &worker.Client{URL: *url, Token: bearer(*tokenFile), Propagator: tracing.Propagator},
+			Tracer:        tracing.Provider.Tracer(telemetry.TracerName),
+			Name:          *name,
+			Version:       version,
+			SandboxKey:    *sandboxKey,
+			WorkDir:       *workDir,
+			CloneDir:      *cloneDir,
+			SessionSocket: *sessionSocket,
+			Runner:        execRunner,
+			Harnesses:     ready,
+			GitURL:        *gitURL,
 			Host: func(repo string, tokens func(context.Context) (string, error)) codehost.Host {
 				return codehost.GitHub{API: *githubAPI, Repo: repo, Tokens: tokens}
 			},
@@ -133,16 +151,24 @@ func workerSetup(fs *flag.FlagSet) runner {
 	}
 }
 
-// pickHarnesses returns the named harnesses, in order.
-func pickHarnesses(list string) ([]harness.Harness, error) {
+// pickHarnesses returns the named harnesses, in order, wired to runner.
+func pickHarnesses(list string, runner sessionexec.Runner) ([]harness.Harness, error) {
 	var out []harness.Harness
 	for name := range strings.SplitSeq(list, ",") {
 		name = strings.TrimSpace(name)
-		i := slices.IndexFunc(harness.All(), func(h harness.Harness) bool { return h.Name() == name })
+		all := harness.All()
+		i := slices.IndexFunc(all, func(h harness.Harness) bool { return h.Name() == name })
 		if i < 0 {
 			return nil, fmt.Errorf("--harnesses: unknown harness %q; use claude-code, grok, or both", name)
 		}
-		out = append(out, harness.All()[i])
+		h := all[i]
+		switch h := h.(type) {
+		case *harness.ClaudeCode:
+			h.Runner = runner
+		case *harness.Grok:
+			h.Runner = runner
+		}
+		out = append(out, h)
 	}
 	return out, nil
 }

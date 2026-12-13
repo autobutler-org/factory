@@ -385,7 +385,7 @@ the chart was not upgraded, or the cluster forbids Helm from creating cluster-sc
 
 ```sh
 kubectl -n factory-workers get jobs -l app.kubernetes.io/name=factory-worker
-kubectl -n factory-workers logs job/<name>
+kubectl -n factory-workers logs job/<name> --all-containers --prefix
 ```
 
 Kubernetes deletes a finished Job an hour after it ends, and its log with it. Without cluster access, the API serves
@@ -405,9 +405,10 @@ The worker image carries what every repository needs. A repository that needs mo
 of its own instead of adding to the shared one:
 
 1. Write a Dockerfile `FROM ghcr.io/autobutler-org/factory-worker:<tag>` that installs the tools and keeps the
-   contract at the top of [`Dockerfile.worker`](../Dockerfile.worker): `tini -- factory` as the entrypoint, ending as
-   `USER 1000:1000`, every tool on `PATH` (no other environment variable reaches the gate or a session, and the
-   gate's `HOME` is an empty scratch directory), and Claude Code left as installed.
+   contract at the top of [`Dockerfile.worker`](../Dockerfile.worker): `tini -- factory` as the entrypoint, keeping
+   uid `1000` (`factory`) and uid `1001` (`session`) in gid `1000`, ending as `USER 1000:1000`, every tool on `PATH`
+   with any runtime cache writable by uid `1001` / gid `1000` (no other environment variable reaches the gate or a
+   session, and the gate's `HOME` is an empty scratch directory), and Claude Code left installed under `/home/session`.
 2. Build it for the worker nodes' architecture (arm64 here) and push it under a prefix in `launcher.allowedImages`
    (`ghcr.io/autobutler-org/` in our cluster's values), public or otherwise pullable without credentials: the Jobs
    have no `imagePullSecrets`. Keep it small enough to pull within `launcher.pendingTimeout`.

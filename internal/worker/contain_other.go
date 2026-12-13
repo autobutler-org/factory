@@ -7,7 +7,7 @@ import (
 	"errors"
 )
 
-var errNotLinux = errors.New("the session boundary (--contained) needs Linux; run the worker without --contained")
+var errNotLinux = errors.New("the session boundary (--contained or --session-socket) needs Linux; run the worker without them")
 
 // protect does nothing off Linux: there is no non-dumpable flag to set.
 func protect() error { return nil }

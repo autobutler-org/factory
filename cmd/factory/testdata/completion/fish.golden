@@ -6,7 +6,7 @@ function __factory_at
     set -l t (commandline -opc)
     set -e t[1]
     set -l typed (string join ' ' (string match -v -- '-*' $t) | string collect)
-    for p in 'adapters replay' 'migrate status' 'tokens create' 'tokens revoke' 'work checkout' 'migrate down' 'work enqueue' 'work release' 'workers list' 'tokens list' 'completion' 'migrate up' 'work claim' 'work steal' 'work exec' 'work list' 'work logs' 'work move' 'work show' 'adapters' 'migrate' 'workers' 'doctor' 'status' 'tokens' 'worker' 'login' 'serve' 'work' ''
+    for p in 'adapters replay' 'migrate status' 'session-agent' 'tokens create' 'tokens revoke' 'work checkout' 'migrate down' 'work enqueue' 'work release' 'workers list' 'tokens list' 'completion' 'migrate up' 'work claim' 'work steal' 'work exec' 'work list' 'work logs' 'work move' 'work show' 'adapters' 'migrate' 'workers' 'doctor' 'status' 'tokens' 'worker' 'login' 'serve' 'work' ''
         if test "$typed" = "$p"; or string match -q -- "$p *" "$typed"
             test "$p" = "$argv[1]"
             return
@@ -19,6 +19,8 @@ complete -c factory -n "__factory_at 'adapters replay'" -l output
 complete -c factory -n "__factory_at 'adapters replay'" -l server
 complete -c factory -n "__factory_at 'adapters replay'" -l source
 complete -c factory -n "__factory_at 'migrate status'" -l database-url
+complete -c factory -n "__factory_at 'session-agent'" -l ping
+complete -c factory -n "__factory_at 'session-agent'" -l socket
 complete -c factory -n "__factory_at 'tokens create'" -l expires-in
 complete -c factory -n "__factory_at 'tokens create'" -l output
 complete -c factory -n "__factory_at 'tokens create'" -l repos
@@ -97,6 +99,7 @@ complete -c factory -n "__factory_at 'status'" -l server
 complete -c factory -n "__factory_at 'tokens'" -a create
 complete -c factory -n "__factory_at 'tokens'" -a list
 complete -c factory -n "__factory_at 'tokens'" -a revoke
+complete -c factory -n "__factory_at 'worker'" -l clone-dir
 complete -c factory -n "__factory_at 'worker'" -l contained
 complete -c factory -n "__factory_at 'worker'" -l git-url
 complete -c factory -n "__factory_at 'worker'" -l github-api-url
@@ -104,6 +107,7 @@ complete -c factory -n "__factory_at 'worker'" -l harnesses
 complete -c factory -n "__factory_at 'worker'" -l model-proxy
 complete -c factory -n "__factory_at 'worker'" -l sandbox
 complete -c factory -n "__factory_at 'worker'" -l sandbox-key
+complete -c factory -n "__factory_at 'worker'" -l session-socket
 complete -c factory -n "__factory_at 'worker'" -l token-file
 complete -c factory -n "__factory_at 'worker'" -l url
 complete -c factory -n "__factory_at 'worker'" -l work-dir
@@ -172,6 +176,7 @@ complete -c factory -n "__factory_at ''" -a doctor
 complete -c factory -n "__factory_at ''" -a login
 complete -c factory -n "__factory_at ''" -a migrate
 complete -c factory -n "__factory_at ''" -a serve
+complete -c factory -n "__factory_at ''" -a session-agent
 complete -c factory -n "__factory_at ''" -a status
 complete -c factory -n "__factory_at ''" -a tokens
 complete -c factory -n "__factory_at ''" -a version

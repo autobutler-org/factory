@@ -1,17 +1,19 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os/exec"
 	"strings"
-	"syscall"
-	"time"
+
+	"github.com/autobutler-org/factory/internal/sessionexec"
 )
 
-// Grok drives the locally installed grok CLI.
+// Grok drives the grok CLI, locally or through Runner (in a separate session
+// container).
 type Grok struct {
 	// Bin is the grok executable. Empty means "grok" on PATH.
 	Bin string
@@ -19,22 +21,25 @@ type Grok struct {
 	// which lets the session edit files in its working directory and nothing
 	// more. A worker that wants the session to run commands sets its own.
 	Args []string
+	// Runner executes the CLI. Nil uses sessionexec.Local.
+	Runner sessionexec.Runner
 }
 
 // Name implements [Harness].
 func (*Grok) Name() string { return "grok" }
 
-// lookPath finds the grok executable.
-func (g *Grok) lookPath() (string, error) {
-	name := g.Bin
-	if name == "" {
-		name = "grok"
+func (g *Grok) binName() string {
+	if g.Bin != "" {
+		return g.Bin
 	}
-	bin, err := exec.LookPath(name)
-	if err != nil {
-		return "", fmt.Errorf("%w: %q was not found; install the Grok CLI (https://x.ai/cli/install.sh) and make sure it is on PATH", ErrNotInstalled, name)
+	return "grok"
+}
+
+func (g *Grok) runner() sessionexec.Runner {
+	if g.Runner != nil {
+		return g.Runner
 	}
-	return bin, nil
+	return sessionexec.Local{}
 }
 
 // grokModelsAuth reads the first line of `grok models`. grok 1.0.52 prints
@@ -65,20 +70,26 @@ func grokModelsAuth(out string) (loggedIn, recognized bool) {
 
 // Check implements [Harness].
 func (g *Grok) Check(ctx context.Context) error {
-	bin, err := g.lookPath()
-	if err != nil {
-		return err
-	}
+	name := g.binName()
 	// models prints the login and returns without starting a session.
 	// A logged-out CLI still exits 0, so the exit status is ignored in
 	// favor of the output.
-	out, runErr := exec.CommandContext(ctx, bin, "models").Output()
-	loggedIn, recognized := grokModelsAuth(string(out))
+	var out bytes.Buffer
+	runErr := g.runner().Run(ctx, sessionexec.Spec{
+		Argv:    []string{name, "models"},
+		EnvMode: sessionexec.EnvHarness,
+		Stdout:  &out,
+		Stderr:  io.Discard,
+	})
+	if errors.Is(runErr, exec.ErrNotFound) {
+		return fmt.Errorf("%w: %q was not found; install the Grok CLI (https://x.ai/cli/install.sh) and make sure it is on PATH", ErrNotInstalled, name)
+	}
+	loggedIn, recognized := grokModelsAuth(out.String())
 	switch {
 	case !recognized:
-		return fmt.Errorf("could not read the output of `%s models` (%w); run it by hand to see what is wrong, and upgrade the Grok CLI if the command is unknown", bin, errors.Join(runErr, errors.New("unrecognized login status")))
+		return fmt.Errorf("could not read the output of `%s models` (%w); run it by hand to see what is wrong, and upgrade the Grok CLI if the command is unknown", name, errors.Join(runErr, errors.New("unrecognized login status")))
 	case !loggedIn:
-		return fmt.Errorf("%w: run `%s login` on this machine, then try again", ErrNotLoggedIn, bin)
+		return fmt.Errorf("%w: run `%s login` on this machine, then try again", ErrNotLoggedIn, name)
 	default:
 		return nil
 	}
@@ -86,13 +97,16 @@ func (g *Grok) Check(ctx context.Context) error {
 
 // Run implements [Harness].
 func (g *Grok) Run(ctx context.Context, req Request) error {
-	bin, err := g.lookPath()
-	if err != nil {
-		return err
-	}
+	name := g.binName()
 	args := g.Args
 	if args == nil {
 		args = []string{"--permission-mode", "acceptEdits"}
+	}
+	// The tail is kept to tell a usage limit from any other failure.
+	tail := &tailWriter{}
+	output := io.Writer(tail)
+	if req.Output != nil {
+		output = io.MultiWriter(req.Output, tail)
 	}
 	// -p - is grok 1.0.52's headless single-turn mode. The "-" reads the
 	// prompt from stdin ("pipe the prompt into grok") and the result is
@@ -100,34 +114,20 @@ func (g *Grok) Run(ctx context.Context, req Request) error {
 	// caller is not required to parse it. Headless mode starts a fresh session
 	// unless --resume or --continue is set, and neither is set here.
 	// The prompt goes in on stdin so it is never parsed as a flag.
-	cmd := exec.CommandContext(ctx, bin, append([]string{"-p", "-"}, args...)...)
-	cmd.Dir = req.Dir
-	cmd.Env = req.Env
-	cmd.Stdin = strings.NewReader(req.Prompt)
-	// The tail is kept to tell a usage limit from any other failure.
-	tail := &tailWriter{}
-	output := io.Writer(tail)
-	if req.Output != nil {
-		output = io.MultiWriter(req.Output, tail)
-	}
-	cmd.Stdout = output
-	cmd.Stderr = output
-	// The session leads its own process session, detached from the worker's
-	// terminal, so SIGTTOU and SIGTTIN cannot stop it when the worker runs in
-	// a terminal. As session leader it also leads its own process group, so
-	// everything it spawns can be killed together.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	killGroup := func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.Cancel = killGroup
-	// Stops Wait from hanging when a leftover child holds the output open.
-	cmd.WaitDelay = 5 * time.Second
-
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start grok: %w", err)
-	}
-	err = cmd.Wait()
-	_ = killGroup() // sweep up anything the session left running
+	argv := append([]string{name, "-p", "-"}, args...)
+	err := g.runner().Run(ctx, sessionexec.Spec{
+		Argv:     argv,
+		Dir:      req.Dir,
+		Env:      req.Env,
+		EnvMode:  sessionexec.EnvHarness,
+		ExtraEnv: req.ExtraEnv,
+		Stdin:    []byte(req.Prompt),
+		Stdout:   output,
+		Stderr:   output,
+	})
 	switch {
+	case errors.Is(err, exec.ErrNotFound):
+		return fmt.Errorf("%w: %q was not found; install the Grok CLI (https://x.ai/cli/install.sh) and make sure it is on PATH", ErrNotInstalled, name)
 	case ctx.Err() != nil:
 		return fmt.Errorf("grok session canceled: %w", ctx.Err())
 	case errors.Is(err, exec.ErrWaitDelay):

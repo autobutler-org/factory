@@ -14,6 +14,7 @@ import (
 
 	"github.com/autobutler-org/factory/internal/codehost"
 	"github.com/autobutler-org/factory/internal/harness"
+	"github.com/autobutler-org/factory/internal/sessionexec"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -294,5 +295,37 @@ func TestSessionReceivesModelProxyEnvAndGateDoesNot(t *testing.T) {
 		if strings.HasPrefix(entry, "ANTHROPIC_") {
 			t.Errorf("gateEnv leaked %q", entry)
 		}
+	}
+}
+
+func TestSessionWithRemoteRunnerUsesExtraEnvOnly(t *testing.T) {
+	h := &harness.Fake{HarnessName: "claude-code"}
+	e := &executor{
+		cfg: Config{
+			Harnesses: []harness.Harness{h},
+			Runner:    sessionexec.NewClient("/nonexistent/exec.sock"),
+			IdleLimit: time.Minute,
+			Log:       testLogger(t),
+		},
+		exhausted:       map[string]bool{},
+		modelProxyURL:   "http://factory:8080/proxy/anthropic",
+		modelProxyToken: "fmp_sandboxtoken",
+	}
+	if err := e.session(t.Context(), t.TempDir(), "do the work", time.Minute); err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	if len(h.Requests) != 1 {
+		t.Fatalf("harness requests = %d, want 1", len(h.Requests))
+	}
+	req := h.Requests[0]
+	if req.Env != nil {
+		t.Errorf("remote session passed explicit Env = %q, want nil so session container builds its own HarnessEnv", req.Env)
+	}
+	wantExtra := []string{
+		"ANTHROPIC_BASE_URL=http://factory:8080/proxy/anthropic",
+		"ANTHROPIC_API_KEY=fmp_sandboxtoken",
+	}
+	if !slices.Equal(req.ExtraEnv, wantExtra) {
+		t.Errorf("ExtraEnv = %q, want %q", req.ExtraEnv, wantExtra)
 	}
 }

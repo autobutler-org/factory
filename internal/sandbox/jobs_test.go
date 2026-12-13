@@ -124,6 +124,12 @@ func TestJobsEnsureCreatesWorkerJob(t *testing.T) {
 	if pod.RuntimeClassName == nil || *pod.RuntimeClassName != "gvisor" {
 		t.Errorf("runtimeClassName = %v, want gvisor", pod.RuntimeClassName)
 	}
+	if pod.ShareProcessNamespace != nil && *pod.ShareProcessNamespace {
+		t.Error("shareProcessNamespace is true: worker and session must have separate PID namespaces")
+	}
+	if len(pod.InitContainers) != 1 {
+		t.Fatalf("initContainers = %d, want 1 (session sidecar)", len(pod.InitContainers))
+	}
 	if len(pod.Containers) != 1 {
 		t.Fatalf("containers = %d, want 1", len(pod.Containers))
 	}
@@ -142,50 +148,113 @@ func TestJobsEnsureCreatesWorkerJob(t *testing.T) {
 		}
 	}
 	for k, want := range map[string]string{
-		"FACTORY_URL":         testConfig.ServerURL,
-		"FACTORY_SANDBOX":     "worker-a1",
-		"FACTORY_SANDBOX_KEY": "item-1/o/r",
-		"FACTORY_WORK_DIR":    WorkspaceDir,
-		"FACTORY_HARNESSES":   "claude-code",
-		"FACTORY_TOKEN_FILE":  tokenDir + "/" + tokenFile,
-		"FACTORY_CONTAINED":   "true",
-		"ANTHROPIC_API_KEY":   "secret:factory-model-api-key/api-key",
+		"FACTORY_URL":            testConfig.ServerURL,
+		"FACTORY_SANDBOX":        "worker-a1",
+		"FACTORY_SANDBOX_KEY":    "item-1/o/r",
+		"FACTORY_WORK_DIR":       WorkspaceDir,
+		"FACTORY_CLONE_DIR":      ClonesDir,
+		"FACTORY_SESSION_SOCKET": SessionSocketPath,
+		"FACTORY_HARNESSES":      "claude-code",
+		"FACTORY_TOKEN_FILE":     tokenDir + "/" + tokenFile,
 	} {
 		if env[k] != want {
-			t.Errorf("env %s = %q, want %q", k, env[k], want)
+			t.Errorf("worker env %s = %q, want %q", k, env[k], want)
 		}
 	}
-	// The worker authenticates as its pod; the shared API token people use
-	// must not be in the pod at all.
-	if v, ok := env["FACTORY_API_TOKEN"]; ok {
-		t.Errorf("env FACTORY_API_TOKEN = %q, want it unset", v)
+	// Worker holds neither the shared API token, FACTORY_CONTAINED, nor the direct model key.
+	for _, forbidden := range []string{"FACTORY_API_TOKEN", "FACTORY_CONTAINED", "ANTHROPIC_API_KEY"} {
+		if v, ok := env[forbidden]; ok {
+			t.Errorf("worker env %s = %q, want it unset", forbidden, v)
+		}
 	}
+
+	// Session native sidecar container.
+	sess := pod.InitContainers[0]
+	if sess.Name != sessionContainer || sess.Image != testConfig.Image {
+		t.Errorf("session container = %s %s", sess.Name, sess.Image)
+	}
+	if sess.RestartPolicy == nil || *sess.RestartPolicy != corev1.ContainerRestartPolicyAlways {
+		t.Errorf("session restartPolicy = %v, want Always (native sidecar)", sess.RestartPolicy)
+	}
+	if got := strings.Join(sess.Args, " "); got != "session-agent --socket "+SessionSocketPath {
+		t.Errorf("session args = %q, want session-agent --socket %s", got, SessionSocketPath)
+	}
+	if sess.StartupProbe == nil || sess.StartupProbe.Exec == nil ||
+		strings.Join(sess.StartupProbe.Exec.Command, " ") != "factory session-agent --ping --socket "+SessionSocketPath {
+		t.Errorf("session startupProbe = %+v", sess.StartupProbe)
+	}
+	sessEnv := map[string]string{}
+	for _, e := range sess.Env {
+		sessEnv[e.Name] = e.Value
+		if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil {
+			sessEnv[e.Name] = "secret:" + e.ValueFrom.SecretKeyRef.Name + "/" + e.ValueFrom.SecretKeyRef.Key
+		}
+		if strings.HasPrefix(e.Name, "FACTORY_") || e.Name == "PATH" {
+			t.Errorf("session env must not set %s", e.Name)
+		}
+	}
+	for k, want := range map[string]string{
+		"HOME":              "/home/session",
+		"USER":              "session",
+		"ANTHROPIC_API_KEY": "secret:factory-model-api-key/api-key",
+	} {
+		if sessEnv[k] != want {
+			t.Errorf("session env %s = %q, want %q", k, sessEnv[k], want)
+		}
+	}
+
 	if job.Annotations[annotationKey] != "item-1/o/r" {
 		t.Errorf("annotations = %v, want the sandbox key under %s", job.Annotations, annotationKey)
 	}
 	if pod.NodeSelector["factory.autobutler.org/workers"] != "true" || len(pod.Tolerations) != 1 {
 		t.Errorf("nodeSelector = %v, tolerations = %v, want the configured ones", pod.NodeSelector, pod.Tolerations)
 	}
-	if q := c.Resources.Requests[corev1.ResourceEphemeralStorage]; q.String() != "10Gi" {
-		t.Errorf("ephemeral-storage request = %s, want 10Gi", q.String())
+	// Total resources across worker + session equal configured pod total.
+	totalEph := c.Resources.Requests[corev1.ResourceEphemeralStorage].DeepCopy()
+	totalEph.Add(sess.Resources.Requests[corev1.ResourceEphemeralStorage])
+	if !totalEph.Equal(testConfig.Resources.Requests[corev1.ResourceEphemeralStorage]) {
+		t.Errorf("combined ephemeral-storage request = %s, want 10Gi", totalEph.String())
 	}
+	totalMem := c.Resources.Limits[corev1.ResourceMemory].DeepCopy()
+	totalMem.Add(sess.Resources.Limits[corev1.ResourceMemory])
+	if !totalMem.Equal(testConfig.Resources.Limits[corev1.ResourceMemory]) {
+		t.Errorf("combined memory limit = %s, want 8Gi", totalMem.String())
+	}
+
 	// Pod Security "restricted" admits only pods like this.
-	psc, sc := pod.SecurityContext, c.SecurityContext
-	if psc == nil || psc.RunAsNonRoot == nil || !*psc.RunAsNonRoot || psc.SeccompProfile == nil || psc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
-		t.Errorf("pod securityContext = %+v, want runAsNonRoot and RuntimeDefault seccomp", psc)
+	psc, sc, ssc := pod.SecurityContext, c.SecurityContext, sess.SecurityContext
+	if psc == nil || psc.RunAsNonRoot == nil || !*psc.RunAsNonRoot || psc.FSGroup == nil || *psc.FSGroup != workerGID ||
+		psc.SeccompProfile == nil || psc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+		t.Errorf("pod securityContext = %+v, want runAsNonRoot, fsGroup=1000, and RuntimeDefault seccomp", psc)
 	}
-	if sc == nil || sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation || sc.Capabilities == nil || len(sc.Capabilities.Drop) != 1 || sc.Capabilities.Drop[0] != "ALL" {
-		t.Errorf("container securityContext = %+v, want no privilege escalation and every capability dropped", sc)
+	if sc == nil || sc.RunAsUser == nil || *sc.RunAsUser != workerUID || sc.RunAsGroup == nil || *sc.RunAsGroup != workerGID ||
+		sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation || sc.Capabilities == nil || len(sc.Capabilities.Drop) != 1 || sc.Capabilities.Drop[0] != "ALL" {
+		t.Errorf("worker securityContext = %+v, want uid 1000, gid 1000, no privilege escalation, ALL dropped", sc)
 	}
-	mounts := map[string]string{}
+	if ssc == nil || ssc.RunAsUser == nil || *ssc.RunAsUser != sessionUID || ssc.RunAsGroup == nil || *ssc.RunAsGroup != workerGID ||
+		ssc.AllowPrivilegeEscalation == nil || *ssc.AllowPrivilegeEscalation || ssc.Capabilities == nil || len(ssc.Capabilities.Drop) != 1 || ssc.Capabilities.Drop[0] != "ALL" {
+		t.Errorf("session securityContext = %+v, want uid 1001, gid 1000, no privilege escalation, ALL dropped", ssc)
+	}
+
+	// Worker mounts all 4 volumes; session mounts only workspace and session-socket.
+	workerMounts := map[string]string{}
 	for _, m := range c.VolumeMounts {
-		mounts[m.Name] = m.MountPath
+		workerMounts[m.Name] = m.MountPath
 	}
-	if mounts[tokenVolume] != tokenDir || mounts[workspaceVolume] != WorkspaceDir {
-		t.Errorf("mounts = %v, want the token at %s and the workspace at %s", mounts, tokenDir, WorkspaceDir)
+	if len(workerMounts) != 4 || workerMounts[tokenVolume] != tokenDir || workerMounts[clonesVolume] != ClonesDir ||
+		workerMounts[workspaceVolume] != WorkspaceDir || workerMounts[sessionSocketVolume] != SessionSocketDir {
+		t.Errorf("worker mounts = %v, want token, clones, workspace, session-socket", workerMounts)
 	}
-	if len(pod.Volumes) != 2 || pod.Volumes[0].Projected == nil || pod.Volumes[1].EmptyDir == nil {
-		t.Fatalf("volumes = %+v, want the projected token and an emptyDir workspace", pod.Volumes)
+	sessionMounts := map[string]string{}
+	for _, m := range sess.VolumeMounts {
+		sessionMounts[m.Name] = m.MountPath
+	}
+	if len(sessionMounts) != 2 || sessionMounts[workspaceVolume] != WorkspaceDir || sessionMounts[sessionSocketVolume] != SessionSocketDir {
+		t.Errorf("session mounts = %v, want workspace and session-socket only", sessionMounts)
+	}
+	if len(pod.Volumes) != 4 || pod.Volumes[0].Projected == nil || pod.Volumes[1].EmptyDir == nil ||
+		pod.Volumes[2].EmptyDir == nil || pod.Volumes[3].EmptyDir == nil {
+		t.Fatalf("volumes = %+v, want projected token and 3 emptyDir volumes", pod.Volumes)
 	}
 	tok := pod.Volumes[0].Projected.Sources[0].ServiceAccountToken
 	if tok == nil || tok.Audience != tokenAudience || tok.Path != tokenFile {
@@ -209,18 +278,112 @@ func TestJobsEnsureModelProxyOmitsSecretAndSetsEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get job: %v", err)
 	}
-	env := map[string]string{}
+	workerEnv := map[string]string{}
 	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
-		env[e.Name] = e.Value
+		workerEnv[e.Name] = e.Value
 		if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil {
-			env[e.Name] = "secret:" + e.ValueFrom.SecretKeyRef.Name
+			workerEnv[e.Name] = "secret:" + e.ValueFrom.SecretKeyRef.Name
 		}
 	}
-	if env["FACTORY_MODEL_PROXY"] != "true" {
-		t.Errorf("FACTORY_MODEL_PROXY = %q, want true", env["FACTORY_MODEL_PROXY"])
+	if workerEnv["FACTORY_MODEL_PROXY"] != "true" {
+		t.Errorf("FACTORY_MODEL_PROXY = %q, want true", workerEnv["FACTORY_MODEL_PROXY"])
 	}
-	if v, ok := env["ANTHROPIC_API_KEY"]; ok {
-		t.Errorf("ANTHROPIC_API_KEY = %q, want it omitted when ModelProxy is true", v)
+	if v, ok := workerEnv["ANTHROPIC_API_KEY"]; ok {
+		t.Errorf("worker ANTHROPIC_API_KEY = %q, want it omitted when ModelProxy is true", v)
+	}
+	for _, e := range job.Spec.Template.Spec.InitContainers[0].Env {
+		if e.Name == "ANTHROPIC_API_KEY" {
+			t.Errorf("session container has ANTHROPIC_API_KEY when ModelProxy is true")
+		}
+	}
+}
+
+func TestSplitResourcesConservesTotalAndRespectsBounds(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		total corev1.ResourceRequirements
+	}{
+		{
+			name: "dev cluster quota values",
+			total: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceCPU:              resource.MustParse("250m"),
+					corev1.ResourceMemory:           resource.MustParse("512Mi"),
+					corev1.ResourceEphemeralStorage: resource.MustParse("1Gi"),
+				},
+				Limits: corev1.ResourceList{
+					corev1.ResourceCPU:              resource.MustParse("2"),
+					corev1.ResourceMemory:           resource.MustParse("2Gi"),
+					corev1.ResourceEphemeralStorage: resource.MustParse("4Gi"),
+				},
+			},
+		},
+		{
+			name: "production defaults",
+			total: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceCPU:              resource.MustParse("1"),
+					corev1.ResourceMemory:           resource.MustParse("2Gi"),
+					corev1.ResourceEphemeralStorage: resource.MustParse("10Gi"),
+				},
+				Limits: corev1.ResourceList{
+					corev1.ResourceCPU:              resource.MustParse("4"),
+					corev1.ResourceMemory:           resource.MustParse("8Gi"),
+					corev1.ResourceEphemeralStorage: resource.MustParse("20Gi"),
+				},
+			},
+		},
+		{
+			name: "guaranteed qos equal request and limit",
+			total: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("256Mi")},
+				Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("256Mi")},
+			},
+		},
+		{
+			name: "tiny quantities",
+			total: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1m")},
+				Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2m")},
+			},
+		},
+		{
+			name:  "empty",
+			total: corev1.ResourceRequirements{},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w, s := splitResources(tc.total)
+			for name, want := range tc.total.Requests {
+				wq, sq := w.Requests[name], s.Requests[name]
+				got := wq.DeepCopy()
+				got.Add(sq)
+				if !got.Equal(want) {
+					t.Errorf("request %s: %s + %s = %s, want %s", name, wq.String(), sq.String(), got.String(), want.String())
+				}
+			}
+			for name, want := range tc.total.Limits {
+				wq, sq := w.Limits[name], s.Limits[name]
+				got := wq.DeepCopy()
+				got.Add(sq)
+				if !got.Equal(want) {
+					t.Errorf("limit %s: %s + %s = %s, want %s", name, wq.String(), sq.String(), got.String(), want.String())
+				}
+			}
+			for name, lim := range w.Limits {
+				if req, ok := w.Requests[name]; ok && req.Cmp(lim) > 0 {
+					t.Errorf("worker %s: request %s > limit %s", name, req.String(), lim.String())
+				}
+			}
+			for name, lim := range s.Limits {
+				if req, ok := s.Requests[name]; ok && req.Cmp(lim) > 0 {
+					t.Errorf("session %s: request %s > limit %s", name, req.String(), lim.String())
+				}
+			}
+		})
 	}
 }
 
@@ -239,7 +402,10 @@ func TestJobsEnsureRunsTheChainsImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c := job.Spec.Template.Spec.Containers[0]; c.Image != image || strings.Join(c.Args, " ") != "worker" {
-		t.Errorf("container %s %v, want %s running worker", c.Image, c.Args, image)
+		t.Errorf("worker container %s %v, want %s running worker", c.Image, c.Args, image)
+	}
+	if s := job.Spec.Template.Spec.InitContainers[0]; s.Image != image {
+		t.Errorf("session container image = %s, want %s", s.Image, image)
 	}
 	listed, err := j.List(t.Context())
 	if err != nil || len(listed) != 1 || listed[0].Image != image {
