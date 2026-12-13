@@ -3,8 +3,9 @@
 An input adapter turns a tracker's webhook deliveries into changes to work items. Adapters are the only code that
 knows a tracker's payloads, headers and vocabulary; everything after them sees the same `Change` values whatever
 the source, and makes them through the work service (`internal/work`), the only code that changes an item's state.
-The framework is `internal/adapters`; the GitHub adapter is `internal/adapters/github`. Jira is next (#8). The
-[API input adapter](#the-api-input-adapter) (#18) takes the same work from a direct call instead of a webhook.
+The framework is `internal/adapters`; the GitHub adapter is `internal/adapters/github` and the Jira adapter is
+`internal/adapters/jira` (#8). The [API input adapter](#the-api-input-adapter) (#18) takes the same work from a
+direct call instead of a webhook.
 
 ## The interface
 
@@ -39,6 +40,7 @@ A `Change` names its item by `ExternalID`, the item's ID in the adapter's source
 | `output` | `Pull` (`Repo`, `URL`, `Branch`, `SHA`, `Status`, `MergedAt`) | Reports a pull request. A merge or close of one an item recorded goes through `work.Service.ObservePull`. An open one no item has recorded is recorded on the item `ExternalID` names. |
 | `deployment` | `Deploy` (`Repo`, `Environment`, `SHA`, `Status`, `StartedAt`, `FinishedAt`, `ExternalID`, `URL`) | Reports a deployment that succeeded or failed, through `work.Service.RecordDeployment`, under the adapter's source. A deployment to an environment that is not production for the repository is ignored with the reason ([dora.md](dora.md)). |
 | `revert` | `Pull` (the reverted pull request), `ExternalURL` (the revert), `At` | Reports that a revert merged, through `work.Service.RecordRevert`: a change failure blaming the deployment that shipped the reverted output. A revert of a pull request the factory did not record, or that no production deployment shipped, is ignored with the reason. |
+| `ignore` | `Reason` | Does nothing and records `Reason` on the delivery, so an adapter can explain why it left an event alone (such as an unknown Jira status or an untracked project). |
 
 `adapters.Apply` makes a delivery's changes in order, as the actor `adapter/<source>`:
 
@@ -162,6 +164,73 @@ Where they already own a decision, the adapter defers to them:
   current status ([graph.md](architecture/graph.md#not-yet)). The poll also stays as the reconcile pass for
   deliveries that never arrive.
 
+## The Jira adapter
+
+### Configuration
+
+| Setting | Where | Meaning |
+| --- | --- | --- |
+| `FACTORY_JIRA_WEBHOOK_SECRET` | the server's environment; chart `jira.webhookSecretName` (a Secret with the key `secret`) | The Jira webhook's HMAC-SHA256 secret. Unset, `/webhooks/jira` answers `404`. |
+| `--jira-projects` | `FACTORY_JIRA_PROJECTS`; chart `jira.projects` | Comma-separated Jira project keys the factory tracks (case-insensitive), such as `FAC,ENG`. Required with the secret; deliveries for other projects are stored as `ignored`. |
+| `--jira-base-url` | `FACTORY_JIRA_BASE_URL`; chart `jira.baseUrl` | Jira site base URL for issue browse links (`<url>/browse/<KEY>`). Unset, derived from each webhook's `issue.self`. |
+| `--jira-repo-source` | `FACTORY_JIRA_REPO_SOURCE`; chart `jira.repoSource` | Where target repositories are read from: `components` (default), `labels`, or `custom_field`. |
+| `--jira-repo-field` | `FACTORY_JIRA_REPO_FIELD`; chart `jira.repoField` | Jira custom field ID for target repositories (for example `customfield_10050`). Required when `--jira-repo-source=custom_field`. |
+| `--jira-repo-prefix` | `FACTORY_JIRA_REPO_PREFIX`; chart `jira.repoPrefix` | Optional prefix stripped from repository labels or components, such as `repo:`. When set, only entries with the prefix count. |
+| `--jira-repo-org` | `FACTORY_JIRA_REPO_ORG`; chart `jira.repoOrg` | Optional default repository owner prepended as `<owner>/<name>` when a repository value has no `/`. |
+| `--jira-ready-status` | `FACTORY_JIRA_READY_STATUS`; chart `jira.readyStatus` | Jira status name mapped to `ready`, default `Ready`. |
+| `--jira-review-status` | `FACTORY_JIRA_REVIEW_STATUS`; chart `jira.reviewStatus` | Jira status name mapped to `in_review`, default `In Review`. |
+| `--jira-blocked-status` | `FACTORY_JIRA_BLOCKED_STATUS`; chart `jira.blockedStatus` | Jira status name mapped to `blocked`, default `Blocked`. |
+| `--jira-flag-field` | `FACTORY_JIRA_FLAG_FIELD`; chart `jira.flagField` | Jira custom field ID for the Flagged / Impediment field, default `customfield_10021`. A non-empty value marks the issue `blocked`. |
+| `--jira-status-map` | `FACTORY_JIRA_STATUS_MAP`; chart `jira.statusMap` | Comma-separated `status=state` overrides checked before the defaults, such as `Triage=design,QA=in_review`. Validated at startup. |
+
+### Registering the Jira webhook
+
+Jira Cloud must be able to reach the server over HTTPS.
+
+1. Generate a secret (`openssl rand -hex 32`) and give it to the server (the `factory-jira-webhook` Secret, see
+   [operations.md](operations.md#secrets)) along with the tracked project keys in `--jira-projects`.
+2. In Jira Cloud: **Settings -> System -> WebHooks -> Create a WebHook**.
+   - **URL:** `https://<server>/webhooks/jira`
+   - **Secret:** the same secret. Jira signs deliveries with HMAC-SHA256 in the `X-Hub-Signature` header (`sha256=<hex>`)
+     and sends a stable delivery ID in `X-Atlassian-Webhook-Identifier`.
+   - **Events:** Issue created, Issue updated, Issue deleted, Issue link created, Issue link deleted.
+   - Optionally filter with JQL (`project in (FAC, ENG)`) to reduce traffic; the adapter also ignores untracked projects.
+3. Configure where target repositories come from (`--jira-repo-source`, and `--jira-repo-prefix` / `--jira-repo-org` if
+   your Jira components or labels use short names like `repo:quark`).
+
+To rotate the secret, update it in Jira and in the server together and restart the server.
+
+### Mapping
+
+An issue is the item `<KEY>` (such as `FAC-123`) of source `jira`, with browse URL `<base>/browse/<KEY>`. Both plain
+string (v2) and Atlassian Document Format (v3) descriptions are supported.
+
+Statuses map in this order (case-insensitive):
+
+| Jira status / flag | Factory state |
+| --- | --- |
+| Explicit `--jira-status-map` match | Configured state |
+| Flagged (`--jira-flag-field` non-empty) or `--jira-blocked-status` (`Blocked`) | `blocked` |
+| `--jira-ready-status` (`Ready`) | `ready` |
+| `--jira-review-status` (`In Review`) | `in_review` |
+| Status category `To Do` (`new`) | `design` |
+| Status category `In Progress` (`indeterminate`) | `in_progress` |
+| Status category `Done` (`done`) with resolution `Done` or `Fixed` | `completed` |
+| Status category `Done` (`done`) with resolution `Won't Do`, `Won't Fix`, or `Duplicate` | `wont_fix` |
+| Any other status, or `Done` with another / missing resolution | `ignored` (reason names the status; logged once) |
+
+Events map as follows:
+
+| Jira webhook event | Change |
+| --- | --- |
+| `jira:issue_created` | Upsert the item (`ready` when mapped to `ready`, otherwise `design`), plus a transition when mapped to another state |
+| `jira:issue_updated` | When mapped to `design` or `ready`, upsert and transition; for other states, transition only |
+| `jira:issue_deleted` | Move to `wont_fix` (`Jira issue deleted`) |
+| `issuelink_created` (`blocks` / `is blocked by`) | Add dependency on the blocked issue; payloads with only numeric issue IDs (no keys) are `ignored` |
+| `issuelink_deleted` (`blocks` / `is blocked by`) | Remove dependency on the blocked issue |
+
+Every other event (such as comments or non-blocking issue links) is `ignored`.
+
 ## The API input adapter
 
 Work can also be enqueued by calling the factory directly, from a script, a CI job, a cron or a terminal, with no
@@ -236,9 +305,6 @@ is registered (`referenceResolvers` in `cmd/factory/webhooks.go`) whenever a Git
 without the webhook secret.
 
 ## Writing an adapter
-
-The Jira adapter (#8) is the next one; it should need nothing outside its own package and its registration. If it
-does, the framework is wrong and is fixed in that pull request.
 
 1. **A package** `internal/adapters/<source>` with a type that implements `Adapter`, and a `Config` for its secret
    and whatever the source needs (an allowlist, a status mapping). Nothing outside the package names the source's

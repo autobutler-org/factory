@@ -1,0 +1,17 @@
+{
+  "timestamp": 1710000022000,
+  "webhookEvent": "issuelink_created",
+  "issueLink": {
+    "id": 10202,
+    "sourceIssueId": 10010,
+    "destinationIssueId": 10001,
+    "sourceIssueKey": "FAC-10",
+    "destinationIssueKey": "FAC-123",
+    "issueLinkType": {
+      "id": 10003,
+      "name": "Relates",
+      "outwardName": "relates to",
+      "inwardName": "relates to"
+    }
+  }
+}

@@ -70,6 +70,7 @@ Create these before installing. The names are the chart defaults.
 | `factory` | `factory-api-token` | `token` | Bearer token for `/api/v1` |
 | `factory` | `factory-github-app` | `private-key.pem` | GitHub App private key (only with `github.appId`) |
 | `factory` | `factory-github-webhook` | `secret` | GitHub webhook secret (only with `github.webhookSecretName`) |
+| `factory` | `factory-jira-webhook` | `secret` | Jira webhook secret (only with `jira.webhookSecretName`) |
 | `factory` | `factory-oidc` | `client-secret` | OIDC client secret (only with `oidc.issuer`; [Sign-in](#sign-in)) |
 | `factory-workers` | `factory-model-api-key` | `api-key` | Model API key, given to workers as `ANTHROPIC_API_KEY` |
 
@@ -91,6 +92,15 @@ GitHub App, which needs the **Issues: read** repository permission for that.
 
 ```sh
 kubectl -n factory create secret generic factory-github-webhook --from-literal=secret="$(openssl rand -hex 32)"
+```
+
+The Jira webhook is also off by default. To take Jira Cloud deliveries at `POST /webhooks/jira`, create
+`factory-jira-webhook` with the key `secret`, set `jira.webhookSecretName: factory-jira-webhook` and `jira.projects`
+(the Jira project keys to track), and register the webhook in Jira as [adapters.md](adapters.md#registering-the-jira-webhook)
+describes.
+
+```sh
+kubectl -n factory create secret generic factory-jira-webhook --from-literal=secret="$(openssl rand -hex 32)"
 ```
 
 To rotate the API token, update `factory-api-token` and restart the server. Workers do not hold it: each worker pod

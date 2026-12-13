@@ -97,6 +97,57 @@ spec:
             - name: FACTORY_GITHUB_LABEL_PREFIX
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.jira }}
+            {{- if .webhookSecretName }}
+            - name: FACTORY_JIRA_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .webhookSecretName }}
+                  key: secret
+            - name: FACTORY_JIRA_PROJECTS
+              value: {{ required "jira.projects is required when jira.webhookSecretName is set" .projects | quote }}
+            {{- with .baseUrl }}
+            - name: FACTORY_JIRA_BASE_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .repoSource }}
+            - name: FACTORY_JIRA_REPO_SOURCE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .repoField }}
+            - name: FACTORY_JIRA_REPO_FIELD
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .repoPrefix }}
+            - name: FACTORY_JIRA_REPO_PREFIX
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .repoOrg }}
+            - name: FACTORY_JIRA_REPO_ORG
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .readyStatus }}
+            - name: FACTORY_JIRA_READY_STATUS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .reviewStatus }}
+            - name: FACTORY_JIRA_REVIEW_STATUS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .blockedStatus }}
+            - name: FACTORY_JIRA_BLOCKED_STATUS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .flagField }}
+            - name: FACTORY_JIRA_FLAG_FIELD
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .statusMap }}
+            - name: FACTORY_JIRA_STATUS_MAP
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.lease.lease }}
             - name: FACTORY_LEASE
               value: {{ . | quote }}

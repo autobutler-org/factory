@@ -1,0 +1,39 @@
+{
+  "timestamp": 1710000017000,
+  "webhookEvent": "jira:issue_updated",
+  "issue_event_type_name": "issue_updated",
+  "issue": {
+    "id": "10200",
+    "self": "https://autobutler.atlassian.net/rest/api/3/issue/10200",
+    "key": "FAC-200",
+    "fields": {
+      "summary": "Cross-repo refactor",
+      "description": "Touches multiple repositories.",
+      "project": {
+        "key": "FAC",
+        "name": "Factory"
+      },
+      "status": {
+        "name": "Ready",
+        "statusCategory": {
+          "key": "new",
+          "name": "To Do"
+        }
+      },
+      "resolution": null,
+      "components": [
+        { "name": "quark" },
+        { "name": "repo:infra" }
+      ],
+      "labels": [
+        "backend",
+        "repo:quark",
+        "repo:other-org/app"
+      ],
+      "customfield_10050": [
+        { "value": "quark" },
+        { "value": "other-org/app" }
+      ]
+    }
+  }
+}

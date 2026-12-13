@@ -92,6 +92,31 @@ github:
   # Prefix of the state labels (factory:design, factory:ready, factory:blocked). Empty keeps factory:.
   labelPrefix: ""
 
+# Jira Cloud webhooks at POST /webhooks/jira (docs/adapters.md). Off while webhookSecretName is empty.
+# The Secret must have the key `secret`; projects is required with it.
+jira:
+  webhookSecretName: ""
+  # Comma-separated Jira project keys the factory tracks, such as FAC,ENG. Required with webhookSecretName.
+  projects: ""
+  # Jira site base URL for issue browse links (<baseUrl>/browse/<KEY>). Empty derives it from issue.self.
+  baseUrl: ""
+  # Where target repositories are read from: components (default), labels, or custom_field.
+  repoSource: ""
+  # Jira custom field ID for target repositories. Required when repoSource is custom_field.
+  repoField: ""
+  # Optional prefix stripped from repository labels or components, such as repo:.
+  repoPrefix: ""
+  # Optional default repository owner prepended when a repository value has no /.
+  repoOrg: ""
+  # Jira status names mapped to ready, in_review and blocked. Empty keeps the defaults (Ready, In Review, Blocked).
+  readyStatus: ""
+  reviewStatus: ""
+  blockedStatus: ""
+  # Jira custom field ID for the Flagged / Impediment field. Empty keeps customfield_10021.
+  flagField: ""
+  # Comma-separated status=state overrides, such as Triage=design,QA=in_review.
+  statusMap: ""
+
 # Lease settings (docs/config.md). Empty leaves the binary's default.
 lease:
   lease: ""

@@ -1,0 +1,48 @@
+{
+  "timestamp": 1710000001000,
+  "webhookEvent": "jira:issue_created",
+  "issue_event_type_name": "issue_created",
+  "issue": {
+    "id": "10002",
+    "self": "https://autobutler.atlassian.net/rest/api/3/issue/10002",
+    "key": "FAC-124",
+    "fields": {
+      "summary": "Fix flaky retry test",
+      "description": {
+        "type": "doc",
+        "version": 1,
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              { "type": "text", "text": "See " },
+              { "type": "text", "text": "retry_test.go", "marks": [{ "type": "code" }] }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              { "type": "text", "text": "Wait on a channel instead of sleeping." }
+            ]
+          }
+        ]
+      },
+      "project": {
+        "key": "FAC",
+        "name": "Factory"
+      },
+      "status": {
+        "name": "Ready",
+        "statusCategory": {
+          "key": "new",
+          "name": "To Do"
+        }
+      },
+      "resolution": null,
+      "labels": [],
+      "components": [
+        { "name": "autobutler-org/quark" }
+      ]
+    }
+  }
+}

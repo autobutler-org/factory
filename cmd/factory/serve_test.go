@@ -23,6 +23,7 @@ func TestServeRefusesBeforeListening(t *testing.T) {
 	t.Setenv("FACTORY_API_TOKEN", "")
 	t.Setenv(db.DatabaseURLEnv, "")
 	t.Setenv(webhookSecretEnv, "")
+	t.Setenv(jiraWebhookSecretEnv, "")
 	t.Setenv(oidcSecretEnv, "")
 	oidc := []string{"--oidc-issuer", "https://id.example", "--oidc-client-id", "factory", "--oidc-roles", "admins=admin", "--public-url", "https://factory.example"}
 	tests := []struct {
@@ -57,6 +58,10 @@ func TestServeRefusesBeforeListening(t *testing.T) {
 		{name: "client without an issuer", args: []string{"--oidc-client-id", "factory"}, wantCode: 2, wantStderr: "--oidc-issuer"},
 		{name: "sign-in without a secret", args: oidc, wantCode: 2, wantStderr: oidcSecretEnv},
 		{name: "missing key file", args: []string{"--github-app-id", "1", "--github-app-key-file", "/nonexistent/app.pem"}, wantCode: 1, wantStderr: "/nonexistent/app.pem"},
+		{name: "jira bad repo source", args: []string{"--jira-repo-source", "bogus"}, wantCode: 2, wantStderr: "--jira-repo-source"},
+		{name: "jira custom field without field id", args: []string{"--jira-repo-source", "custom_field"}, wantCode: 2, wantStderr: "--jira-repo-field"},
+		{name: "jira bad status map", args: []string{"--jira-status-map", "QA=shipped"}, wantCode: 2, wantStderr: "--jira-status-map"},
+		{name: "jira bad base url", args: []string{"--jira-base-url", "jira.example.com"}, wantCode: 2, wantStderr: "--jira-base-url"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -79,6 +84,35 @@ func TestServeRefusesAWebhookSecretWithoutOrgs(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "--github-webhook-orgs") || strings.Contains(stderr.String(), "s3cret") {
 		t.Errorf("stderr = %q, want it to name --github-webhook-orgs and not the secret", stderr.String())
+	}
+}
+
+func TestServeRefusesAJiraWebhookSecretWithoutProjects(t *testing.T) {
+	t.Setenv(webhookSecretEnv, "")
+	t.Setenv(jiraWebhookSecretEnv, "jira-s3cret")
+	var stdout, stderr bytes.Buffer
+	if got := run(context.Background(), []string{"serve"}, &stdout, &stderr); got != 2 {
+		t.Errorf("exit code = %d, want 2 (stderr %q)", got, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "--jira-projects") || strings.Contains(stderr.String(), "jira-s3cret") {
+		t.Errorf("stderr = %q, want it to name --jira-projects and not the secret", stderr.String())
+	}
+}
+
+func TestServeAcceptsValidJiraConfig(t *testing.T) {
+	t.Setenv("FACTORY_API_TOKEN", "")
+	t.Setenv(db.DatabaseURLEnv, "")
+	t.Setenv(webhookSecretEnv, "")
+	t.Setenv(jiraWebhookSecretEnv, "jira-s3cret")
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{
+		"serve", "--jira-projects", "FAC,ENG",
+		"--jira-base-url", "https://autobutler.atlassian.net",
+		"--jira-repo-source", "labels", "--jira-repo-prefix", "repo:", "--jira-repo-org", "autobutler-org",
+		"--jira-status-map", "Triage=design,QA=in_review",
+	}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), db.ErrNoDatabaseURL.Error()) {
+		t.Errorf("exit %d, stderr %q; want 1 (%s)", code, stderr.String(), db.ErrNoDatabaseURL)
 	}
 }
 
