@@ -56,7 +56,7 @@ func (h handlers) registerPod(w http.ResponseWriter, r *http.Request, token stri
 		return
 	}
 	reg, err := h.cfg.Work.RegisterPod(r.Context(), work.WorkerInput{Capabilities: req.Capabilities, Version: req.Version},
-		work.Pod{Sandbox: id.Sandbox, Key: id.Key, UID: id.PodUID, IP: id.PodIP})
+		work.Pod{Sandbox: id.Sandbox, Key: id.Key, Name: id.Pod, UID: id.PodUID, IP: id.PodIP})
 	if err != nil {
 		h.fail(w, r, err)
 		return

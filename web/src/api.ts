@@ -172,6 +172,35 @@ export type ReplayResult = {
   reason: string;
 };
 
+// Live preview of in-review work (GET /api/v1/work/{id}/previews).
+export type Preview = {
+  id: string;
+  work_item_id: string;
+  step_id: string;
+  repo: string;
+  branch: string;
+  commit_sha: string;
+  pod_name: string;
+  port: number;
+  url: string;
+  state: string;
+  stop_reason: string;
+  created_at: string;
+  ready_at: string | null;
+  expires_at: string;
+  stopped_at: string | null;
+  first_opened_by: string;
+  first_opened_at: string | null;
+};
+
+export type PreviewsResponse = {
+  previews: Preview[];
+};
+
+export type StopPreviewResponse = {
+  stopped: Preview[];
+};
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;

@@ -37,7 +37,9 @@
 // EndExec, records the session; the API runs it.
 // PutStepOutput and StepOutput keep and read
 // the output of a step's gate run, capped at MaxStepOutputBytes and kept for
-// StepOutputRetention. With WithTracer, each attempt at an item is one
+// StepOutputRetention. ReportPreview, Previews, StartPreview and StopPreview
+// track live previews of in-review work (#29) without letting preview failures
+// fail the work item. With WithTracer, each attempt at an item is one
 // trace: its context is stored on the planned or claimed event and handed
 // to workers in step claims (trace.go, docs/observability.md). For the input
 // adapters (#7) it stores each webhook delivery in inbound_events, which
@@ -198,6 +200,8 @@ type Service struct {
 	configs *Configs
 	// tracer records each attempt's server spans (trace.go).
 	tracer trace.Tracer
+	// maxPreviewTTL, when positive, caps preview TTLs reported by workers.
+	maxPreviewTTL time.Duration
 }
 
 // New returns a Service backed by pool with lease.DefaultPolicy.
@@ -583,6 +587,12 @@ func transition(ctx context.Context, q *db.Queries, item db.WorkItem, to, reason
 			return db.WorkItem{}, fmt.Errorf("cancel steps: %w", err)
 		}
 	}
+	// Leaving in_review or any active state stops active previews for the item.
+	if (item.State == InReview && to != InReview) || !active(to) {
+		if _, err := stopItemPreviews(ctx, q, item.ID, "state_changed", actor, active(to)); err != nil {
+			return db.WorkItem{}, err
+		}
+	}
 	if payload == nil {
 		payload = map[string]any{}
 	}
@@ -700,6 +710,13 @@ func (s *Service) ObservePull(ctx context.Context, id string, o OutputInput, act
 		}
 		changed = true
 		if _, err := recordOutput(ctx, q, item, o, actor); err != nil {
+			return err
+		}
+		stopReason := "pr_merged"
+		if o.Status == OutputClosed {
+			stopReason = "pr_closed"
+		}
+		if _, err := stopRepoPreviews(ctx, q, item.ID, o.Repo, stopReason, actor, true); err != nil {
 			return err
 		}
 		if o.Status == OutputClosed {

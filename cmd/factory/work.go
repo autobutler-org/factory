@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/autobutler-org/factory/internal/db"
 	"github.com/autobutler-org/factory/internal/work"
@@ -193,4 +194,121 @@ func printTimeline(s streams, events []db.WorkEvent) {
 		fmt.Fprintf(t, "  %s\t%s %s\t%s\n", when(e.At), e.ActorKind, e.ActorID, what)
 	}
 	_ = t.Flush()
+}
+
+func workPreviewCommand() command {
+	return command{
+		name:    "work preview",
+		args:    "<id> [start|stop]",
+		summary: "Show, start, or stop live previews for a work item.",
+		about: `Show live previews for a work item, or start or stop one. Without an action,
+prints the item's previews with their repository, state, URL, time remaining,
+and commit SHA.`,
+		env: clientEnv,
+		setup: func(fs *flag.FlagSet) runner {
+			cf := addClientFlags(fs)
+			repo := fs.String("repo", "", "target this `repository` (owner/name) when starting or stopping a preview")
+			asJSON := fs.Bool("json", false, "write JSON output (short for --output json)")
+			return func(ctx context.Context, args []string, s streams) int {
+				action := ""
+				if len(args) == 2 {
+					action = args[1]
+					if action != "start" && action != "stop" {
+						return usageError(s, "work preview", fmt.Sprintf("unknown action %q; use start or stop, or omit to list previews", action))
+					}
+				}
+				c, code := cf.connect(ctx, s, "work preview")
+				if c == nil {
+					return code
+				}
+				useJSON := c.json || *asJSON
+				id := args[0]
+				switch action {
+				case "":
+					previews, err := c.Previews(ctx, id)
+					if err != nil {
+						return c.fail(s, err, findItem)
+					}
+					if useJSON {
+						return printJSON(s, map[string]any{"previews": previews})
+					}
+					if len(previews) == 0 {
+						fmt.Fprintln(s.out, "No previews for this work item.")
+						return 0
+					}
+					printPreviews(s, previews, time.Now())
+					return 0
+				case "start":
+					step, err := c.StartPreview(ctx, id, *repo)
+					if err != nil {
+						return c.fail(s, err, findItem)
+					}
+					if useJSON {
+						return printJSON(s, map[string]any{"step": step})
+					}
+					fmt.Fprintf(s.out, "Preview starting for %s (%s).\n", step.Key, step.State)
+					return 0
+				case "stop":
+					stopped, err := c.StopPreview(ctx, id, *repo, "")
+					if err != nil {
+						return c.fail(s, err, findItem)
+					}
+					if useJSON {
+						return printJSON(s, map[string]any{"stopped": stopped})
+					}
+					if len(stopped) == 0 {
+						fmt.Fprintln(s.out, "No active previews to stop.")
+						return 0
+					}
+					for _, p := range stopped {
+						fmt.Fprintf(s.out, "Stopped preview for %s (%s).\n", p.Repo, p.PodName)
+					}
+					return 0
+				}
+				return 0
+			}
+		},
+	}
+}
+
+func printPreviews(s streams, previews []work.Preview, now time.Time) {
+	t := newTable(s.out)
+	fmt.Fprintln(t, "REPO\tSTATE\tURL\tREMAINING\tCOMMIT")
+	for _, p := range previews {
+		previewURL := p.URL
+		if previewURL == "" {
+			previewURL = "-"
+		}
+		remaining := "-"
+		if p.State == work.PreviewStarting || p.State == work.PreviewReady {
+			remaining = formatRemaining(p.ExpiresAt.Sub(now))
+		}
+		commit := p.CommitSHA
+		if len(commit) > 7 {
+			commit = commit[:7]
+		}
+		if commit == "" {
+			commit = "-"
+		}
+		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\n", p.Repo, p.State, previewURL, remaining, commit)
+	}
+	_ = t.Flush()
+}
+
+func formatRemaining(d time.Duration) string {
+	if d <= 0 {
+		return "expired"
+	}
+	if d < time.Minute {
+		return "<1m"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	}
+	hours := int(d / time.Hour)
+	mins := int((d % time.Hour) / time.Minute)
+	if mins == 0 {
+		return fmt.Sprintf("%dh", hours)
+	}
+	return fmt.Sprintf("%dh%dm", hours, mins)
 }

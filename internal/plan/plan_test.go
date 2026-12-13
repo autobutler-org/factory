@@ -23,12 +23,15 @@ func TestGolden(t *testing.T) {
 	ordered := plan.DefaultRepoConfig()
 	ordered.After = []string{"o/lib"}
 	ordered.RequireApproval = true
+	withPreview := plan.DefaultRepoConfig()
+	withPreview.Preview = &plan.PreviewConfig{Port: 3000, ReadyPath: "/healthz", TTL: "8h"}
 	cases := []struct {
 		name    string
 		repos   []string
 		configs map[string]plan.RepoConfig
 	}{
 		{"one-repo", []string{"o/quark"}, nil},
+		{"one-repo-with-preview", []string{"o/quark"}, map[string]plan.RepoConfig{"o/quark": withPreview}},
 		{"two-independent-repos", []string{"o/quark", "o/web"}, nil},
 		{"two-ordered-repos", []string{"o/lib", "o/app"}, map[string]plan.RepoConfig{"o/app": ordered}},
 	}
@@ -415,6 +418,67 @@ func TestGateChanged(t *testing.T) {
 	for result, want := range cases {
 		if got := plan.GateChanged(json.RawMessage(result)); got != want {
 			t.Errorf("%s: %v, want %v", result, got, want)
+		}
+	}
+}
+
+func TestPreviewSideBranchProperties(t *testing.T) {
+	// Repos without Preview emit zero preview steps.
+	noPreview, err := plan.Plan(plan.Item{ID: itemID, Repos: []string{"o/a", "o/b"}}, nil, plan.DefaultTemplate())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range noPreview.Steps {
+		if s.Kind == plan.Preview {
+			t.Fatalf("unexpected preview step %s without preview config", s.Key)
+		}
+	}
+
+	// Repos with Preview emit a preview side-branch that never blocks review,
+	// await_checks, await_approval, merge, or downstream after repos.
+	for _, rounds := range []int{0, 1, 2} {
+		for _, merge := range []bool{false, true} {
+			for _, approval := range []bool{false, true} {
+				cfgA := plan.RepoConfig{
+					ReviewRounds:    rounds,
+					RequireApproval: approval,
+					Merge:           merge,
+					Image:           "ghcr.io/autobutler-org/web-worker:1.0",
+					Preview:         &plan.PreviewConfig{Port: 3000, ReadyPath: "/healthz", TTL: "8h"},
+				}
+				cfgB := plan.DefaultRepoConfig()
+				cfgB.After = []string{"o/a"}
+				g, err := plan.Plan(plan.Item{ID: itemID, Repos: []string{"o/a", "o/b"}}, map[string]plan.RepoConfig{"o/a": cfgA, "o/b": cfgB}, plan.DefaultTemplate())
+				if err != nil {
+					t.Fatalf("rounds=%d merge=%v approval=%v: %v", rounds, merge, approval, err)
+				}
+				checkGraph(t, g)
+				var prev *plan.Step
+				for i := range g.Steps {
+					s := &g.Steps[i]
+					if s.Kind == plan.Preview {
+						if prev != nil {
+							t.Fatalf("duplicate preview step %s", s.Key)
+						}
+						prev = s
+					}
+					if slices.Contains(s.DependsOn, "o/a/preview") {
+						t.Fatalf("step %s depends on o/a/preview; preview must never block anything", s.Key)
+					}
+				}
+				if prev == nil {
+					t.Fatal("missing o/a/preview step")
+				}
+				if prev.Key != "o/a/preview" || prev.SandboxKey != itemID+"/o/a/preview" {
+					t.Errorf("preview step = %+v, want key o/a/preview and sandbox %s", prev, itemID+"/o/a/preview")
+				}
+				if !slices.Equal(prev.DependsOn, []string{"o/a/open_pr"}) {
+					t.Errorf("preview depends_on = %v, want [o/a/open_pr]", prev.DependsOn)
+				}
+				if prev.Params["port"] != 3000 || prev.Params["ready_path"] != "/healthz" || prev.Params["ttl"] != "8h" || prev.Params["image"] != cfgA.Image {
+					t.Errorf("preview params = %v", prev.Params)
+				}
+			}
 		}
 	}
 }

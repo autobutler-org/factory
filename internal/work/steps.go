@@ -1,6 +1,7 @@
 package work
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -477,6 +478,9 @@ func (s *Service) finishStep(ctx context.Context, q *db.Queries, item db.WorkIte
 	}
 	switch {
 	case r.Outcome == StepBlocked:
+		if step.Kind == plan.Preview {
+			return failPreviewStep(ctx, q, item, step, result, r.Reason, actor)
+		}
 		return endStepAndItem(ctx, q, item, step, result, Blocked, r.Reason, actor)
 	case r.Outcome == StepFailed:
 		return s.failStepAttempt(ctx, q, item, step, result, r.Reason, r.Retryable, actor)
@@ -488,6 +492,16 @@ func (s *Service) finishStep(ctx context.Context, q *db.Queries, item db.WorkIte
 	if err != nil {
 		return db.WorkStep{}, fmt.Errorf("finish step: %w", err)
 	}
+	if step.Kind == plan.Preview {
+		reason := cmp.Or(r.Reason, "stopped")
+		stopped, err := q.StopPreviewByStep(ctx, db.StopPreviewByStepParams{StepID: step.ID, StopReason: reason})
+		if err != nil {
+			return db.WorkStep{}, fmt.Errorf("stop preview rows: %w", err)
+		}
+		if err := recordStoppedPreviews(ctx, q, item.ID, stopped, reason, actor, false); err != nil {
+			return db.WorkStep{}, err
+		}
+	}
 	if err := schedule(ctx, q, step.GraphID); err != nil {
 		return db.WorkStep{}, err
 	}
@@ -495,13 +509,17 @@ func (s *Service) finishStep(ctx context.Context, q *db.Queries, item db.WorkIte
 }
 
 // failStepAttempt counts an attempt on the step, then hands it out again
-// after the retry delay, or gives up and fails the item.
+// after the retry delay, or gives up and fails the item (or only the step for
+// a preview step).
 func (s *Service) failStepAttempt(ctx context.Context, q *db.Queries, item db.WorkItem, step db.WorkStep, result json.RawMessage, reason string, retryable bool, actor Actor) (db.WorkStep, error) {
 	step, err := q.IncrementStepAttempts(ctx, step.ID)
 	if err != nil {
 		return db.WorkStep{}, fmt.Errorf("count attempt: %w", err)
 	}
 	if s.policy.AfterFailure(int(step.Attempts), retryable) == lease.GiveUp {
+		if step.Kind == plan.Preview {
+			return failPreviewStep(ctx, q, item, step, result, fmt.Sprintf("step %s failed after %d attempts: %s", step.Key, step.Attempts, reason), actor)
+		}
 		return endStepAndItem(ctx, q, item, step, result, Failed, fmt.Sprintf("step %s failed after %d attempts: %s", step.Key, step.Attempts, reason), actor)
 	}
 	step, err = q.ReturnStep(ctx, db.ReturnStepParams{ID: step.ID, DelaySeconds: s.policy.RetryDelay.Seconds()})

@@ -17,6 +17,7 @@ _factory() {
     "work checkout" | "work checkout "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
     "migrate down" | "migrate down "*) COMPREPLY=($(compgen -W "--database-url" -- "$cur")) ;;
     "work enqueue" | "work enqueue "*) COMPREPLY=($(compgen -W "--blocked-by --body --external-id --external-url --file --from-file --idempotency-key --output --priority --repos --requires --server --source --state --title" -- "$cur")) ;;
+    "work preview" | "work preview "*) COMPREPLY=($(compgen -W "--json --output --repo --server" -- "$cur")) ;;
     "work release" | "work release "*) COMPREPLY=($(compgen -W "--output --reason --server" -- "$cur")) ;;
     "workers list" | "workers list "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
     "tokens list" | "tokens list "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
@@ -38,7 +39,7 @@ _factory() {
     "worker" | "worker "*) COMPREPLY=($(compgen -W "--clone-dir --contained --git-url --github-api-url --harnesses --model-proxy --sandbox --sandbox-key --session-socket --token-file --url --work-dir" -- "$cur")) ;;
     "login" | "login "*) COMPREPLY=($(compgen -W "--server" -- "$cur")) ;;
     "serve" | "serve "*) COMPREPLY=($(compgen -W "--addr --allow-unauthenticated --database-url --github-api-url --github-app-id --github-app-key-file --github-label-prefix --github-webhook-orgs --internal-addr --jira-base-url --jira-blocked-status --jira-flag-field --jira-projects --jira-ready-status --jira-repo-field --jira-repo-org --jira-repo-prefix --jira-repo-source --jira-review-status --jira-status-map --launcher --launcher-allowed-images --launcher-capabilities --launcher-image --launcher-limits --launcher-max-sandboxes --launcher-model-key-secret --launcher-namespace --launcher-node-selector --launcher-pending-timeout --launcher-poll-interval --launcher-requests --launcher-runtime-class --launcher-server-url --launcher-service-account --launcher-tolerations --lease --max-attempts --metrics-addr --model-proxy-upstream --oidc-cli-client-id --oidc-client-id --oidc-issuer --oidc-roles --public-url --retry-delay --stuck-after --trusted-proxies" -- "$cur")) ;;
-    "work" | "work "*) COMPREPLY=($(compgen -W "checkout claim enqueue exec list logs move release show steal" -- "$cur")) ;;
+    "work" | "work "*) COMPREPLY=($(compgen -W "checkout claim enqueue exec list logs move preview release show steal" -- "$cur")) ;;
     "") COMPREPLY=($(compgen -W "adapters completion doctor login migrate serve session-agent status tokens version work worker workers" -- "$cur")) ;;
   esac
 }

@@ -32,6 +32,8 @@ type Pod struct {
 	Sandbox string
 	// Key is the sandbox key the launcher gave the Job.
 	Key string
+	// Name is the pod's name.
+	Name string
 	// UID is the pod's uid.
 	UID string
 	// IP is the pod's cluster IP, as reported by its status.
@@ -89,7 +91,7 @@ func (s *Service) RegisterPod(ctx context.Context, in WorkerInput, pod Pod) (Pod
 		}
 		_, err = q.BindWorkerCredential(ctx, db.BindWorkerCredentialParams{
 			WorkerID: w.ID, PodUid: pod.UID, SandboxKey: pod.Key,
-			CredentialHash: credHash[:], ModelProxyHash: proxyHash[:], PodIp: pod.IP,
+			CredentialHash: credHash[:], ModelProxyHash: proxyHash[:], PodName: pod.Name, PodIp: pod.IP,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("pod %s of %s: %w", pod.UID, pod.Sandbox, ErrAlreadyRegistered)

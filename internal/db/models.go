@@ -162,6 +162,28 @@ type WorkOutput struct {
 	MergedAt      *time.Time `json:"merged_at"`
 }
 
+type WorkPreview struct {
+	ID            string     `json:"id"`
+	WorkItemID    string     `json:"work_item_id"`
+	StepID        string     `json:"step_id"`
+	Repo          string     `json:"repo"`
+	Branch        string     `json:"branch"`
+	CommitSha     string     `json:"commit_sha"`
+	PodName       string     `json:"pod_name"`
+	PodIp         string     `json:"pod_ip"`
+	Port          int32      `json:"port"`
+	Url           string     `json:"url"`
+	State         string     `json:"state"`
+	StopReason    string     `json:"stop_reason"`
+	PrCommentID   int64      `json:"pr_comment_id"`
+	CreatedAt     time.Time  `json:"created_at"`
+	ReadyAt       *time.Time `json:"ready_at"`
+	ExpiresAt     time.Time  `json:"expires_at"`
+	StoppedAt     *time.Time `json:"stopped_at"`
+	FirstOpenedBy string     `json:"first_opened_by"`
+	FirstOpenedAt *time.Time `json:"first_opened_at"`
+}
+
 type WorkStep struct {
 	ID              string          `json:"id"`
 	GraphID         string          `json:"graph_id"`
@@ -207,4 +229,5 @@ type WorkerCredential struct {
 	CreatedAt      time.Time `json:"created_at"`
 	ModelProxyHash []byte    `json:"model_proxy_hash"`
 	PodIp          string    `json:"pod_ip"`
+	PodName        string    `json:"pod_name"`
 }

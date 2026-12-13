@@ -164,12 +164,16 @@ Each repository the worker changes keeps its settings on its default branch:
 | `image` | the server's `--launcher-image` | The dev container image this repository's sandboxes run in: a full reference with registry host and a tag or digest, such as `ghcr.io/autobutler-org/quark-worker:1.4.0` or `...@sha256:<digest>`. It must be under a prefix in the server's `--launcher-allowed-images`. See [operations.md](operations.md#giving-a-repository-its-own-tools). |
 | `[automate] merge` | `"on"` | `"off"` leaves the pull request for a person. |
 | `[delivery] production_environments` | `["production"]` | The deployment environments whose deployments count as production for the delivery metrics ([dora.md](dora.md)). A deployment to any other environment is not stored. |
+| `[preview] command` | none, required when `[preview]` is set | Shell command that starts a live preview server for in-review work. |
+| `[preview] port` | none, required when `[preview]` is set | Unprivileged TCP port (`1024`–`65535`) the preview server listens on. |
+| `[preview] ready_path` | unset | Optional HTTP path starting with `/` polled to determine when the preview is ready. |
+| `[preview] ttl` | `8h` | Optional positive Go duration after which the preview expires. |
 
 Unknown keys are an error. Two readers use the file. The worker reads `gate`, `gate_timeout` and `session_timeout`
 from its checkout of the base branch, and a missing file or `gate` fails the item's `workspace` step for good. The
 server reads the whole file when it plans an item, through the code host at each repository's default branch with an
 installation token for that repository, and plans with `review_rounds`, `require_approval`, `after`,
-`[automate] merge` and `image`:
+`[automate] merge`, `image`, and `[preview]`:
 
 - A missing or invalid file, or an `image` that is malformed or not allowed, moves the item to `blocked` with a
   reason that names the repository and the problem. Fix the file, then move the item back to `ready`.

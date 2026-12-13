@@ -141,7 +141,9 @@ FOR UPDATE OF w SKIP LOCKED;
 SELECT s.id FROM work_steps s
 JOIN work_graphs g ON g.id = s.graph_id
 JOIN work_items w ON w.id = g.work_item_id
-WHERE s.state = 'running' AND s.stage_reported_at <= now() - make_interval(secs => @stuck_seconds::float8)
+WHERE s.state = 'running'
+  AND s.stage_reported_at <= now() - make_interval(secs => @stuck_seconds::float8)
+  AND NOT (s.kind = 'preview' AND s.stage = 'preview_ready')
 ORDER BY s.stage_reported_at
 LIMIT @max_rows
 FOR UPDATE OF w SKIP LOCKED;
@@ -172,11 +174,32 @@ SELECT count(*) FROM work_steps WHERE sandbox_key = @sandbox_key AND state IN ('
 
 -- name: SandboxImage :one
 -- The image the chain with this sandbox key runs in, as its current graph's
--- workspace step records it; '' for the launcher's default.
+-- workspace or preview step records it; '' for the launcher's default.
 SELECT coalesce(s.params->>'image', '')::text FROM work_steps s
 JOIN work_graphs g ON g.id = s.graph_id AND g.state = 'current'
-WHERE s.sandbox_key = @sandbox_key AND s.kind = 'workspace'
+WHERE s.sandbox_key = @sandbox_key AND s.kind IN ('workspace', 'preview')
 LIMIT 1;
+
+-- name: ResetPreviewStep :one
+-- Resets a preview step to ready so the launcher starts a fresh preview sandbox.
+UPDATE work_steps
+SET state = 'ready', attempts = 0, claimed_by = NULL, lease_expires_at = NULL,
+    stage = '', stage_reported_at = NULL, available_at = now(), result = 'null',
+    started_at = NULL, finished_at = NULL
+WHERE id = @id AND kind = 'preview'
+RETURNING *;
+
+-- name: CancelStep :execrows
+-- Cancels one unfinished step.
+UPDATE work_steps
+SET state = 'canceled', claimed_by = NULL, lease_expires_at = NULL, finished_at = now()
+WHERE id = @id AND state IN ('pending', 'ready', 'running');
+
+-- name: GetWorkStepByKey :one
+SELECT * FROM work_steps WHERE graph_id = @graph_id AND key = @key;
+
+-- name: ListPreviewSteps :many
+SELECT * FROM work_steps WHERE graph_id = @graph_id AND kind = 'preview' ORDER BY position;
 
 -- name: PickServerStep :one
 -- The next step the server runs itself: one with no sandbox that is not a

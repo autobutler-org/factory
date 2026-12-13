@@ -1,6 +1,6 @@
 {
   "template": "default",
-  "inputs_hash": "e915369c31f4e4d16933a27957bc0585101328c63b885147b91ba65d2182df1f",
+  "inputs_hash": "d9c078b7a6d6a038870679bfb977feb35f5cdaf618be4b5415fa25609adfb7c8",
   "steps": [
     {
       "key": "o/quark/workspace",

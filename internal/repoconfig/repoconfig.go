@@ -50,6 +50,13 @@
 //	# Optional. The deployment environments that count as production for
 //	# the delivery metrics (docs/dora.md). Absent means ["production"].
 //	production_environments = ["production"]
+//
+//	[preview]
+//	# Optional. Serve a live preview of in-review work from its own sandbox.
+//	command = "make preview"
+//	port = 3000
+//	ready_path = "/healthz"
+//	ttl = "8h"
 package repoconfig
 
 import (
@@ -74,6 +81,8 @@ const (
 	// DefaultSessionTimeout is the session deadline when session_timeout is
 	// absent.
 	DefaultSessionTimeout = 2 * time.Hour
+	// DefaultPreviewTTL is how long a preview stays up when preview.ttl is absent.
+	DefaultPreviewTTL = 8 * time.Hour
 )
 
 // Switch values for the [automate] table.
@@ -86,6 +95,18 @@ const (
 // TOML, an unknown key, a missing gate, or a bad value. Retrying does not
 // change it; the repository's config has to be fixed.
 var ErrInvalid = errors.New("invalid repository config")
+
+// PreviewConfig configures live previews served from an in-review pod.
+type PreviewConfig struct {
+	// Command is the shell command that starts the preview server.
+	Command string
+	// Port is the unprivileged TCP port (1024..65535) the preview listens on.
+	Port int
+	// ReadyPath is an optional HTTP path starting with "/" polled for readiness.
+	ReadyPath string
+	// TTL is how long a preview runs before expiring.
+	TTL time.Duration
+}
 
 // Config is one repository's factory configuration.
 type Config struct {
@@ -110,6 +131,8 @@ type Config struct {
 	// ProductionEnvironments are the deployment environments whose
 	// deployments count as production for the delivery metrics.
 	ProductionEnvironments []string
+	// Preview configures live previews when [preview] is set; nil when absent.
+	Preview *PreviewConfig
 }
 
 // DefaultProductionEnvironments are the production environments of a
@@ -118,7 +141,22 @@ func DefaultProductionEnvironments() []string { return []string{"production"} }
 
 // Plan is the part of c the planner reads.
 func (c Config) Plan() plan.RepoConfig {
-	return plan.RepoConfig{ReviewRounds: c.ReviewRounds, RequireApproval: c.RequireApproval, Merge: c.Merge, After: c.After, Image: c.Image}
+	var preview *plan.PreviewConfig
+	if c.Preview != nil {
+		preview = &plan.PreviewConfig{
+			Port:      c.Preview.Port,
+			ReadyPath: c.Preview.ReadyPath,
+			TTL:       c.Preview.TTL.String(),
+		}
+	}
+	return plan.RepoConfig{
+		ReviewRounds:    c.ReviewRounds,
+		RequireApproval: c.RequireApproval,
+		Merge:           c.Merge,
+		After:           c.After,
+		Image:           c.Image,
+		Preview:         preview,
+	}
 }
 
 // file is the TOML shape of [Config].
@@ -136,6 +174,12 @@ type file struct {
 	Delivery struct {
 		ProductionEnvironments []string `toml:"production_environments"`
 	} `toml:"delivery"`
+	Preview *struct {
+		Command   string `toml:"command"`
+		Port      int    `toml:"port"`
+		ReadyPath string `toml:"ready_path"`
+		TTL       string `toml:"ttl"`
+	} `toml:"preview"`
 }
 
 // Parse validates config bytes. name, usually the path, is used in error
@@ -196,6 +240,28 @@ func Parse(name string, data []byte) (Config, error) {
 				"remove the key to use [\"production\"]", ErrInvalid, name, production)
 		}
 	}
+	var preview *PreviewConfig
+	if raw.Preview != nil {
+		if strings.TrimSpace(raw.Preview.Command) == "" {
+			return Config{}, fmt.Errorf("%w: %s: preview.command is missing or empty; set command = \"<command>\" under [preview]", ErrInvalid, name)
+		}
+		if raw.Preview.Port < 1024 || raw.Preview.Port > 65535 {
+			return Config{}, fmt.Errorf("%w: %s: preview.port = %d must be an unprivileged port between 1024 and 65535", ErrInvalid, name, raw.Preview.Port)
+		}
+		if raw.Preview.ReadyPath != "" && (!strings.HasPrefix(raw.Preview.ReadyPath, "/") || strings.ContainsFunc(raw.Preview.ReadyPath, unicode.IsSpace)) {
+			return Config{}, fmt.Errorf("%w: %s: preview.ready_path = %q must start with \"/\" and contain no spaces", ErrInvalid, name, raw.Preview.ReadyPath)
+		}
+		ttl, err := duration(name, "preview.ttl", raw.Preview.TTL, DefaultPreviewTTL)
+		if err != nil {
+			return Config{}, err
+		}
+		preview = &PreviewConfig{
+			Command:   raw.Preview.Command,
+			Port:      raw.Preview.Port,
+			ReadyPath: raw.Preview.ReadyPath,
+			TTL:       ttl,
+		}
+	}
 	return Config{
 		ProductionEnvironments: production,
 		Image:                  image,
@@ -206,6 +272,7 @@ func Parse(name string, data []byte) (Config, error) {
 		RequireApproval:        raw.RequireApproval,
 		Merge:                  merge,
 		After:                  raw.After,
+		Preview:                preview,
 	}, nil
 }
 

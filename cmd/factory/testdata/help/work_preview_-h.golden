@@ -1,0 +1,26 @@
+$ factory work preview -h
+exit 0
+--- stdout
+usage: factory work preview [flags] <id> [start|stop]
+
+Show live previews for a work item, or start or stop one. Without an action,
+prints the item's previews with their repository, state, URL, time remaining,
+and commit SHA.
+
+Flags:
+  --json
+      write JSON output (short for --output json)
+  --output FORMAT
+      output format: table or json (default table)
+  --repo REPOSITORY
+      target this repository (owner/name) when starting or stopping a preview
+  --server URL
+      the factory server's URL, such as http://127.0.0.1:8080 (default
+      $FACTORY_SERVER)
+
+Environment:
+  FACTORY_SERVER       the server's URL when --server is not given
+  FACTORY_API_TOKEN    an API token from 'factory tokens create', or the
+                       token the server was started with. When unset, the
+                       sign-in 'factory login' stored for the server is used
+--- stderr

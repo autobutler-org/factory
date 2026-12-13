@@ -219,7 +219,7 @@ worker), each `pass`, `fail` or `skip`. A failing check is still a `200`. `facto
 [cli.md](cli.md#factory-doctor).
 
 Cluster workers claim steps (`POST /api/v1/workers/{id}/claim`) and report on them under
-`/api/v1/steps/{id}/` (`stage`, `result`, `release`, and `PUT output` for a gate's output); adapters complete wait steps with
+`/api/v1/steps/{id}/` (`stage`, `result`, `release`, `preview`, and `PUT output` for a gate's output); adapters complete wait steps with
 `POST /api/v1/steps/{id}/complete`. Developers claim whole items under `/api/v1/work/{id}/` (`claim`, `stage`,
 `result`, `release`, `outputs`). Either kind of claimant gets code host tokens, and the identity to commit as, from
 `POST /api/v1/work/{id}/codehost-token`. All of it is specified in [architecture/workers.md](architecture/workers.md), with
@@ -244,6 +244,38 @@ When `ANTHROPIC_API_KEY` is set on `factory serve` (#81), the server mounts an A
   `X-Forwarded-*` headers, injects its own `ANTHROPIC_API_KEY`, caps request bodies at 32 MiB, clears the per-request
   write deadline, and streams upstream responses (including SSE) unbuffered. When `ANTHROPIC_API_KEY` is unset,
   `/proxy/anthropic/*` is not mounted and returns `404`.
+
+## Previews
+
+Live previews of in-review work (#29) run in dedicated preview sandboxes and are tracked per work item. Internal pod
+IPs are kept in Postgres only and never returned in API responses.
+
+### List an item's previews: `GET /api/v1/work/{id}/previews`
+
+Needs `work:read`. Returns `200 {"previews": [...]}` ordered newest first. Each preview includes `id`, `work_item_id`,
+`step_id`, `repo`, `branch`, `commit_sha`, `pod_name`, `port`, `url`, `state` (`starting`, `ready`, `stopped`, or
+`failed`), `stop_reason`, `created_at`, `ready_at`, `expires_at`, `stopped_at`, `first_opened_by`, and
+`first_opened_at`.
+
+### Start or restart a preview: `POST /api/v1/work/{id}/previews/start`
+
+Needs `work:write`. Optional body `{"repo": "owner/name"}` (required when the item has preview steps for multiple
+repositories). Stops any active preview for that repository with reason `"restarted"`, resets the repository's
+`preview` step to `ready` so the launcher starts a fresh preview sandbox, and answers `200 {"step": ...}`.
+
+### Stop active previews: `POST /api/v1/work/{id}/previews/stop`
+
+Needs `work:write`. Optional body `{"repo": "owner/name", "reason": "..."}`. Stops active previews for the repository
+(or all active previews on the item when `repo` is omitted), cancels their running `preview` steps, records
+`preview_stopped` events, and answers `200 {"stopped": [...]}`.
+
+### Report preview status (worker-only): `POST /api/v1/steps/{id}/preview`
+
+Worker-only route (mounted on the worker mux and excluded when `--internal-addr` splits worker routes off the public
+listener). Body: `{"worker_id", "port", "branch", "commit_sha", "state": "starting" | "ready", "ttl"?}`. Requires the
+claimant holding a live lease on the `preview` step, uses the server-verified pod name and IP bound at registration,
+updates the preview row and step stage, records `preview_started` or `preview_ready`, and answers `200` with the
+updated preview.
 
 ## Sandbox logs
 

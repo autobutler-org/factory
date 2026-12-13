@@ -450,3 +450,22 @@ pre.log time {
 .replay-feedback p {
   margin: 0.25rem 0;
 }
+.previews {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+  max-height: 24rem;
+  overflow-y: auto;
+}
+.preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  align-items: baseline;
+}
+.preview-head .preview-action {
+  margin-inline-start: auto;
+}
+.preview-feedback p {
+  margin: 0.25rem 0;
+}

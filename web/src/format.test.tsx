@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { duration, State, stateRole } from "./format";
+import { duration, State, stateRole, timeRemaining } from "./format";
 
 test.each([
   // Work items
@@ -31,6 +31,9 @@ test.each([
   ["rejected", "danger"],
   ["error", "danger"],
   ["processing", "progress"],
+  // Previews
+  ["starting", "progress"],
+  ["stopped", "neutral"],
   // A state this UI does not know yet
   ["something_new", "neutral"],
 ])("%s is %s", (state, role) => {
@@ -57,4 +60,12 @@ test.each([
 test("a state is written out, not only colored", () => {
   render(<State state="in_progress" />);
   expect(screen.getByText("in progress")).toBeInTheDocument();
+});
+
+test("timeRemaining formats remaining preview duration and expired timestamps", () => {
+  const now = Date.parse("2026-11-20T12:00:00Z");
+  expect(timeRemaining("2026-11-20T15:30:00Z", now)).toBe("3.5h left");
+  expect(timeRemaining("2026-11-20T12:12:00Z", now)).toBe("12m left");
+  expect(timeRemaining("2026-11-20T11:59:00Z", now)).toBe("expired");
+  expect(timeRemaining("not-a-date", now)).toBe("expired");
 });
