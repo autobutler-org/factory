@@ -23,6 +23,9 @@ RETURNING *;
 -- name: GetPreviewByPod :one
 SELECT * FROM work_previews WHERE pod_name = @pod_name;
 
+-- name: GetPreviewByID :one
+SELECT * FROM work_previews WHERE id = @id;
+
 -- name: ListPreviewsByWorkItem :many
 SELECT * FROM work_previews WHERE work_item_id = @work_item_id ORDER BY created_at DESC, id;
 
@@ -121,3 +124,34 @@ UPDATE work_previews SET pr_comment_id = @pr_comment_id WHERE id = @id;
 UPDATE work_previews
 SET first_opened_by = @actor, first_opened_at = now()
 WHERE id = @id AND first_opened_at IS NULL;
+
+-- name: LatestActivePreviewForItemRepo :one
+SELECT * FROM work_previews
+WHERE work_item_id = @work_item_id AND lower(repo) = lower(@repo) AND state IN ('starting', 'ready')
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: CreatePreviewAuthCode :exec
+INSERT INTO preview_auth_codes (code_hash, pod_name, work_item_id, subject, name, scopes, return_to, expires_at)
+VALUES (@code_hash, @pod_name, @work_item_id, @subject, @name, @scopes, @return_to, now() + make_interval(secs => @ttl_seconds::float8));
+
+-- name: TakePreviewAuthCode :one
+-- A code works once: taking it deletes it, expired or not.
+DELETE FROM preview_auth_codes WHERE code_hash = @code_hash RETURNING *, expires_at > now() AS live;
+
+-- name: DeleteExpiredPreviewAuthCodes :exec
+DELETE FROM preview_auth_codes WHERE expires_at <= now();
+
+-- name: CreatePreviewSession :one
+INSERT INTO preview_sessions (session_hash, pod_name, work_item_id, subject, name, scopes, expires_at)
+VALUES (@session_hash, @pod_name, @work_item_id, @subject, @name, @scopes, now() + make_interval(secs => @ttl_seconds::float8))
+RETURNING *;
+
+-- name: GetPreviewSession :one
+SELECT * FROM preview_sessions WHERE session_hash = @session_hash;
+
+-- name: DeleteExpiredPreviewSessions :exec
+DELETE FROM preview_sessions WHERE expires_at <= now();
+
+-- name: DeletePreviewSessionsByPod :exec
+DELETE FROM preview_sessions WHERE pod_name = @pod_name;

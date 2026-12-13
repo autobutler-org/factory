@@ -302,6 +302,39 @@ helm upgrade factory deploy/chart -n factory --reuse-values --set ingress.enable
 This deletes the `Ingress` resource. The server stays reachable via `kubectl -n factory port-forward service/factory 8080:80`
 while `service.type` is `ClusterIP`.
 
+## Live previews
+
+To serve authenticated live previews of in-review pull requests ([previews.md](previews.md),
+[decision 0003](decisions/0003-preview-domain.md)), configure a wildcard DNS record (`*.<previews.domain>`) pointing
+at your Ingress controller, provision a wildcard TLS certificate Secret (typically via cert-manager with DNS-01),
+and enable `previews` alongside `ingress`:
+
+```yaml
+previews:
+  enabled: true
+  domain: previews.example.dev
+  tls:
+    enabled: true
+    secretName: factory-preview-tls
+  defaultTtl: "8h"
+  maxTtl: "24h"
+  maxConcurrent: 4
+  maxPerRepo: 2
+```
+
+When `previews.enabled` is true:
+
+- The Ingress adds a wildcard rule for `*.<previews.domain>` routing `/` to the factory Service's `http` port, and
+  (when `previews.tls.enabled` is true) a TLS entry for `*.<previews.domain>`.
+- The server deployment receives `FACTORY_PREVIEW_DOMAIN`, `FACTORY_PREVIEW_DEFAULT_TTL`, `FACTORY_PREVIEW_MAX_TTL`,
+  `FACTORY_LAUNCHER_MAX_PREVIEWS`, `FACTORY_LAUNCHER_MAX_PREVIEWS_PER_REPO`, `FACTORY_PREVIEW_MAX_REQUEST_BYTES`, and
+  `FACTORY_PREVIEW_IDLE_TIMEOUT`.
+- A separate `CiliumNetworkPolicy` or `NetworkPolicy` (`factory-preview`) in `workers.namespace` allows TCP ingress
+  on ports `1024`-`65535` exclusively to pods labeled `factory.autobutler.org/preview: "true"` from this release's
+  server pods. Non-preview build and agent pods remain default-deny ingress. When `networkPolicy.server.enabled` is
+  true, the server policy also adds matching egress to preview-labeled pods.
+- Size the `factory-workers` `ResourceQuota` for `launcher.maxSandboxes + previews.maxConcurrent` concurrent pods.
+
 ## Enqueue a first item
 
 With the server running, port-forward its Service and read the API token from its Secret:
@@ -607,6 +640,7 @@ a rule changes here, load it again.
 | `FactoryItemsWaitingOnPeople` | An item has been `blocked` or `in_review` for over 3 days. | A person has to act: unblock it, review and merge its pull request, or mark it `wont_fix`. |
 | `FactoryAdapterErrors` | A tracker's deliveries are failing or rejected (#7). | Bad signatures mean the webhook secret differs between the tracker and the factory; `error` means the server failed to apply them, and its log says why. |
 | `FactoryAdapterSilent` | A tracker has sent nothing for 24 hours (#7). | Check the webhook still exists and delivers in the tracker's settings. A quiet tracker can also just be quiet. |
+| `FactoryPreviewStuckStarting` | A live preview has stayed in `starting` for more than 10 minutes (#29). | Read the preview sandbox logs (`factory logs` or `kubectl -n factory-workers logs`) and verify the repository's `preview.command` binds `0.0.0.0:$PORT` and answers `preview.ready_path` with 2xx/3xx. |
 
 ## In-cluster Postgres
 

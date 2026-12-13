@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/autobutler-org/factory/internal/auth"
+	"github.com/autobutler-org/factory/internal/previewproxy"
 	"github.com/autobutler-org/factory/internal/signin"
 	"github.com/autobutler-org/factory/internal/work"
 )
@@ -125,6 +127,144 @@ func (h handlers) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	setCookie(w, sessionCookie, "", -1, http.SameSiteStrictMode)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// authPreview is GET /auth/preview?pod=<pod>&return_to=<path>: it verifies the
+// caller's session or credential and authorization for the preview's work item,
+// mints a single-use callback code, and redirects to the preview host.
+func (h handlers) authPreview(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	domain := h.previewDomain()
+	if domain == "" {
+		writeError(w, r, http.StatusNotFound, "previews_off", "live previews are not configured on this server (set --preview-domain)", nil)
+		return
+	}
+	pod := strings.TrimSpace(r.URL.Query().Get("pod"))
+	if pod == "" {
+		writeError(w, r, http.StatusBadRequest, "malformed_request", "query parameter pod is required", nil)
+		return
+	}
+	returnTo := localPath(r.URL.Query().Get("return_to"))
+
+	p, subject, ok := h.authenticatePreviewUser(w, r)
+	if !ok {
+		return
+	}
+
+	target, err := h.cfg.Work.PreviewTargetByPod(r.Context(), pod)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	item, err := h.cfg.Work.Get(r.Context(), target.WorkItemID)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if !p.Allows(auth.ScopeRead) {
+		h.cfg.Logger.WarnContext(r.Context(), "refused preview auth: insufficient scope", "principal", p.Name, "pod", pod)
+		writeError(w, r, http.StatusForbidden, "forbidden", fmt.Sprintf("preview access needs the %s scope, which %s does not hold", auth.ScopeRead, p.Name), nil)
+		return
+	}
+	itemSource := ""
+	if item.Source != nil {
+		itemSource = *item.Source
+	}
+	if !p.AllowsSource(itemSource) {
+		h.cfg.Logger.WarnContext(r.Context(), "refused preview auth: source not allowed", "principal", p.Name, "source", itemSource, "pod", pod)
+		writeError(w, r, http.StatusForbidden, "forbidden", fmt.Sprintf("source %q is not allowed by %s", itemSource, p.Name), nil)
+		return
+	}
+	repos := item.Repos
+	if len(repos) == 0 && target.Repo != "" {
+		repos = []string{target.Repo}
+	}
+	if bad, allowed := p.AllowsRepos(repos); !allowed {
+		h.cfg.Logger.WarnContext(r.Context(), "refused preview auth: repo not allowed", "principal", p.Name, "repo", bad, "pod", pod)
+		writeError(w, r, http.StatusForbidden, "forbidden", fmt.Sprintf("repository %q is not allowed by %s", bad, p.Name), nil)
+		return
+	}
+
+	code, err := h.cfg.Work.CreatePreviewAuthCode(r.Context(), work.NewPreviewAuthCode{
+		PodName:    target.PodName,
+		WorkItemID: target.WorkItemID,
+		Subject:    subject,
+		Name:       p.Name,
+		Scopes:     p.Scopes,
+		ReturnTo:   returnTo,
+	}, work.PreviewAuthCodeTTL)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+
+	scheme := "https"
+	if h.cfg.PublicURL != nil && h.cfg.PublicURL.Scheme == "http" && !h.isHTTPS(r) {
+		scheme = "http"
+	}
+	callback := fmt.Sprintf("%s://%s.%s%s?code=%s", scheme, target.PodName, domain, previewproxy.CallbackPath, url.QueryEscape(code))
+	http.Redirect(w, r, callback, http.StatusFound)
+}
+
+func (h handlers) authenticatePreviewUser(w http.ResponseWriter, r *http.Request) (auth.Principal, string, bool) {
+	presented, hasBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	hasBearer = hasBearer && presented != ""
+	if hasBearer {
+		want := sha256.Sum256([]byte(h.cfg.Token))
+		got := sha256.Sum256([]byte(presented))
+		switch {
+		case h.cfg.Token != "" && subtle.ConstantTimeCompare(got[:], want[:]) == 1:
+			return sharedPrincipal(), "shared-token", true
+		case strings.HasPrefix(presented, work.TokenPrefix):
+			p, err := h.cfg.Work.TokenPrincipal(r.Context(), presented)
+			if err != nil {
+				h.refuseToken(w, r, err)
+				return auth.Principal{}, "", false
+			}
+			return p, p.Name, true
+		case h.cfg.SignIn != nil && isJWT(presented):
+			person, err := h.cfg.SignIn.Bearer(r.Context(), presented)
+			switch {
+			case errors.Is(err, signin.ErrNoRole):
+				writeError(w, r, http.StatusForbidden, "no_role", "you signed in, but you are in no group that has a factory role", nil)
+				return auth.Principal{}, "", false
+			case errors.Is(err, signin.ErrRefused):
+				h.unauthorized(w, r, `, error="invalid_token"`, "the server refused your sign-in; run 'factory login' to sign in again")
+				return auth.Principal{}, "", false
+			case err != nil:
+				h.fail(w, r, err)
+				return auth.Principal{}, "", false
+			}
+			return auth.Principal{Name: person.Name, Scopes: person.Role.Scopes()}, person.Subject, true
+		default:
+			h.unauthorized(w, r, `, error="invalid_token"`, "invalid bearer credential for preview authentication")
+			return auth.Principal{}, "", false
+		}
+	}
+
+	if h.cfg.SignIn != nil {
+		if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
+			p, subject, err := h.cfg.Work.SessionInfo(r.Context(), c.Value)
+			switch {
+			case err == nil:
+				return p, subject, true
+			case errors.Is(err, work.ErrNotFound), errors.Is(err, work.ErrSessionExpired):
+				setCookie(w, sessionCookie, "", -1, http.SameSiteStrictMode)
+			default:
+				h.fail(w, r, err)
+				return auth.Principal{}, "", false
+			}
+		}
+		http.Redirect(w, r, loginPath+"?return_to="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+		return auth.Principal{}, "", false
+	}
+
+	if h.cfg.Token == "" {
+		return localPrincipal(), "local", true
+	}
+
+	h.unauthorized(w, r, "", "send an API token or sign in to open a live preview")
+	return auth.Principal{}, "", false
 }
 
 // cliClient is GET /auth/cli: the issuer and client `factory login` signs

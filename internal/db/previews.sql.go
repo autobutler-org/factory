@@ -10,6 +10,103 @@ import (
 	"time"
 )
 
+const createPreviewAuthCode = `-- name: CreatePreviewAuthCode :exec
+INSERT INTO preview_auth_codes (code_hash, pod_name, work_item_id, subject, name, scopes, return_to, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8::float8))
+`
+
+type CreatePreviewAuthCodeParams struct {
+	CodeHash   []byte   `json:"code_hash"`
+	PodName    string   `json:"pod_name"`
+	WorkItemID string   `json:"work_item_id"`
+	Subject    string   `json:"subject"`
+	Name       string   `json:"name"`
+	Scopes     []string `json:"scopes"`
+	ReturnTo   string   `json:"return_to"`
+	TtlSeconds float64  `json:"ttl_seconds"`
+}
+
+func (q *Queries) CreatePreviewAuthCode(ctx context.Context, arg CreatePreviewAuthCodeParams) error {
+	_, err := q.db.Exec(ctx, createPreviewAuthCode,
+		arg.CodeHash,
+		arg.PodName,
+		arg.WorkItemID,
+		arg.Subject,
+		arg.Name,
+		arg.Scopes,
+		arg.ReturnTo,
+		arg.TtlSeconds,
+	)
+	return err
+}
+
+const createPreviewSession = `-- name: CreatePreviewSession :one
+INSERT INTO preview_sessions (session_hash, pod_name, work_item_id, subject, name, scopes, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7::float8))
+RETURNING session_hash, pod_name, work_item_id, subject, name, scopes, expires_at, created_at
+`
+
+type CreatePreviewSessionParams struct {
+	SessionHash []byte   `json:"session_hash"`
+	PodName     string   `json:"pod_name"`
+	WorkItemID  string   `json:"work_item_id"`
+	Subject     string   `json:"subject"`
+	Name        string   `json:"name"`
+	Scopes      []string `json:"scopes"`
+	TtlSeconds  float64  `json:"ttl_seconds"`
+}
+
+func (q *Queries) CreatePreviewSession(ctx context.Context, arg CreatePreviewSessionParams) (PreviewSession, error) {
+	row := q.db.QueryRow(ctx, createPreviewSession,
+		arg.SessionHash,
+		arg.PodName,
+		arg.WorkItemID,
+		arg.Subject,
+		arg.Name,
+		arg.Scopes,
+		arg.TtlSeconds,
+	)
+	var i PreviewSession
+	err := row.Scan(
+		&i.SessionHash,
+		&i.PodName,
+		&i.WorkItemID,
+		&i.Subject,
+		&i.Name,
+		&i.Scopes,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const deleteExpiredPreviewAuthCodes = `-- name: DeleteExpiredPreviewAuthCodes :exec
+DELETE FROM preview_auth_codes WHERE expires_at <= now()
+`
+
+func (q *Queries) DeleteExpiredPreviewAuthCodes(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteExpiredPreviewAuthCodes)
+	return err
+}
+
+const deleteExpiredPreviewSessions = `-- name: DeleteExpiredPreviewSessions :exec
+DELETE FROM preview_sessions WHERE expires_at <= now()
+`
+
+func (q *Queries) DeleteExpiredPreviewSessions(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteExpiredPreviewSessions)
+	return err
+}
+
+const deletePreviewSessionsByPod = `-- name: DeletePreviewSessionsByPod :exec
+DELETE FROM preview_sessions WHERE pod_name = $1
+`
+
+func (q *Queries) DeletePreviewSessionsByPod(ctx context.Context, podName string) error {
+	_, err := q.db.Exec(ctx, deletePreviewSessionsByPod, podName)
+	return err
+}
+
 const failPreviewByStep = `-- name: FailPreviewByStep :many
 UPDATE work_previews
 SET state = 'failed', stop_reason = $1, stopped_at = now()
@@ -62,12 +159,102 @@ func (q *Queries) FailPreviewByStep(ctx context.Context, arg FailPreviewByStepPa
 	return items, nil
 }
 
+const getPreviewByID = `-- name: GetPreviewByID :one
+SELECT id, work_item_id, step_id, repo, branch, commit_sha, pod_name, pod_ip, port, url, state, stop_reason, pr_comment_id, created_at, ready_at, expires_at, stopped_at, first_opened_by, first_opened_at FROM work_previews WHERE id = $1
+`
+
+func (q *Queries) GetPreviewByID(ctx context.Context, id string) (WorkPreview, error) {
+	row := q.db.QueryRow(ctx, getPreviewByID, id)
+	var i WorkPreview
+	err := row.Scan(
+		&i.ID,
+		&i.WorkItemID,
+		&i.StepID,
+		&i.Repo,
+		&i.Branch,
+		&i.CommitSha,
+		&i.PodName,
+		&i.PodIp,
+		&i.Port,
+		&i.Url,
+		&i.State,
+		&i.StopReason,
+		&i.PrCommentID,
+		&i.CreatedAt,
+		&i.ReadyAt,
+		&i.ExpiresAt,
+		&i.StoppedAt,
+		&i.FirstOpenedBy,
+		&i.FirstOpenedAt,
+	)
+	return i, err
+}
+
 const getPreviewByPod = `-- name: GetPreviewByPod :one
 SELECT id, work_item_id, step_id, repo, branch, commit_sha, pod_name, pod_ip, port, url, state, stop_reason, pr_comment_id, created_at, ready_at, expires_at, stopped_at, first_opened_by, first_opened_at FROM work_previews WHERE pod_name = $1
 `
 
 func (q *Queries) GetPreviewByPod(ctx context.Context, podName string) (WorkPreview, error) {
 	row := q.db.QueryRow(ctx, getPreviewByPod, podName)
+	var i WorkPreview
+	err := row.Scan(
+		&i.ID,
+		&i.WorkItemID,
+		&i.StepID,
+		&i.Repo,
+		&i.Branch,
+		&i.CommitSha,
+		&i.PodName,
+		&i.PodIp,
+		&i.Port,
+		&i.Url,
+		&i.State,
+		&i.StopReason,
+		&i.PrCommentID,
+		&i.CreatedAt,
+		&i.ReadyAt,
+		&i.ExpiresAt,
+		&i.StoppedAt,
+		&i.FirstOpenedBy,
+		&i.FirstOpenedAt,
+	)
+	return i, err
+}
+
+const getPreviewSession = `-- name: GetPreviewSession :one
+SELECT session_hash, pod_name, work_item_id, subject, name, scopes, expires_at, created_at FROM preview_sessions WHERE session_hash = $1
+`
+
+func (q *Queries) GetPreviewSession(ctx context.Context, sessionHash []byte) (PreviewSession, error) {
+	row := q.db.QueryRow(ctx, getPreviewSession, sessionHash)
+	var i PreviewSession
+	err := row.Scan(
+		&i.SessionHash,
+		&i.PodName,
+		&i.WorkItemID,
+		&i.Subject,
+		&i.Name,
+		&i.Scopes,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const latestActivePreviewForItemRepo = `-- name: LatestActivePreviewForItemRepo :one
+SELECT id, work_item_id, step_id, repo, branch, commit_sha, pod_name, pod_ip, port, url, state, stop_reason, pr_comment_id, created_at, ready_at, expires_at, stopped_at, first_opened_by, first_opened_at FROM work_previews
+WHERE work_item_id = $1 AND lower(repo) = lower($2) AND state IN ('starting', 'ready')
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type LatestActivePreviewForItemRepoParams struct {
+	WorkItemID string `json:"work_item_id"`
+	Repo       string `json:"repo"`
+}
+
+func (q *Queries) LatestActivePreviewForItemRepo(ctx context.Context, arg LatestActivePreviewForItemRepoParams) (WorkPreview, error) {
+	row := q.db.QueryRow(ctx, latestActivePreviewForItemRepo, arg.WorkItemID, arg.Repo)
 	var i WorkPreview
 	err := row.Scan(
 		&i.ID,
@@ -621,6 +808,40 @@ func (q *Queries) StopPreviewByStep(ctx context.Context, arg StopPreviewByStepPa
 		return nil, err
 	}
 	return items, nil
+}
+
+const takePreviewAuthCode = `-- name: TakePreviewAuthCode :one
+DELETE FROM preview_auth_codes WHERE code_hash = $1 RETURNING code_hash, pod_name, work_item_id, subject, name, scopes, return_to, expires_at, expires_at > now() AS live
+`
+
+type TakePreviewAuthCodeRow struct {
+	CodeHash   []byte    `json:"code_hash"`
+	PodName    string    `json:"pod_name"`
+	WorkItemID string    `json:"work_item_id"`
+	Subject    string    `json:"subject"`
+	Name       string    `json:"name"`
+	Scopes     []string  `json:"scopes"`
+	ReturnTo   string    `json:"return_to"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	Live       bool      `json:"live"`
+}
+
+// A code works once: taking it deletes it, expired or not.
+func (q *Queries) TakePreviewAuthCode(ctx context.Context, codeHash []byte) (TakePreviewAuthCodeRow, error) {
+	row := q.db.QueryRow(ctx, takePreviewAuthCode, codeHash)
+	var i TakePreviewAuthCodeRow
+	err := row.Scan(
+		&i.CodeHash,
+		&i.PodName,
+		&i.WorkItemID,
+		&i.Subject,
+		&i.Name,
+		&i.Scopes,
+		&i.ReturnTo,
+		&i.ExpiresAt,
+		&i.Live,
+	)
+	return i, err
 }
 
 const upsertPreview = `-- name: UpsertPreview :one

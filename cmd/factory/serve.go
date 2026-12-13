@@ -20,6 +20,7 @@ import (
 	"github.com/autobutler-org/factory/internal/doctor"
 	"github.com/autobutler-org/factory/internal/lease"
 	"github.com/autobutler-org/factory/internal/modelproxy"
+	"github.com/autobutler-org/factory/internal/previewproxy"
 	"github.com/autobutler-org/factory/internal/sandbox"
 	"github.com/autobutler-org/factory/internal/server"
 	"github.com/autobutler-org/factory/internal/signin"
@@ -92,6 +93,11 @@ func serveSetup(fs *flag.FlagSet) runner {
 		webhookSecretEnv+"), and whose repositories enqueued work may name. Unset, enqueued work may name any repository")
 	labelPrefix := fs.String("github-label-prefix", "factory:", "`prefix` of the GitHub issue labels that name a state: design, ready and blocked")
 	modelProxyUpstream := fs.String("model-proxy-upstream", modelproxy.DefaultUpstream, "Anthropic API base `URL` for the model proxy (used when "+modelAPIKeyEnv+" is set)")
+	previewDomain := fs.String("preview-domain", "", "base DNS `domain` for live preview URLs and the authenticated preview proxy (for example previews.example.dev); empty disables preview proxying")
+	previewDefaultTTL := fs.Duration("preview-default-ttl", work.DefaultPreviewTTL, "default live preview lifetime when a repository's .factory/config.toml sets none")
+	previewMaxTTL := fs.Duration("preview-max-ttl", 24*time.Hour, "maximum live preview lifetime; caps any repository's configured TTL")
+	previewMaxRequestBytes := fs.Int64("preview-max-request-bytes", previewproxy.DefaultMaxRequestBytes, "maximum request body size in `bytes` forwarded to a live preview server")
+	previewIdleTimeout := fs.Duration("preview-idle-timeout", previewproxy.DefaultIdleTimeout, "idle connection `timeout` for upstream live preview proxy connections")
 	jira := addJiraFlags(fs)
 	launch := addLauncherFlags(fs)
 	signIn := addSignInFlags(fs)
@@ -159,6 +165,31 @@ func serveSetup(fs *flag.FlagSet) runner {
 		proxyUpstreamURL, err := parseUpstreamURL(*modelProxyUpstream)
 		if err != nil {
 			fmt.Fprintf(stderr, "factory serve: --model-proxy-upstream %v\nRun 'factory serve --help' for usage.\n", err)
+			return 2
+		}
+		var normalizedPreviewDomain string
+		if *previewDomain != "" {
+			normalizedPreviewDomain, err = previewproxy.NormalizeDomain(*previewDomain)
+			if err != nil {
+				fmt.Fprintf(stderr, "factory serve: --preview-domain: %v\nRun 'factory serve --help' for usage.\n", err)
+				return 2
+			}
+		}
+		switch {
+		case *previewDefaultTTL <= 0:
+			fmt.Fprintf(stderr, "factory serve: --preview-default-ttl must be positive\nRun 'factory serve --help' for usage.\n")
+			return 2
+		case *previewMaxTTL <= 0:
+			fmt.Fprintf(stderr, "factory serve: --preview-max-ttl must be positive\nRun 'factory serve --help' for usage.\n")
+			return 2
+		case *previewMaxTTL < *previewDefaultTTL:
+			fmt.Fprintf(stderr, "factory serve: --preview-max-ttl (%s) must be at least --preview-default-ttl (%s)\nRun 'factory serve --help' for usage.\n", *previewMaxTTL, *previewDefaultTTL)
+			return 2
+		case *previewMaxRequestBytes <= 0:
+			fmt.Fprintf(stderr, "factory serve: --preview-max-request-bytes must be positive\nRun 'factory serve --help' for usage.\n")
+			return 2
+		case *previewIdleTimeout <= 0:
+			fmt.Fprintf(stderr, "factory serve: --preview-idle-timeout must be positive\nRun 'factory serve --help' for usage.\n")
 			return 2
 		}
 		modelAPIKey := os.Getenv(modelAPIKeyEnv)
@@ -230,7 +261,8 @@ func serveSetup(fs *flag.FlagSet) runner {
 		if app != nil {
 			mintToken = app.Mint
 		}
-		svc := work.New(pool).WithPolicy(policy).WithTracer(tracing.Provider.Tracer(telemetry.TracerName))
+		svc := work.New(pool).WithPolicy(policy).WithTracer(tracing.Provider.Tracer(telemetry.TracerName)).
+			WithDefaultPreviewTTL(*previewDefaultTTL).WithMaxPreviewTTL(*previewMaxTTL)
 		codeHost := githubHost(mintToken, *githubAPI)
 		if codeHost != nil {
 			// With a GitHub App the server plans each item with its
@@ -286,6 +318,22 @@ func serveSetup(fs *flag.FlagSet) runner {
 		if err != nil {
 			fmt.Fprintf(stderr, "factory serve: %v\n", err)
 			return 1
+		}
+		if normalizedPreviewDomain != "" {
+			previewPubURL := publicURL
+			if previewPubURL == nil {
+				previewPubURL = fallbackPublicURL(listen)
+				logger.Warn("--preview-domain is set without --public-url: preview auth redirects will use "+previewPubURL.String(), "domain", normalizedPreviewDomain)
+			}
+			pp, err := buildPreviewProxy(normalizedPreviewDomain, previewPubURL, *previewMaxRequestBytes, *previewIdleTimeout, token, svc, tel, logger)
+			if err != nil {
+				fmt.Fprintf(stderr, "factory serve: %v\n", err)
+				return 1
+			}
+			apiConfig.PreviewDomain = normalizedPreviewDomain
+			apiConfig.PreviewProxy = pp
+			apiConfig.PreviewMaxRequestBytes = *previewMaxRequestBytes
+			logger.Info("preview proxy on", "domain", normalizedPreviewDomain, "public_url", previewPubURL.String())
 		}
 		publicConfig := apiConfig
 		if *internalAddr != "" {
@@ -557,4 +605,116 @@ func parseUpstreamURL(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("%q must be an http:// or https:// URL, for example %s", raw, modelproxy.DefaultUpstream)
 	}
 	return u, nil
+}
+
+func fallbackPublicURL(listen string) *url.URL {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return &url.URL{Scheme: "http", Host: "127.0.0.1:8080"}
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return &url.URL{Scheme: "http", Host: net.JoinHostPort(host, port)}
+}
+
+func buildPreviewProxy(
+	domain string,
+	publicURL *url.URL,
+	maxRequestBytes int64,
+	idleTimeout time.Duration,
+	sharedToken string,
+	svc *work.Service,
+	tel *telemetry.Telemetry,
+	logger *slog.Logger,
+) (*previewproxy.Proxy, error) {
+	return previewproxy.New(previewproxy.Config{
+		Domain:          domain,
+		PublicURL:       publicURL,
+		MaxRequestBytes: maxRequestBytes,
+		IdleTimeout:     idleTimeout,
+		SharedToken:     sharedToken,
+		Logger:          logger,
+		LookupPod: func(ctx context.Context, podName string) (previewproxy.Target, error) {
+			t, err := svc.PreviewTargetByPod(ctx, podName)
+			if err != nil {
+				return previewproxy.Target{}, err
+			}
+			return previewproxy.Target{
+				ID:         t.ID,
+				WorkItemID: t.WorkItemID,
+				Repo:       t.Repo,
+				Branch:     t.Branch,
+				CommitSHA:  t.CommitSHA,
+				PodName:    t.PodName,
+				PodIP:      t.PodIP,
+				Port:       int(t.Port),
+				URL:        t.URL,
+				State:      t.State,
+				StopReason: t.StopReason,
+			}, nil
+		},
+		AuthenticateCookie: func(ctx context.Context, podName, cookieVal string) (previewproxy.Session, error) {
+			s, err := svc.PreviewSession(ctx, cookieVal, podName)
+			if err != nil {
+				return previewproxy.Session{}, err
+			}
+			return previewproxy.Session{
+				PodName:    s.PodName,
+				WorkItemID: s.WorkItemID,
+				Subject:    s.Subject,
+				Name:       s.Name,
+			}, nil
+		},
+		ExchangeCode: func(ctx context.Context, podName, code string) (previewproxy.CodeExchange, error) {
+			taken, err := svc.TakePreviewAuthCode(ctx, code)
+			if err != nil {
+				return previewproxy.CodeExchange{}, err
+			}
+			if taken.PodName != podName {
+				return previewproxy.CodeExchange{}, previewproxy.ErrUnauthorized
+			}
+			cookieVal, err := svc.CreatePreviewSession(ctx, work.NewPreviewSession{
+				PodName:    taken.PodName,
+				WorkItemID: taken.WorkItemID,
+				Subject:    taken.Subject,
+				Name:       taken.Name,
+				Scopes:     taken.Scopes,
+			}, work.PreviewSessionTTL)
+			if err != nil {
+				return previewproxy.CodeExchange{}, err
+			}
+			return previewproxy.CodeExchange{
+				CookieValue: cookieVal,
+				ReturnTo:    taken.ReturnTo,
+				Subject:     taken.Subject,
+				Name:        taken.Name,
+			}, nil
+		},
+		RecordFirstOpen: func(ctx context.Context, previewID, actorName string) error {
+			_, err := svc.RecordPreviewFirstOpen(ctx, previewID, work.Actor{Kind: work.ActorUser, ID: actorName})
+			return err
+		},
+		LatestActive: func(ctx context.Context, workItemID, repo string) (previewproxy.Target, error) {
+			p, err := svc.LatestActivePreview(ctx, workItemID, repo)
+			if err != nil {
+				return previewproxy.Target{}, err
+			}
+			return previewproxy.Target{
+				ID:         p.ID,
+				WorkItemID: p.WorkItemID,
+				Repo:       p.Repo,
+				Branch:     p.Branch,
+				CommitSHA:  p.CommitSHA,
+				PodName:    p.PodName,
+				Port:       int(p.Port),
+				URL:        p.URL,
+				State:      p.State,
+				StopReason: p.StopReason,
+			}, nil
+		},
+		OnProxyRequest: func(statusClass string) {
+			tel.RecordPreviewProxyRequest(context.Background(), statusClass)
+		},
+	})
 }

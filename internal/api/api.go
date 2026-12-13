@@ -50,8 +50,12 @@
 // Config.ModelProxy set (#81), the handler is mounted at Config.ModelProxyPath
 // (default /proxy/anthropic/) outside /api/v1 (unless ExcludeWorkerRoutes is
 // true), and pod registration returns the pod's per-sandbox model proxy token
-// (fmp_...), which is refused on every /api/v1 route. The package does not
-// listen or manage the server's lifetime; cmd/factory does.
+// (fmp_...), which is refused on every /api/v1 route. With Config.PreviewProxy
+// set (#29), requests whose Host matches <pod>.<PreviewProxy.Domain()> are
+// dispatched directly to PreviewProxy without reaching /api/v1, /webhooks, or
+// the factory UI, and GET /auth/preview mints single-use callback codes for
+// authorized users. The package does not listen or manage the server's
+// lifetime; cmd/factory does.
 package api
 
 import (
@@ -80,6 +84,7 @@ import (
 	"github.com/autobutler-org/factory/internal/doctor"
 	"github.com/autobutler-org/factory/internal/lease"
 	"github.com/autobutler-org/factory/internal/modelproxy"
+	"github.com/autobutler-org/factory/internal/previewproxy"
 	"github.com/autobutler-org/factory/internal/sandbox"
 	"github.com/autobutler-org/factory/internal/signin"
 	"github.com/autobutler-org/factory/internal/work"
@@ -173,6 +178,13 @@ type Config struct {
 	// PreviewDomain is the base domain for live preview URLs (for example
 	// "preview.factory.example.com"). Empty leaves preview URLs blank.
 	PreviewDomain string
+	// PreviewProxy, when set, handles requests whose Host matches
+	// <pod>.<PreviewProxy.Domain()>, isolating preview traffic from /api/v1,
+	// /webhooks, and the factory UI (#29).
+	PreviewProxy *previewproxy.Proxy
+	// PreviewMaxRequestBytes overrides the request body size limit for preview
+	// host requests. Zero uses PreviewProxy.MaxRequestBytes().
+	PreviewMaxRequestBytes int64
 }
 
 type ctxKey struct{}
@@ -234,13 +246,24 @@ func New(cfg Config) http.Handler {
 	})
 	mux.Handle("/api/v1/", h.authenticate(v1, workers))
 	mux.HandleFunc("GET /auth/cli", h.cliClient)
+	mux.HandleFunc("GET /auth/preview", h.authPreview)
 	if cfg.SignIn != nil {
 		mux.HandleFunc("GET /auth/login", h.login)
 		mux.HandleFunc("GET /auth/callback", h.callback)
 		mux.HandleFunc("POST /auth/logout", h.logout)
 	}
 
-	return h.observe(mux)
+	var root http.Handler = mux
+	if cfg.PreviewProxy != nil {
+		root = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := cfg.PreviewProxy.HostPod(r.Host); ok {
+				cfg.PreviewProxy.ServeHTTP(w, r)
+				return
+			}
+			mux.ServeHTTP(w, r)
+		})
+	}
+	return h.observe(root)
 }
 
 type handlers struct {
@@ -252,6 +275,21 @@ type handlers struct {
 
 func (h handlers) modelProxyPath() string {
 	return strings.TrimSuffix(cmp.Or(h.cfg.ModelProxyPath, modelproxy.DefaultPath), "/")
+}
+
+func (h handlers) isPreviewHost(r *http.Request) bool {
+	if h.cfg.PreviewProxy == nil {
+		return false
+	}
+	_, ok := h.cfg.PreviewProxy.HostPod(r.Host)
+	return ok
+}
+
+func (h handlers) previewDomain() string {
+	if h.cfg.PreviewProxy != nil {
+		return h.cfg.PreviewProxy.Domain()
+	}
+	return strings.Trim(strings.TrimSpace(h.cfg.PreviewDomain), ".")
 }
 
 // route is one /api/v1 route and the scope, its endpoint class, a person or
@@ -336,19 +374,26 @@ func (h handlers) observe(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "same-origin")
 		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, id))
 		rec := &recorder{ResponseWriter: w, status: http.StatusOK}
+		isPreview := h.isPreviewHost(r)
 		if h.cfg.PublicURL != nil && h.cfg.PublicURL.Scheme == "https" {
 			switch {
 			case h.isHTTPS(r):
 				w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 			case h.isTrustedPeer(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "http") &&
-				r.URL.Path != "/healthz" && r.URL.Path != "/readyz":
-				http.Redirect(rec, r, "https://"+h.cfg.PublicURL.Host+r.URL.RequestURI(), http.StatusPermanentRedirect)
+				(isPreview || (r.URL.Path != "/healthz" && r.URL.Path != "/readyz")):
+				targetHost := h.cfg.PublicURL.Host
+				if isPreview {
+					targetHost = r.Host
+				}
+				http.Redirect(rec, r, "https://"+targetHost+r.URL.RequestURI(), http.StatusPermanentRedirect)
 				h.logRequest(r, id, rec, start)
 				return
 			}
 		}
 		limit := int64(MaxBodyBytes)
 		switch {
+		case isPreview:
+			limit = cmp.Or(h.cfg.PreviewMaxRequestBytes, h.cfg.PreviewProxy.MaxRequestBytes())
 		case !h.cfg.ExcludeWorkerRoutes && isStepOutputUpload(r):
 			limit = work.MaxStepOutputBytes
 		case !h.cfg.ExcludeWorkerRoutes && h.cfg.ModelProxy != nil && strings.HasPrefix(r.URL.Path, h.modelProxyPath()+"/"):

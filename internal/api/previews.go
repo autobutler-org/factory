@@ -102,7 +102,7 @@ func (h handlers) reportPreview(w http.ResponseWriter, r *http.Request) {
 		CommitSHA: req.CommitSHA,
 		State:     req.State,
 		TTL:       ttl,
-	}, h.cfg.PreviewDomain)
+	}, h.previewDomain())
 	if err != nil {
 		h.fail(w, r, err)
 		return

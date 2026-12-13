@@ -68,6 +68,28 @@ type OutputDeployment struct {
 	DeploymentID int64 `json:"deployment_id"`
 }
 
+type PreviewAuthCode struct {
+	CodeHash   []byte    `json:"code_hash"`
+	PodName    string    `json:"pod_name"`
+	WorkItemID string    `json:"work_item_id"`
+	Subject    string    `json:"subject"`
+	Name       string    `json:"name"`
+	Scopes     []string  `json:"scopes"`
+	ReturnTo   string    `json:"return_to"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+type PreviewSession struct {
+	SessionHash []byte    `json:"session_hash"`
+	PodName     string    `json:"pod_name"`
+	WorkItemID  string    `json:"work_item_id"`
+	Subject     string    `json:"subject"`
+	Name        string    `json:"name"`
+	Scopes      []string  `json:"scopes"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 type Session struct {
 	IDHash    []byte    `json:"id_hash"`
 	Subject   string    `json:"subject"`
