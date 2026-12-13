@@ -40,9 +40,11 @@ func TestPreviewAuthValidation(t *testing.T) {
 func TestPreviewAuthLifecycle(t *testing.T) {
 	svc := newPreviewService(t, map[string]string{
 		"o/web": `
+gate = "make check"
+
 [preview]
-enabled = true
 command = "make preview"
+port = 3000
 `,
 	})
 	ctx := context.Background()

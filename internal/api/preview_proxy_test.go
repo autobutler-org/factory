@@ -344,7 +344,7 @@ func TestAuthPreviewAuthorizationAndEndToEndFlow(t *testing.T) {
 	svc := work.New(pool).WithConfigs(work.Configs{
 		Host: func(_ context.Context, _ string) (codehost.Host, error) {
 			return &codehost.Fake{Files: map[string]string{
-				repoconfig.Path: "[preview]\ncommand = \"make preview\"\nport = 3000\n",
+				repoconfig.Path: "gate = \"make check\"\n[preview]\ncommand = \"make preview\"\nport = 3000\n",
 			}}, nil
 		},
 	})

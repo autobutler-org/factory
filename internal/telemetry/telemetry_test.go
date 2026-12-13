@@ -133,7 +133,7 @@ func TestCatalog(t *testing.T) {
 	svc := work.New(pool).WithConfigs(work.Configs{
 		Host: func(_ context.Context, _ string) (codehost.Host, error) {
 			return &codehost.Fake{Files: map[string]string{
-				repoconfig.Path: "[preview]\ncommand = \"make preview\"\nport = 3000\n",
+				repoconfig.Path: "gate = \"make check\"\n[preview]\ncommand = \"make preview\"\nport = 3000\n",
 			}}, nil
 		},
 	})
@@ -166,7 +166,11 @@ func TestCatalog(t *testing.T) {
 	}
 
 	// A cluster worker advances a planned item through open_pr and runs its preview lifecycle.
-	cluster, err := svc.RegisterWorker(ctx, work.WorkerInput{Name: "sandbox", Kind: work.WorkerCluster})
+	cluster, err := svc.RegisterWorker(ctx, work.WorkerInput{
+		Name:         "sandbox",
+		Kind:         work.WorkerCluster,
+		Capabilities: work.Capabilities{Harnesses: []string{"claude-code"}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
