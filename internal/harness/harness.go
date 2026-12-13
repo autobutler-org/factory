@@ -63,8 +63,13 @@ type Request struct {
 	// Prompt is the full brief for the session.
 	Prompt string
 	// Env is the session's whole environment, as "name=value" entries. Nil
-	// means the worker's own environment.
+	// means the runner's default harness environment (or the worker's own
+	// environment for local runs).
 	Env []string
+	// ExtraEnv overrides or adds "name=value" entries on top of the session's
+	// harness environment (for example, model proxy ANTHROPIC_BASE_URL and
+	// ANTHROPIC_API_KEY).
+	ExtraEnv []string
 	// Output receives the session's output. Nil discards it.
 	Output io.Writer
 }

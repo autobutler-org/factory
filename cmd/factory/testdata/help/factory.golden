@@ -17,6 +17,7 @@ Commands:
   migrate status   Print the applied version and each migration as applied or pending.
   migrate up       Apply every pending migration.
   serve            Serve the HTTP API and the web UI.
+  session-agent    Run the session container command agent over a Unix socket.
   status           Show work counts by state, workers, the oldest ready item, and recent failures.
   tokens create    Create an API token for a person or script (admin).
   tokens list      List the API tokens, revoked and expired ones included (admin).

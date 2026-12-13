@@ -1,0 +1,15 @@
+$ factory session-agent -h
+exit 0
+--- stdout
+usage: factory session-agent [flags]
+
+Listen on a Unix domain socket inside the worker pod's session container and
+run agent sessions and repository gate commands on behalf of the worker
+container. With --ping, check that a running session agent answers and exit 0.
+
+Flags:
+  --ping
+      check that a session agent answers on --socket and exit
+  --socket SOCKET
+      Unix domain socket path (default /run/factory-session/exec.sock)
+--- stderr

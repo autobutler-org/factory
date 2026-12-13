@@ -164,7 +164,7 @@ func workerDoctor(ctx context.Context, s streams, output, workDir, harnesses str
 		return usageError(s, "doctor", fmt.Sprintf("--output %q: use table or json", output))
 	}
 	workDir = firstSet(workDir, os.Getenv(envName("work-dir")), filepath.Join(os.TempDir(), "factory-worker"))
-	chosen, err := pickHarnesses(firstSet(harnesses, os.Getenv(envName("harnesses")), "claude-code,grok"))
+	chosen, err := pickHarnesses(firstSet(harnesses, os.Getenv(envName("harnesses")), "claude-code,grok"), nil)
 	if err != nil {
 		return usageError(s, "doctor", err.Error())
 	}

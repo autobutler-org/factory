@@ -279,7 +279,7 @@ jobs:
           k -n factory describe pods > diag/factory-pods.txt 2>&1 || true
           k -n factory-workers describe jobs,pods,resourcequota > diag/worker-jobs.txt 2>&1 || true
           for pod in $(k -n factory-workers get pods -o name 2>/dev/null); do
-            k -n factory-workers logs "$pod" > "diag/worker-${pod#pod/}.log" 2>&1 || true
+            k -n factory-workers logs "$pod" --all-containers --prefix > "diag/worker-${pod#pod/}.log" 2>&1 || true
           done
           cp build/dev/kind/forward-*.log diag/ 2>/dev/null || true
           if id=$(jq -r .item.id item.json 2>/dev/null) && [[ -n $id ]]; then

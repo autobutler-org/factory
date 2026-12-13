@@ -1,10 +1,12 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -58,7 +60,8 @@ func newStepRun(e *executor, claim Claim) (*stepRun, error) {
 	return s, nil
 }
 
-// root is the sandbox's directory under the work directory.
+// root is the sandbox's directory under the work directory, and cloneRoot is
+// its worker-private clone directory under CloneDir (defaulting to WorkDir).
 func (s *stepRun) root() (string, error) {
 	key := filepath.FromSlash(s.claim.Step.SandboxKey)
 	if key == "" || !filepath.IsLocal(key) {
@@ -67,10 +70,16 @@ func (s *stepRun) root() (string, error) {
 	return filepath.Join(s.e.cfg.WorkDir, key), nil
 }
 
+func (s *stepRun) cloneRoot() string {
+	key := filepath.FromSlash(s.claim.Step.SandboxKey)
+	return filepath.Join(cmp.Or(s.e.cfg.CloneDir, s.e.cfg.WorkDir), key)
+}
+
 // spec is the checkout of this step's repository under root.
 func (s *stepRun) spec(root, base, branch string) treeSpec {
 	return treeSpec{
-		root: root, url: s.url(), base: base, branch: branch, token: s.token, gitBin: s.e.git, sweep: s.e.sweep,
+		root: root, cloneRoot: s.cloneRoot(), url: s.url(), base: base, branch: branch,
+		token: s.token, gitBin: s.e.git, sweep: s.e.sweep, runner: s.e.cfg.Runner,
 		wait: s.e.cfg.netWait, log: s.e.cfg.Log,
 	}
 }
@@ -689,14 +698,16 @@ func repairSubject(subject string) string { return "Make the gate pass: " + subj
 func (s *stepRun) repairGate(ctx context.Context, t *tree, cfg repoconfig.Config, output []byte, reason, subject string) *outcome {
 	gateFailed := final(errors.New(reason))
 	file := filepath.Join(t.dir, filepath.FromSlash(gateOutputPath))
-	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(file), 0o770); err != nil {
 		o := retry(fmt.Errorf("write the gate output for the session: %w", err))
 		return &o
 	}
-	if err := os.WriteFile(file, output, 0o600); err != nil {
+	_ = os.Chmod(filepath.Dir(file), 0o770|fs.ModeSetgid)
+	if err := os.WriteFile(file, output, 0o660); err != nil {
 		o := retry(fmt.Errorf("write the gate output for the session: %w", err))
 		return &o
 	}
+	_ = os.Chmod(file, 0o660)
 	s.e.stage(ctx, s.claim, stageSessionRunning)
 	if err := s.e.session(ctx, t.dir, gateFixBrief(s.claim.Item, s.repo, cfg.Gate, reason), cfg.SessionTimeout); err != nil {
 		dropNotes(t.dir)

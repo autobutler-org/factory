@@ -48,8 +48,9 @@ prints `Could not resolve host`, `Failed to connect to`, `Connection refused`, `
 is run again with the same backoff as registration, for up to two minutes, before the step fails. Such a failure
 says `the network was not ready` and is retryable, so a slow network start does not fail the item.
 
-Every step has the repository in `params.repo`. A sandbox step works in `<work-dir>/<sandbox key>/`: a bare clone in
-`repo.git` and a worktree in `tree`. An item that names several repositories has one independent chain per repository,
+Every step has the repository in `params.repo`. A sandbox step keeps its shared working tree at
+`<work-dir>/<sandbox key>/tree` and its worker-private bare clone and index at `<clone-dir>/<sandbox key>/repo.git`
+(defaulting `<clone-dir>` to `<work-dir>` outside Kubernetes). An item that names several repositories has one independent chain per repository,
 each with its own sandbox key, checkout, `.factory/config.toml`, gate and pull request; `open_pr` lists the pull
 requests the item already has in the new one's body. `TestE2ETwoRepositoriesOpenTwoPullRequests` covers this end to
 end. Two rules hold for every kind:
@@ -155,45 +156,53 @@ session's changes are discarded.
 
 ### The session boundary
 
-The session and the gate run as the worker's children, as the same user, in the same container, so the boundary
-between them and the worker has to be built ([decision 0002](../decisions/0002-worker-credentials.md), #48). What a
-session or gate can reach, and what it cannot:
+In Kubernetes worker Jobs (#82), agent sessions and repository gate commands run in a separate **session** native
+sidecar container (`restartPolicy: Always`, uid `1001`, gid `1000`) instead of as child processes of `factory worker`
+(uid `1000`, gid `1000`). The two containers have separate PID namespaces (`shareProcessNamespace` is unset) and share
+only two `emptyDir` volumes: `/workspace` (for the checked-out working tree) and `/run/factory-session` (for the
+Unix domain socket `exec.sock`). The pod's `FSGroup: 1000` makes both volumes group-writable for gid `1000`.
 
-| Credential | Reachable by a session? | Why |
+What a session or gate can reach, and what it cannot:
+
+| Credential or state | Reachable by a session? | Why |
 | --- | --- | --- |
-| The worker credential (API) | No | It is only in the worker's memory, and the worker is non-dumpable (`prctl(PR_SET_DUMPABLE, 0)`) from the start: without `CAP_SYS_PTRACE`, which the pod drops, a process of the same user cannot read its `/proc/<pid>/environ`, `mem` or `maps`, or ptrace it. |
-| The pod's ServiceAccount token file | Yes, but useless | A pod registers once; the server refuses the token after that ([workload identity](workers.md#workload-identity)). |
-| A code host token | No | Only git commands that talk to the remote get it, and only after the worker has killed every other process in the container and reset the clone (below). Code host API calls are made in the worker's own memory. |
+| The worker credential (API) | No | Held only in the worker container's memory; the session container has a separate PID namespace and different uid (`1001`), and the worker also marks itself non-dumpable (`prctl(PR_SET_DUMPABLE, 0)`) and verifies that at startup. |
+| The pod's ServiceAccount token file | No | Mounted only in the worker container (`/var/run/factory/token`), and spent on the pod's single registration ([workload identity](workers.md#workload-identity)). |
+| Worker bare clones and git index | No | Stored in a worker-only `emptyDir` at `/var/lib/factory/clones` (mode `0700`). |
+| A code host token | No | Only the worker's remote git commands get it, inside the worker container against the private bare clone, after resetting the clone's config and hooks. Code host API calls run in the worker's memory. |
 | The shared API token | No | No worker pod has it. |
-| The model API key | Yes, the session; not the gate's environment | A session calls the model API itself. See [credentials.md](credentials.md). |
+| The model API key | Session only (or proxy token) | Without the model proxy, `ANTHROPIC_API_KEY` is mounted on the session container only and stripped from the gate's environment. With the model proxy (#81), the worker injects the per-sandbox `fmp_...` token and `ANTHROPIC_BASE_URL` over the session socket for agent sessions only, never for the gate. See [credentials.md](credentials.md). |
 
-Before a git command carries a code host token (fetch, `ls-remote`, push), the worker:
+How the two containers work together:
 
-1. **Sweeps** (`--contained` only): `kill(-1, SIGKILL)` until no other process of its user is alive, except PID 1
-   (tini). This reaches what a session or gate left running, daemonized or in its own session, which a
-   process-group kill would miss. While git holds the token, nothing untrusted runs.
-2. **Resets the bare clone**: its config is rewritten to three lines, and its hooks, attributes, grafts, shallow file,
-   alternates and replace refs are removed, so nothing a session planted there runs or changes what git sees. The
-   remote URL is on the command line.
-3. **Runs git** by the absolute path it resolved before any session ran, with `core.hooksPath=/dev/null`, replace refs
-   off, no global or system config, `GIT_DIR` set, and `PATH` set to git's own directory and `/usr/bin:/bin`, so a
-   `git` a session puts in `~/.local/bin` (first on the image's `PATH`) never runs.
+1. **Command channel (`internal/sessionexec`).** The session container runs `factory session-agent --socket
+   /run/factory-session/exec.sock` with `umask 0002` and a Kubernetes `startupProbe` (`--ping`) so the worker starts
+   only after the socket is listening. Commands run one at a time over NDJSON on the socket, each in its own process
+   session (`setsid`), streaming stdout and stderr back to the worker. Canceling the worker's context sends a cancel
+   frame (and EOF on disconnect also triggers teardown) that kills the session's process group (`SIGKILL`). After
+   each command exits, `session-agent` walks the working tree without following symlinks (skipping `.git`) and adds
+   group permissions to files and directories owned by uid `1001`, so uid `1000` can always stage, read, and delete
+   them.
+2. **Split git checkout.** Every worker git command runs against the worker-private bare clone
+   (`/var/lib/factory/clones/<key>/repo.git`) with `GIT_DIR`, `GIT_WORK_TREE`, and a private `GIT_INDEX_FILE`
+   (`worker.index`), using the absolute `git` binary resolved at startup with `core.hooksPath=/dev/null`,
+   `safe.directory=*`, no global or system config, and replace refs off. The worker never reads `<tree>/.git`. After
+   `openTree`, `commit`, and `discard`, the worker refreshes `<tree>/.git` from a detached, remoteless local clone
+   (with `origin/<base>` fetched, `remote.origin.url` and `remote.origin.fetch` unset, and `core.sharedRepository
+   group`) so agent sessions can run `git status` and `git diff origin/<base>..HEAD` normally.
+3. **Symlink-safe note reads.** Files a session leaves under `.factory/` (`pr.md`, `review.md`, `blocked.md`) are read
+   and removed through `os.OpenRoot(dir)`, which refuses symlinks or paths that escape the working tree.
+4. **Defense in depth and legacy single-container mode.** At startup, with `--session-socket` or `--contained`, the
+   worker still marks itself non-dumpable, runs the child-process check on `/proc/<pid>/environ` and `mem`, and
+   verifies that `git` and its directory are not writable by uid `1000`. In legacy single-container `--contained`
+   mode (without `--session-socket`), it also runs `kill(-1, SIGKILL)` (`sweep`) before remote git commands.
+   `make test/contained` tests both the non-dumpable check and the full two-container boundary in `WORKER_IMAGE` with
+   all capabilities dropped.
 
-Local git commands (status, add, commit) get no token, so whatever they run sees none; they also run with hooks off.
-The secret scan runs in the reset clone, after the sweep, against a base fetched again from the remote, on every
-commit the push sends (`base..head`, not the net change), and the push sends exactly the commit it scanned.
-
-At startup, with `--contained`, the worker starts a child the way it starts a session and has it read the worker's
-`environ` and open its `mem`; if either works (a kernel or runtime that does not honor non-dumpable, or a child with
-`CAP_SYS_PTRACE`), the worker refuses to start, with that reason in its log. It also refuses when the git binary or
-its directory is writable by its user. `make test/contained` runs these checks and the sweep in the worker image as
-uid 1000 with every capability dropped.
-
-What remains: a session can still do anything a session is for, including editing the code the gate runs, so the
-gate checks an honest session and the pull request's CI and review are the real gate. It can read and send out the
-model key. It can stop or kill the worker (same user), which loses the step, not a credential. git still parses
-objects the session wrote, with the token in its environment. The prompts tell a session not to push, and a review
-session not to edit.
+What remains: a session can still edit the repository files in `/workspace` that the gate runs, so the gate checks an
+honest session and the pull request's CI and review remain the real gate. Without the model proxy, it can read and
+exfiltrate the model key. `git` in the worker container still parses working-tree files the session wrote. The prompts
+tell a session not to push, and a review session not to edit.
 
 ## Credentials and environment
 
@@ -247,9 +256,10 @@ planner's `plan.RepoConfig` (`repoconfig.Config.Plan()`); see [config.md](../con
 
 The worker runs in `Dockerfile.worker`'s image, or in an image derived from it that the repository names with
 `image` and the server allows ([operations.md](../operations.md#giving-a-repository-its-own-tools)). A derived image
-keeps the contract written at the top of `Dockerfile.worker`: `tini -- factory` as the entrypoint, uid 1000 with a
-writable `HOME` and `/workspace`, tools usable with only `PATH` and `HOME` set, and the base image's Claude Code left
-installed and headless-ready.
+keeps the contract written at the top of `Dockerfile.worker`: `tini -- factory` as the entrypoint, both uid `1000`
+(`factory`) and uid `1001` (`session`) in gid `1000` with `USER 1000:1000` at the end, tools usable with only `PATH`
+and `HOME` set (with runtime caches writable by uid `1001` / gid `1000`), and the base image's Claude Code left
+installed under `/home/session` and headless-ready.
 
 [tini](https://github.com/krallin/tini), from Debian, is the container's PID 1 and reaps. A process whose parent
 dies is re-parented to PID 1: an agent's or the gate's descendants after a process group kill, a daemon a build

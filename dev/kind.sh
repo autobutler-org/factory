@@ -273,7 +273,7 @@ logs() {
 	local job
 	job=$(k -n factory-workers get jobs --sort-by=.metadata.creationTimestamp -o name | tail -1)
 	if [[ -n $job ]]; then
-		k -n factory-workers logs -f "$job" --prefix &
+		k -n factory-workers logs -f "$job" --all-containers --prefix &
 	else
 		echo "No worker Job yet; following the server only. Run make dev/logs again once an item is being worked."
 	fi

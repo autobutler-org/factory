@@ -1,35 +1,41 @@
 # The factory worker image: the dev container every agent sandbox starts in. The
-# launcher runs it as a Kubernetes Job under Pod Security "restricted": user
-# 1000, no privilege escalation, all capabilities dropped, an emptyDir at
-# /workspace. Nothing in it needs root at run time. It carries only what every
-# repository needs; a repository that needs more (Flutter, say) runs in an
-# image derived from this one, named by `image` in its .factory/config.toml.
+# launcher runs it as a Kubernetes Job with two containers under Pod Security
+# "restricted": the worker container (uid 1000, gid 1000) holds the pod token,
+# worker credential, and private bare clones at /var/lib/factory/clones; the
+# session native sidecar container (uid 1001, gid 1000) runs agent sessions and
+# repository gates, sharing only /workspace and /run/factory-session. Nothing in
+# it needs root at run time. It carries only what every repository needs; a
+# repository that needs more (Flutter, say) runs in an image derived from this
+# one, named by `image` in its .factory/config.toml.
 #
 # A derived image keeps this contract:
 #
 #   1. Entrypoint: `tini -- factory`. tini (/usr/bin/tini) is PID 1 and reaps
-#      orphaned processes, which `factory worker` does not; factory is this
-#      image's binary at /usr/local/bin/factory, on PATH. The Job sets only the
-#      arguments (`worker`); do not change ENTRYPOINT or replace either binary.
-#      Run nothing else alongside the worker: before every push it kills every
-#      process of uid 1000 but itself and PID 1 (FACTORY_CONTAINED), and it
-#      refuses to start when git (/usr/bin/git) or its directory is writable
-#      by uid 1000.
-#   2. User: ends as USER 1000:1000 (numeric; the pod runs as non-root). HOME
-#      is /home/factory and /workspace exists, both writable by uid 1000.
+#      orphaned processes; factory is this image's binary at
+#      /usr/local/bin/factory, on PATH. The Job runs `worker` in the worker
+#      container and `session-agent` in the session container; do not change
+#      ENTRYPOINT or replace either binary. The worker refuses to start when
+#      git (/usr/bin/git) or its directory is writable by uid 1000.
+#   2. Users: keeps both uid 1000 (`factory`, /home/factory) and uid 1001
+#      (`session`, /home/session) in gid 1000, and ends as USER 1000:1000
+#      (numeric; the pod runs as non-root). /workspace (2775),
+#      /run/factory-session (2775), and /var/lib/factory/clones (0700) exist.
 #      Anything a tool writes at run time (an SDK's own cache directory, say)
-#      is owned by uid 1000. No sudo, setuid or added capabilities: they are
+#      must be writable by uid 1001 (or gid 1000), because sessions and gates
+#      run as uid 1001:1000. No sudo, setuid, or added capabilities: they are
 #      dropped.
 #   3. Environment: tools work with only PATH and HOME set. The gate and git
-#      see PATH, locale, proxy and CA settings, with HOME and TMPDIR pointed at
+#      see PATH, locale, proxy, and CA settings, with HOME and TMPDIR pointed at
 #      an empty scratch directory; agent sessions see the same plus the
-#      model's ANTHROPIC_*/CLAUDE_* variables, with HOME as set here. Any
+#      model's ANTHROPIC_*/CLAUDE_* variables, with HOME=/home/session. Any
 #      other ENV (JAVA_HOME, FLUTTER_ROOT, PUB_CACHE, ...) never reaches them,
 #      so put every tool's bin directory on PATH and do not depend on files
 #      under HOME for the gate.
-#   4. Claude Code: keep the one installed here, headless-ready (onboarding
-#      done, updates off, AI attribution off, ~/.claude.json and ~/.claude/settings.json under
-#      /home/factory). Do not reinstall it or move HOME.
+#   4. Claude Code: keep the one installed here under /home/session (owned by
+#      uid 1001:1000, headless-ready: onboarding done, updates off, AI
+#      attribution off, /home/session/.claude.json and
+#      /home/session/.claude/settings.json). Do not reinstall it or move
+#      /home/session/.local/bin off PATH.
 #
 # Minimal example:
 #
@@ -37,8 +43,8 @@
 #   USER root
 #   RUN apt-get update && apt-get install -y --no-install-recommends <packages> \
 #       && rm -rf /var/lib/apt/lists/*
-#   # A tool outside the system PATH: install it owned by 1000 and add it to PATH.
-#   RUN install -d -o 1000 -g 1000 /opt/tool
+#   # A tool outside the system PATH: install it group-readable/writable for gid 1000 and add it to PATH.
+#   RUN install -d -o 1001 -g 1000 -m 2775 /opt/tool
 #   USER 1000:1000
 #   ENV PATH=/opt/tool/bin:$PATH
 #
@@ -97,7 +103,8 @@ RUN set -eux; \
         build-essential ca-certificates curl git git-lfs jq make openssh-client \
         python3 python3-pip python3-venv ripgrep tini; \
     rm -rf /var/lib/apt/lists/*; \
-    git lfs install --system
+    git lfs install --system; \
+    git config --system --add safe.directory '*'
 
 # Go, Node.js, and gh from their official tarballs, each checked against the
 # vendor's published sha256.
@@ -123,13 +130,18 @@ RUN set -eux; \
 RUN set -eux; \
     groupadd --gid 1000 factory; \
     useradd --uid 1000 --gid 1000 --create-home --home-dir /home/factory --shell /bin/bash factory; \
-    install -d -o 1000 -g 1000 /workspace
+    useradd --uid 1001 --gid 1000 --create-home --home-dir /home/session --shell /bin/bash session; \
+    install -d -o 1000 -g 1000 -m 2775 /workspace; \
+    install -d -o 1000 -g 1000 -m 2775 /run/factory-session; \
+    install -d -o 1000 -g 1000 -m 0700 /var/lib/factory/clones
 
-USER 1000:1000
-ENV HOME=/home/factory \
-    GOPATH=/home/factory/go \
-    GOCACHE=/home/factory/.cache/go-build \
-    PATH=/home/factory/.local/bin:/home/factory/go/bin:/home/factory/.npm-global/bin:/usr/local/go/bin:/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Claude Code runs in the session container as uid 1001:1000, so install and
+# configure it under /home/session.
+USER 1001:1000
+ENV HOME=/home/session \
+    GOPATH=/home/session/go \
+    GOCACHE=/home/session/.cache/go-build \
+    PATH=/home/session/.local/bin:/home/session/go/bin:/home/session/.npm-global/bin:/usr/local/go/bin:/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # Claude Code from the official native installer, pinned, with updates off and
 # onboarding marked done for headless use, and AI attribution off in commit and
@@ -137,9 +149,9 @@ ENV HOME=/home/factory \
 # from the environment at run time; no key is baked in.
 RUN set -eux; \
     curl -fsSL https://claude.ai/install.sh | bash -s "${CLAUDE_CODE_VERSION}"; \
-    mkdir -p /home/factory/.claude; \
-    echo '{"hasCompletedOnboarding": true}' > /home/factory/.claude.json; \
-    echo '{"env": {"DISABLE_AUTOUPDATER": "1"}, "attribution": {"commit": "", "pr": "", "sessionUrl": false}, "includeCoAuthoredBy": false}' > /home/factory/.claude/settings.json; \
+    mkdir -p /home/session/.claude; \
+    echo '{"hasCompletedOnboarding": true}' > /home/session/.claude.json; \
+    echo '{"env": {"DISABLE_AUTOUPDATER": "1"}, "attribution": {"commit": "", "pr": "", "sessionUrl": false}, "includeCoAuthoredBy": false}' > /home/session/.claude/settings.json; \
     claude --version
 # Set only after the install: it also blocks the installer.
 ENV DISABLE_UPDATES=1
@@ -147,14 +159,17 @@ ENV DISABLE_UPDATES=1
 # The worker runs its gate with only PATH and HOME set, so tool defaults must
 # already be right: Go's GOPATH and GOCACHE defaults under HOME match the ENV
 # above, and npm reads its global prefix from ~/.npmrc.
-RUN echo 'prefix=/home/factory/.npm-global' > /home/factory/.npmrc
+RUN echo 'prefix=/home/session/.npm-global' > /home/session/.npmrc
 
 # Last, so a new commit rebuilds only this layer.
 COPY --from=build /out/factory /usr/local/bin/factory
 
+USER 1000:1000
+ENV HOME=/home/factory
+
 WORKDIR /workspace
 # tini as PID 1 reaps every orphan in the container (an agent's or the gate's
 # descendants, and those of kubectl exec sessions) and forwards SIGTERM to the
-# worker, so it can still release its step.
+# worker or session-agent.
 ENTRYPOINT ["tini", "--", "factory"]
 CMD ["worker"]

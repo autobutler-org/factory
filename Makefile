@@ -264,19 +264,51 @@ test/db: ## Run every test, the database tests included, against Postgres (start
 test/e2e: ## Run the worker's end-to-end tests against Postgres (start it with make serve/postgres)
 	FACTORY_DATABASE_URL='$(TEST_DATABASE_URL)' $(GO) test -tags e2e -race -count=1 -run '^TestE2E' ./internal/worker
 
-# The session-boundary tests (#48) as the worker runs: a Linux test binary in the worker image, as uid 1000
-# with every capability dropped and tini as PID 1. The sweep kills every process of its user, so it only runs here.
+# The session-boundary tests (#48, #82) as the worker runs in Kubernetes: a
+# session container (uid 1001:1000) running session-agent and a worker container
+# (uid 1000:1000) running the Linux test binary, sharing only /workspace and
+# /run/factory-session, each with every capability dropped and tini as PID 1.
 .PHONY: test/contained
-test/contained: ## Run the session-boundary tests in WORKER_IMAGE as uid 1000 with no capabilities (needs Docker)
+test/contained: ## Run the two-container session-boundary tests in WORKER_IMAGE with no capabilities (needs Docker)
 	if ! docker image inspect $(WORKER_IMAGE) >/dev/null 2>&1; then
 		echo "No image $(WORKER_IMAGE). Run \`make build/image/worker\` first, or set WORKER_IMAGE to a worker image."
 		exit 1
 	fi
 	mkdir -p build/contained
 	GOOS=linux GOARCH="$$(docker version --format '{{.Server.Arch}}')" CGO_ENABLED=0 $(GO) test -c -o build/contained/worker.test ./internal/worker
+	ws_vol="factory-contained-ws-$$$$"
+	sock_vol="factory-contained-sock-$$$$"
+	session_cid=""
+	cleanup() {
+		if [[ -n "$$session_cid" ]]; then docker rm -f "$$session_cid" >/dev/null 2>&1 || true; fi
+		docker volume rm -f "$$ws_vol" "$$sock_vol" >/dev/null 2>&1 || true
+	}
+	trap cleanup EXIT
+	docker volume create "$$ws_vol" >/dev/null
+	docker volume create "$$sock_vol" >/dev/null
+	# Match Kubernetes FSGroup=1000 on both shared emptyDir volumes.
+	docker run --rm --user 0:0 --entrypoint sh \
+		-v "$$ws_vol:/workspace" -v "$$sock_vol:/run/factory-session" $(WORKER_IMAGE) \
+		-c 'chown 1000:1000 /workspace /run/factory-session && chmod 2775 /workspace /run/factory-session'
+	session_cid="$$(docker run -d --rm --init --cap-drop ALL --security-opt no-new-privileges \
+		--user 1001:1000 -e HOME=/home/session -e USER=session \
+		-v "$$ws_vol:/workspace" -v "$$sock_vol:/run/factory-session" $(WORKER_IMAGE) \
+		session-agent --socket /run/factory-session/exec.sock)"
+	for _ in $$(seq 30); do
+		if docker exec "$$session_cid" factory session-agent --ping --socket /run/factory-session/exec.sock >/dev/null 2>&1; then
+			break
+		fi
+		sleep 0.2
+	done
+	docker exec "$$session_cid" factory session-agent --ping --socket /run/factory-session/exec.sock
 	docker run --rm --init --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
-		-e FACTORY_TEST_CONTAINED=1 -v "$(CURDIR)/build/contained:/t:ro" --entrypoint /t/worker.test $(WORKER_IMAGE) \
-		-test.v -test.run '^(TestProtectStopsASameUIDRead|TestOthersListsLiveProcesses|TestSweepKillsEveryOtherProcess)$$'
+		-e FACTORY_TEST_CONTAINED=1 \
+		-e FACTORY_TEST_SESSION_SOCKET=/run/factory-session/exec.sock \
+		-e FACTORY_TEST_WORK_DIR=/workspace \
+		-e FACTORY_TEST_CLONE_DIR=/var/lib/factory/clones \
+		-v "$$ws_vol:/workspace" -v "$$sock_vol:/run/factory-session" \
+		-v "$(CURDIR)/build/contained:/t:ro" --entrypoint /t/worker.test $(WORKER_IMAGE) \
+		-test.v -test.run '^(TestProtectStopsASameUIDRead|TestOthersListsLiveProcesses|TestSweepKillsEveryOtherProcess|TestTwoContainerSessionBoundary)$$'
 
 .PHONY: test/golden
 test/golden: ## Rewrite the CLI's golden files (cmd/factory/testdata) from the current output; review the diff

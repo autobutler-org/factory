@@ -9,13 +9,13 @@ defaults ([operations.md](../operations.md#secrets)). The design of the worker r
 | Credential | Held by | Lives | Rotated by | Used for |
 | --- | --- | --- | --- | --- |
 | Shared API token, `FACTORY_API_TOKEN` | The server (Secret `factory/factory-api-token`); whoever bootstraps the factory | Until rotated | Updating the Secret and restarting the server | The bootstrap admin: every `/api/v1` route (every scope), except acting as a worker while the launcher is on. Creates the first API tokens. Recorded as `shared-token`. **Pending #15:** removing it once sign-in is in use, a breaking operational change to schedule. |
-| Worker pod token (projected ServiceAccount token, audience `factory`) | The kubelet, in the worker pod at `/var/run/factory/token` | One hour; the kubelet replaces it before then | The kubelet | Registering the pod's worker, once. The server verifies it with a TokenReview; a second registration from the same pod is refused, so the file is worthless afterwards. Not accepted by the Kubernetes API (wrong audience). |
+| Worker pod token (projected ServiceAccount token, audience `factory`) | The kubelet, mounted in the worker container only at `/var/run/factory/token` | One hour; the kubelet replaces it before then | The kubelet | Registering the pod's worker, once. The server verifies it with a TokenReview; a second registration from the same pod is refused, so the file is worthless afterwards. Not mounted in the session container and not accepted by the Kubernetes API (wrong audience). |
 | Worker credential (`fwc_...`) | The worker process's memory; the server keeps its SHA-256 in `worker_credentials` | The pod's life: until a new pod of the same sandbox registers, or the worker is marked `gone` | Not rotated; every pod gets a new one | Heartbeat, claim, step reports and code host tokens, for its own worker and sandbox key only ([workload identity](workers.md#workload-identity)). |
 | GitHub App private key | The server (Secret `factory/factory-github-app`), read once at startup | Until revoked in the App's settings | Generating a new key in GitHub, updating the Secret, restarting the server, then deleting the old key | Signing App JWTs. Never leaves the server. |
 | App JWT | The server's memory | 9 minutes | Signed per mint | Minting installation tokens, reading the App's bot identity. |
 | Installation token (`ghs_...`) for one repository | The worker's memory and the environment of each git command that talks to the remote; the server for its own reads and merges | One hour | The worker asks again 5 minutes before expiry (`codehost.RefreshingToken`) | git fetch and push, the code host API ([codehost.md](codehost.md#tokens)). Minted only for a worker credential whose live claim covers the repository. |
 | Issues-only installation token for one repository | The server's memory, for one request | One hour | Minted per enqueue by reference | Reading one issue for `POST /api/v1/work` with `ref` (`codehost.TokenMinter.MintIssueReader`, `issues: read` alone). Never given to a worker. |
-| Model API key, `ANTHROPIC_API_KEY` | With the model proxy enabled (#81): the server (Secret `factory/factory-model-api-key`, never leaves the server). Without it: Secret `factory-workers/factory-model-api-key`, the worker's environment, and the agent session's environment | Until rotated | With the proxy: updating `factory/factory-model-api-key` and restarting the server. Without it: updating `factory-workers/factory-model-api-key`; Jobs started after that get the new key | Calling the Anthropic API. With the proxy, the server injects it on upstream requests and workers never see it. Without the proxy, sessions can read it by design. |
+| Model API key, `ANTHROPIC_API_KEY` | With the model proxy enabled (#81): the server (Secret `factory/factory-model-api-key`, never leaves the server). Without it: Secret `factory-workers/factory-model-api-key`, the session container's environment, and the agent session's environment (never the worker container or gate) | Until rotated | With the proxy: updating `factory/factory-model-api-key` and restarting the server. Without it: updating `factory-workers/factory-model-api-key`; Jobs started after that get the new key | Calling the Anthropic API. With the proxy, the server injects it on upstream requests and worker pods never see it. Without the proxy, sessions can read it by design. |
 | Model proxy token (`fmp_...`) | The worker process's memory and the environment of agent sessions (`implement`, `review`, `fix`); the server keeps its SHA-256 and pod IP in `worker_credentials` | While the worker is alive and holds a live lease on an `implement`, `review`, or `fix` step; revoked when the step finishes, its lease expires, a new pod registers, or the worker is marked `gone` | Not rotated; every pod gets a new one at registration | Authenticating agent sessions to the server's `/proxy/anthropic/` endpoint (`X-Api-Key` or `Authorization: Bearer`). Refused on every `/api/v1` route, during `gate` and other non-session steps, and after the session step ends. |
 | Database URL | Secret `factory/factory-database`; the server and its migrate init container | Until rotated | Updating the Secret and the database role, then restarting the server | Postgres. |
 | In-cluster Postgres password | Secret `factory/factory-postgres` (only with `postgres.enabled`) | Until rotated | [operations.md](../operations.md#in-cluster-postgres) | The in-cluster Postgres. |
@@ -31,18 +31,21 @@ defaults ([operations.md](../operations.md#secrets)). The design of the worker r
 
 ## What a worker sandbox holds
 
-A worker pod holds the projected ServiceAccount token file, and, after registering, its worker credential (`fwc_...`)
-in the worker's memory. With the model proxy enabled (`ANTHROPIC_API_KEY` set on the server), the pod never mounts the
-real model API key: the server issues a per-sandbox model proxy token (`fmp_...`) at registration, kept in the worker's
-memory and passed to agent sessions as `ANTHROPIC_API_KEY` alongside `ANTHROPIC_BASE_URL`. Without the proxy, the pod
-mounts the real model API key in the worker's environment. The pod has no Kubernetes API token
-(`automountServiceAccountToken: false`, and the projected token's audience is not the API server's) and no shared API
-token. Code host tokens exist only in the worker's memory and in the git commands it runs.
+A worker pod runs two containers: the `worker` container (uid `1000`) and the `session` native sidecar container
+(uid `1001`). The `worker` container mounts the projected ServiceAccount token file, holds its worker credential
+(`fwc_...`) in memory after registering, and keeps private bare git clones in its own `/var/lib/factory/clones`
+volume. With the model proxy enabled (`ANTHROPIC_API_KEY` set on the server), neither container mounts the real model
+API key: the server issues a per-sandbox model proxy token (`fmp_...`) at registration, kept in the worker's memory
+and passed over the session socket to agent sessions as `ANTHROPIC_API_KEY` alongside `ANTHROPIC_BASE_URL` (never to
+the gate). Without the proxy, the real model API key is mounted on the `session` container only. The pod has no
+Kubernetes API token (`automountServiceAccountToken: false`, and the projected token's audience is not the API
+server's) and no shared API token. Code host tokens exist only in the worker's memory and in the git commands it runs
+inside the worker container.
 
-An agent session and the gate run in the same container, as the same user, as children of the worker. They can read the
-token file (spent), and an agent session receives the model credential (`fmp_...` with the proxy, or the real key
-without it). The worker credential and code host tokens are out of their reach: the worker is non-dumpable, and git gets
-a token only after every other process is killed and the clone is reset. The details and what remains are in
+Agent sessions and the gate run in the `session` container as uid `1001` in a separate PID namespace, sharing only
+`/workspace` and `/run/factory-session` with the worker container. They cannot see the worker's processes, the
+projected ServiceAccount token mount, the worker's bare clones, the worker credential, or code host tokens. As defense
+in depth, the worker also makes itself non-dumpable and verifies that at startup. The details and what remains are in
 [worker.md](worker.md#the-session-boundary).
 
 With the model proxy enabled, a leaked `fmp_...` token works only against the factory server's `/proxy/anthropic/`

@@ -115,7 +115,8 @@ within 30 seconds and answered within 60 (cleared per request on `/proxy/anthrop
 ## `factory worker`
 
 Runs inside a worker sandbox; see [architecture/worker.md](architecture/worker.md). The Job sets `FACTORY_URL`,
-`FACTORY_SANDBOX`, `FACTORY_TOKEN_FILE` and `FACTORY_CONTAINED`.
+`FACTORY_SANDBOX`, `FACTORY_SANDBOX_KEY`, `FACTORY_WORK_DIR`, `FACTORY_CLONE_DIR`, `FACTORY_SESSION_SOCKET`,
+`FACTORY_HARNESSES`, and `FACTORY_TOKEN_FILE` (plus `FACTORY_MODEL_PROXY=true` when the server proxies model calls).
 
 | Flag | Environment | Default | Meaning |
 | --- | --- | --- | --- |
@@ -123,14 +124,26 @@ Runs inside a worker sandbox; see [architecture/worker.md](architecture/worker.m
 | `--token-file` | `FACTORY_TOKEN_FILE` | unset | The pod's projected ServiceAccount token, sent once to register; the worker uses the credential the server answers with from then on. |
 | none | `FACTORY_API_TOKEN` | unset | Bearer token when `--token-file` is not set: for a worker outside Kubernetes against a server without `--launcher`. |
 | none | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Where to export spans over OTLP/HTTP (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` also turns it on). The other `OTEL_EXPORTER_OTLP_*` settings, such as `_HEADERS`, apply. Unset, nothing is exported and nothing connects ([observability.md](observability.md#traces)). |
-| `--contained` | `FACTORY_CONTAINED` | `false` | The worker has a container of its own, as in a sandbox Job (which sets it): refuse to start unless a child process cannot read the worker's memory, and kill every other process of the user before a git command gets a code host token ([the session boundary](architecture/worker.md#the-session-boundary)). Linux only. Never set it on a shared machine. |
+| `--contained` | `FACTORY_CONTAINED` | `false` | Legacy single-container boundary mode: refuse to start unless a child process cannot read the worker's memory, and kill every other process of the user before a git command gets a code host token ([the session boundary](architecture/worker.md#the-session-boundary)). Linux only. Never set it on a shared machine. |
 | `--model-proxy` | `FACTORY_MODEL_PROXY` | `false` | Route Anthropic agent sessions through the factory server's model API proxy using the per-sandbox token issued at registration. Keeps the token in worker memory and injects `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY` into agent sessions only. Fails fast if the server does not return a proxy token. |
 | `--sandbox` | `FACTORY_SANDBOX` | the host name | The worker's name: the sandbox it runs in. The same name registers as the same worker. |
 | `--sandbox-key` | `FACTORY_SANDBOX_KEY` | unset | Claim only this chain's steps (`<item id>/<owner>/<repo>`). |
-| `--work-dir` | `FACTORY_WORK_DIR` | `$TMPDIR/factory-worker` | Where checkouts live, one per sandbox key. |
+| `--work-dir` | `FACTORY_WORK_DIR` | `$TMPDIR/factory-worker` | Where shared working-tree checkouts live, one per sandbox key. |
+| `--clone-dir` | `FACTORY_CLONE_DIR` | `--work-dir` | Where worker-private bare clones and git indexes live, one per sandbox key (`/var/lib/factory/clones` in Kubernetes Jobs). |
+| `--session-socket` | `FACTORY_SESSION_SOCKET` | unset | Unix domain socket of the session container's `factory session-agent` (`/run/factory-session/exec.sock` in Kubernetes Jobs). When set, agent sessions and repository gates run in the session container instead of as children, and the non-dumpable startup check still runs as defense in depth. |
 | `--harnesses` | `FACTORY_HARNESSES` | `claude-code,grok` | Agent CLIs to use, in order. Those not installed or not logged in are skipped; none left is an error. |
 | `--git-url` | `FACTORY_GIT_URL` | `https://github.com` | Base of clone URLs: `<git-url>/<owner>/<repo>.git`. |
 | `--github-api-url` | `FACTORY_GITHUB_API_URL` | `https://api.github.com` | GitHub REST API base URL. |
+
+## `factory session-agent`
+
+Runs inside the worker pod's `session` sidecar container (uid `1001`, gid `1000`) to execute agent sessions and
+repository gate commands sent by the worker over a Unix domain socket.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--socket` | `/run/factory-session/exec.sock` | Unix domain socket path to listen on (or probe with `--ping`). |
+| `--ping` | `false` | Verify that a running session agent answers on `--socket` and exit `0` (used by Kubernetes `startupProbe`). |
 
 The model API key (`ANTHROPIC_API_KEY`, `XAI_API_KEY`) — or, with `--model-proxy`, the per-sandbox proxy token and
 `ANTHROPIC_BASE_URL` — is passed to agent sessions only, never to the gate or git. Fixed limits: one git command

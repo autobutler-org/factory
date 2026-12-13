@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/autobutler-org/factory/internal/sessionexec"
 )
 
 // fakeClaude writes a shell script standing in for the claude CLI.
@@ -269,4 +271,65 @@ func TestClaudeRunLeavesNoChildOnExit(t *testing.T) {
 		t.Fatalf("Run = %v", err)
 	}
 	waitGone(t, childPID(t, dir))
+}
+
+func TestClaudeCheckAndRunThroughSessionClient(t *testing.T) {
+	sockDir, err := os.MkdirTemp("/tmp", "fhc-") //nolint:usetesting // Unix socket path must stay under macOS's 104-byte limit.
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "exec.sock")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	srv := &sessionexec.Server{Socket: sock, ScratchDir: filepath.Join(t.TempDir(), "scratch")}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for sessionexec.Ping(t.Context(), sock) != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("session agent did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	client := sessionexec.NewClient(sock)
+
+	// Missing binary maps to ErrNotInstalled through remote runner.
+	missing := &ClaudeCode{Bin: filepath.Join(t.TempDir(), "missing-claude"), Runner: client}
+	if err := missing.Check(t.Context()); !errors.Is(err, ErrNotInstalled) {
+		t.Errorf("remote missing Check = %v, want ErrNotInstalled", err)
+	}
+	if err := missing.Run(t.Context(), Request{Dir: t.TempDir()}); !errors.Is(err, ErrNotInstalled) {
+		t.Errorf("remote missing Run = %v, want ErrNotInstalled", err)
+	}
+
+	// Check and Run succeed through remote runner and ExtraEnv reaches the session.
+	claude := fakeClaude(t, `
+if [ "$1" = "auth" ]; then
+  echo '{"loggedIn": true}'
+  exit 0
+fi
+printf "url=%s key=%s prompt=%s\n" "$ANTHROPIC_BASE_URL" "$ANTHROPIC_API_KEY" "$(cat)"
+`)
+	claude.Runner = client
+	if err := claude.Check(t.Context()); err != nil {
+		t.Fatalf("remote Check = %v", err)
+	}
+	var out bytes.Buffer
+	err = claude.Run(t.Context(), Request{
+		Dir:      t.TempDir(),
+		Prompt:   "build it",
+		ExtraEnv: []string{"ANTHROPIC_BASE_URL=http://proxy.test", "ANTHROPIC_API_KEY=fmp_tok"},
+		Output:   &out,
+	})
+	if err != nil {
+		t.Fatalf("remote Run = %v", err)
+	}
+	if want := "url=http://proxy.test key=fmp_tok prompt=build it\n"; out.String() != want {
+		t.Errorf("remote output = %q, want %q", out.String(), want)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/autobutler-org/factory/internal/harness"
 	"github.com/autobutler-org/factory/internal/launcher"
 	"github.com/autobutler-org/factory/internal/sandbox"
+	"github.com/autobutler-org/factory/internal/sessionexec"
 	"github.com/autobutler-org/factory/internal/work"
 	"github.com/autobutler-org/factory/internal/worker"
 	authnv1 "k8s.io/api/authentication/v1"
@@ -101,16 +103,46 @@ func (c *cluster) create(action k8stesting.Action) (bool, runtime.Object, error)
 		if env["FACTORY_TOKEN_FILE"] == "" {
 			c.e.t.Errorf("Job %s has no FACTORY_TOKEN_FILE", job.Name)
 		}
-		err := worker.Run(c.e.t.Context(), worker.Config{
+		if env["FACTORY_CLONE_DIR"] == "" || env["FACTORY_SESSION_SOCKET"] == "" {
+			c.e.t.Errorf("Job %s missing split-container env: clone_dir=%q session_socket=%q", job.Name, env["FACTORY_CLONE_DIR"], env["FACTORY_SESSION_SOCKET"])
+		}
+		// Start an in-process sessionexec.Server standing in for the session
+		// sidecar container so E2E exercises the Unix-socket protocol and split
+		// CloneDir/WorkDir end to end.
+		sockDir, err := os.MkdirTemp("/tmp", "fe2e-")
+		if err != nil {
+			c.e.t.Error(err)
+			return
+		}
+		defer os.RemoveAll(sockDir)
+		sock := filepath.Join(sockDir, "exec.sock")
+		sessCtx, stopSess := context.WithCancel(c.e.t.Context())
+		sessSrv := &sessionexec.Server{Socket: sock, ScratchDir: filepath.Join(c.e.t.TempDir(), "scratch")}
+		sessDone := make(chan error, 1)
+		go func() { sessDone <- sessSrv.Serve(sessCtx) }()
+		defer func() {
+			stopSess()
+			<-sessDone
+		}()
+		for deadline := time.Now().Add(5 * time.Second); sessionexec.Ping(c.e.t.Context(), sock) != nil; {
+			if time.Now().After(deadline) {
+				c.e.t.Errorf("session agent for %s did not become ready", job.Name)
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		runner := sessionexec.NewClient(sock)
+
+		err = worker.Run(c.e.t.Context(), worker.Config{
 			Client:     &worker.Client{URL: env["FACTORY_URL"], Token: func() (string, error) { return token, nil }},
 			Name:       env["FACTORY_SANDBOX"],
 			SandboxKey: env["FACTORY_SANDBOX_KEY"],
-			// FACTORY_WORK_DIR is /workspace, the pod's emptyDir; here a
-			// directory of the test's own. FACTORY_CONTAINED is not applied:
-			// its sweep would kill the test's own processes
-			// (make test/contained covers it).
+			// FACTORY_WORK_DIR is /workspace and FACTORY_CLONE_DIR is /var/lib/factory/clones
+			// in a real pod; here separate TempDirs exercise the git split and session socket.
 			WorkDir:   c.e.t.TempDir(),
-			Harnesses: []harness.Harness{&harness.ClaudeCode{Bin: filepath.Join(c.e.agentDir, "agent")}},
+			CloneDir:  c.e.t.TempDir(),
+			Runner:    runner,
+			Harnesses: []harness.Harness{&harness.ClaudeCode{Bin: filepath.Join(c.e.agentDir, "agent"), Runner: runner}},
 			GitURL:    "file://" + c.e.origin,
 			Host: func(repo string, tokens func(context.Context) (string, error)) codehost.Host {
 				return codehost.GitHub{API: c.e.gh.URL, Repo: repo, Tokens: tokens}

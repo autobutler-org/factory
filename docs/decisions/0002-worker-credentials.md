@@ -167,8 +167,11 @@ one implement and open_pr, after it in none.
 
 ## Follow-ups
 
-- [#82](https://github.com/autobutler-org/factory/issues/82): run sessions and the gate in a second container
-  (option (a)) if the cluster's runtime does not honor non-dumpable, or to stop depending on the sweep.
+- [#82](https://github.com/autobutler-org/factory/issues/82) (implemented): run sessions and the gate in a second
+  native sidecar container (`session`, uid `1001:1000`, `factory session-agent`) over a Unix socket, with separate
+  PID namespaces, worker-private bare clones (`/var/lib/factory/clones`), and the ServiceAccount token mounted only
+  on the worker container (`uid 1000:1000`). This removes dependence on `kill(-1)` sweeps, prevents a session from
+  signaling or stopping the worker, and keeps the worker's bare clone and token mount out of the session container.
 - [#81](https://github.com/autobutler-org/factory/issues/81) (implemented): in-server Anthropic model API proxy
   (`/proxy/anthropic/`) with per-sandbox tokens (`fmp_...`) bound to live `implement`, `review`, and `fix` step leases.
 
@@ -183,3 +186,4 @@ the same release, then rebuild every image built `FROM` the worker image (quark'
 
 - Layer 1 (#15): TokenReview registration, the per-pod credential and its bindings, the Job spec, the chart's RBAC.
 - Layer 2 (#48): non-dumpable worker and its startup check, the sweep, git hygiene, the per-commit secret scan.
+- Layer 3 (#81, #82): in-server Anthropic model API proxy and separate `session` sidecar container (`internal/sessionexec`, `factory session-agent`, split bare clones and working trees).

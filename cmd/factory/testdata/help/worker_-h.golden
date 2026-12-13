@@ -8,7 +8,9 @@ time, run each, and report the result. Exits 0 when the server has nothing
 left to hand out. On SIGTERM the step in hand is released, which counts no
 attempt.
 
-Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_CONTAINED):
+Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_CLONE_DIR):
+  --clone-dir DIRECTORY
+      directory where worker-private bare clones live (default: --work-dir)
   --contained
       the worker has a container of its own (a sandbox Job): refuse to start
       unless sessions cannot read it, and kill every other process before git
@@ -28,6 +30,9 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_CONTAINED):
       the worker's name, the sandbox it runs in (default: the host name)
   --sandbox-key STRING
       claim only this chain's steps (<item id>/<owner>/<repo>)
+  --session-socket SOCKET
+      Unix domain socket of the session container's session-agent; when set,
+      agent sessions and the gate run there instead of as children
   --token-file FILE
       file holding the pod's projected ServiceAccount token, sent once to
       register; the server answers with the worker's credential
