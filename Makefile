@@ -379,6 +379,11 @@ check/chart: ## Lint the Helm chart and render it with the default, our cluster'
 			exit 1
 		fi
 	done
+	proxy_render="$$(helm template factory deploy/chart --namespace factory --set modelProxy.enabled=true --set networkPolicy.cilium=true)"
+	printf '%s\n' "$$proxy_render" | grep -q "name: ANTHROPIC_API_KEY"
+	printf '%s\n' "$$proxy_render" | grep -q "name: factory-model-api-key"
+	! printf '%s\n' "$$proxy_render" | grep -q "FACTORY_LAUNCHER_MODEL_KEY_SECRET"
+	! printf '%s\n' "$$proxy_render" | grep -q "api.anthropic.com"
 
 .PHONY: check/observability
 check/observability: ## Check the dashboards and alert rules in deploy/observability against docs/observability.md

@@ -72,6 +72,17 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.apiToken.secretName }}
                   key: token
+            {{- if .Values.modelProxy.enabled }}
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "modelProxy.apiKeySecretName is required when modelProxy.enabled is true" .Values.modelProxy.apiKeySecretName }}
+                  key: api-key
+            {{- with .Values.modelProxy.upstreamUrl }}
+            - name: FACTORY_MODEL_PROXY_UPSTREAM
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.oidc }}
             {{- if .issuer }}
             - name: FACTORY_OIDC_ISSUER
@@ -230,8 +241,10 @@ spec:
             - name: FACTORY_LAUNCHER_LIMITS
               value: {{ include "factory.pairs" . | quote }}
             {{- end }}
+            {{- if not .Values.modelProxy.enabled }}
             - name: FACTORY_LAUNCHER_MODEL_KEY_SECRET
               value: {{ .Values.workers.modelKeySecretName | quote }}
+            {{- end }}
             {{- with .Values.launcher.runtimeClassName }}
             - name: FACTORY_LAUNCHER_RUNTIME_CLASS
               value: {{ . | quote }}

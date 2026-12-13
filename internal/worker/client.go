@@ -120,20 +120,29 @@ func lost(err error) error {
 	return err
 }
 
+// Registration is what Register returns: the worker's ID, its API credential
+// when workload identity is on, and its model proxy token and path when the
+// server proxies model API calls (#81).
+type Registration struct {
+	ID              string `json:"id"`
+	Credential      string `json:"credential"`
+	ModelProxyToken string `json:"model_proxy_token"`
+	ModelProxyPath  string `json:"model_proxy_path"`
+}
+
 // Register registers the worker as a cluster worker named name and returns
-// its ID. The same name gets the same ID back. A server with workload
-// identity on also returns the worker's credential, once: the bearer token
-// for every later call, in place of the pod's token.
-func (c *Client) Register(ctx context.Context, name, version string, harnesses []string) (id, credential string, err error) {
+// its Registration. The same name gets the same ID back. A server with
+// workload identity on also returns the worker's credential, once: the bearer
+// token for every later call, in place of the pod's token. When the server
+// proxies model API calls, Registration also carries the per-sandbox model
+// proxy token and path.
+func (c *Client) Register(ctx context.Context, name, version string, harnesses []string) (Registration, error) {
 	in := map[string]any{"name": name, "kind": "cluster", "version": version, "capabilities": map[string]any{"harnesses": harnesses}}
-	var w struct {
-		ID         string `json:"id"`
-		Credential string `json:"credential"`
+	var reg Registration
+	if _, err := c.call(ctx, http.MethodPost, "/api/v1/workers", in, &reg); err != nil {
+		return Registration{}, fmt.Errorf("register: %w", err)
 	}
-	if _, err := c.call(ctx, http.MethodPost, "/api/v1/workers", in, &w); err != nil {
-		return "", "", fmt.Errorf("register: %w", err)
-	}
-	return w.ID, w.Credential, nil
+	return reg, nil
 }
 
 // Heartbeat extends the worker's leases and returns the IDs it still holds

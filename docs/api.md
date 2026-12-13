@@ -5,7 +5,7 @@ shared `FACTORY_API_TOKEN`, or with sign-in on the ID token `factory login` obta
 session's cookie
 ([Authentication and roles](#authentication-and-roles)). With the launcher on, cluster
 workers send their own credential instead and reach only the worker protocol
-([architecture/workers.md](architecture/workers.md#workload-identity)). `POST /webhooks/{source}` is authenticated by the sender's signature instead ([Webhooks](#webhooks)). Every other path outside `/healthz`, `/readyz` and `/metrics` serves the
+([architecture/workers.md](architecture/workers.md#workload-identity)). `POST /webhooks/{source}` is authenticated by the sender's signature instead ([Webhooks](#webhooks)), and `/proxy/anthropic/*` (when enabled) is authenticated by a per-sandbox model proxy token ([Model proxy](#model-proxy)). Every other path outside `/healthz`, `/readyz` and `/metrics` serves the
 web UI without a credential: a file of the build when the path names one, otherwise `index.html`, so the UI's own routes
 (`/work/{id}`, `/workers`, `/adapters`, `/delivery`, `/new`) load. The UI uses the browser's sign-in session, or asks for an API token and sends it on its API calls. Every response carries an `X-Request-ID` header; send one
 to have yours used instead.
@@ -226,6 +226,24 @@ Cluster workers claim steps (`POST /api/v1/workers/{id}/claim`) and report on th
 the error codes workers handle (`not_claimant`, `lease_expired`, `worker_not_active`, `not_waiting`). A step claim
 carries `trace`, the W3C trace context of the attempt; every route accepts a `traceparent` header and continues
 that trace ([observability.md](observability.md#traces)).
+
+## Model proxy
+
+When `ANTHROPIC_API_KEY` is set on `factory serve` (#81), the server mounts an Anthropic API reverse proxy at
+`/proxy/anthropic/` outside `/api/v1`, and `POST /api/v1/workers` (pod registration) includes `model_proxy_token`
+(`fmp_...`) and `model_proxy_path` (`"/proxy/anthropic"`) in its response once.
+
+- **Authentication.** Requests to `/proxy/anthropic/*` send the per-sandbox token in `X-Api-Key` (or
+  `Authorization: Bearer`). Worker credentials (`fwc_...`), API tokens (`fat_...`), the shared token, and session
+  cookies are refused with `401 unauthorized`. Conversely, `fmp_...` tokens are refused with `401 unauthorized` on
+  every `/api/v1/*` route.
+- **Scope and revocation.** The token is accepted only while the worker is not `gone` and holds a live lease on an
+  `implement`, `review`, or `fix` step. Completing the step, losing the lease, registering a new pod for the sandbox,
+  or marking the worker `gone` revokes it immediately.
+- **Forwarding.** The server strips `/proxy/anthropic`, removes incoming `X-Api-Key`, `Authorization`, `Cookie`, and
+  `X-Forwarded-*` headers, injects its own `ANTHROPIC_API_KEY`, caps request bodies at 32 MiB, clears the per-request
+  write deadline, and streams upstream responses (including SSE) unbuffered. When `ANTHROPIC_API_KEY` is unset,
+  `/proxy/anthropic/*` is not mounted and returns `404`.
 
 ## Sandbox logs
 

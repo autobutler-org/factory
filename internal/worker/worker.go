@@ -41,6 +41,7 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -49,6 +50,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -108,6 +110,10 @@ type Config struct {
 	// that carries a code host token. Never set it on a shared machine:
 	// that kill reaches every process of the user.
 	Contained bool
+	// ModelProxy requires the server to return a per-sandbox model proxy token
+	// at registration and injects it (with ANTHROPIC_BASE_URL) into agent
+	// session environments from worker memory only.
+	ModelProxy bool
 	// netWait is how long a call that cannot reach its host is retried
 	// while the sandbox's network comes up; zero is the default. Tests
 	// shorten it.
@@ -188,21 +194,31 @@ func Run(ctx context.Context, cfg Config) error {
 	// Registering is the worker's first network call. A fresh pod can have
 	// no DNS for its first seconds, so a call that got no reply is retried
 	// for a while (#76).
-	var id, credential string
+	var reg Registration
 	err = cfg.netWait.do(ctx, cfg.Log, "registering with the factory server", unreachable, func() error {
 		var err error
-		id, credential, err = cfg.Client.Register(ctx, cfg.Name, cfg.Version, names)
+		reg, err = cfg.Client.Register(ctx, cfg.Name, cfg.Version, names)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	if credential != "" {
+	if cfg.ModelProxy && reg.ModelProxyToken == "" {
+		return errors.New("server did not return a model proxy token: set ANTHROPIC_API_KEY on factory serve, or unset --model-proxy")
+	}
+	id := reg.ID
+	if reg.Credential != "" {
 		// From here on the worker is its credential, held only in memory; the
 		// pod's token is spent.
 		client := *cfg.Client
-		client.Token = func() (string, error) { return credential, nil }
+		client.Token = func() (string, error) { return reg.Credential, nil }
 		cfg.Client = &client
+	}
+	var modelProxyURL, modelProxyToken string
+	if reg.ModelProxyToken != "" {
+		proxyPath := cmp.Or(reg.ModelProxyPath, "/proxy/anthropic")
+		modelProxyURL = strings.TrimSuffix(cfg.Client.URL, "/") + proxyPath
+		modelProxyToken = reg.ModelProxyToken
 	}
 	_, lease, err := cfg.Client.Heartbeat(ctx, id)
 	if err != nil {
@@ -216,7 +232,10 @@ func Run(ctx context.Context, cfg Config) error {
 	defer stopBeat()
 	go heartbeat(beatCtx, cfg.Client, id, max(lease/3, time.Second), cur, log)
 
-	e := &executor{cfg: cfg, workerID: id, exhausted: map[string]bool{}, git: gitBin, sweep: sweepFn}
+	e := &executor{
+		cfg: cfg, workerID: id, exhausted: map[string]bool{}, git: gitBin, sweep: sweepFn,
+		modelProxyURL: modelProxyURL, modelProxyToken: modelProxyToken,
+	}
 	for {
 		claim, ok, err := cfg.Client.Claim(ctx, id, cfg.SandboxKey)
 		switch {
@@ -347,6 +366,10 @@ type executor struct {
 	sweep func(context.Context) error
 	// exhausted are the harnesses that hit their usage limit, by name.
 	exhausted map[string]bool
+	// modelProxyURL and modelProxyToken are kept only in memory and passed to
+	// agent sessions, never to the gate or process environment (#81).
+	modelProxyURL   string
+	modelProxyToken string
 }
 
 // stage reports progress on the step; a failure is logged, not fatal.

@@ -40,7 +40,8 @@ spec:
               protocol: TCP
     - toFQDNs:
         {{- range .Values.workers.egress.fqdns }}
-        {{- if contains "*" . }}
+        {{- if and $.Values.modelProxy.enabled (eq . "api.anthropic.com") }}
+        {{- else if contains "*" . }}
         - matchPattern: {{ . | quote }}
         {{- else }}
         - matchName: {{ . | quote }}

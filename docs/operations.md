@@ -75,7 +75,8 @@ Create these before installing. The names are the chart defaults.
 | `factory` | `factory-github-webhook` | `secret` | GitHub webhook secret (only with `github.webhookSecretName`) |
 | `factory` | `factory-jira-webhook` | `secret` | Jira webhook secret (only with `jira.webhookSecretName`) |
 | `factory` | `factory-oidc` | `client-secret` | OIDC client secret (only with `oidc.issuer`; [Sign-in](#sign-in)) |
-| `factory-workers` | `factory-model-api-key` | `api-key` | Model API key, given to workers as `ANTHROPIC_API_KEY` |
+| `factory` | `factory-model-api-key` | `api-key` | Model API key held by the server proxy (only with `modelProxy.enabled`; [Model API proxy](#model-api-proxy)) |
+| `factory-workers` | `factory-model-api-key` | `api-key` | Model API key given directly to workers as `ANTHROPIC_API_KEY` (only when `modelProxy.enabled` is false) |
 
 ```sh
 token="$(openssl rand -hex 32)"
@@ -110,6 +111,44 @@ To rotate the API token, update `factory-api-token` and restart the server. Work
 registers with its own projected ServiceAccount token, which the server verifies with a TokenReview (the chart binds
 the server's ServiceAccount to `system:auth-delegator` for that). Every credential, who holds it and how it rotates
 is in [architecture/credentials.md](architecture/credentials.md).
+
+## Model API proxy
+
+By default, worker pods mount `factory-workers/factory-model-api-key` as `ANTHROPIC_API_KEY`. To keep the real
+Anthropic key off worker pods (#81), enable the in-server model API proxy:
+
+1. Create the Secret in the server namespace (`factory`):
+
+   ```sh
+   kubectl -n factory create secret generic factory-model-api-key --from-literal=api-key='sk-ant-...'
+   ```
+
+2. Enable the proxy in your Helm values and upgrade:
+
+   ```yaml
+   modelProxy:
+     enabled: true
+     apiKeySecretName: factory-model-api-key
+   ```
+
+When `modelProxy.enabled` is true, the server mounts `ANTHROPIC_API_KEY` from `factory/factory-model-api-key`, issues a
+per-sandbox proxy token (`fmp_...`) to each worker pod on registration, sets `FACTORY_MODEL_PROXY=true` on worker Jobs
+instead of mounting `workers.modelKeySecretName`, and removes `api.anthropic.com` from the worker
+`CiliumNetworkPolicy`. Each proxy token is accepted at `/proxy/anthropic/` only while its worker holds a live lease on
+an `implement`, `review`, or `fix` step. Once enabled and verified, delete the old Secret
+`factory-workers/factory-model-api-key`.
+
+To rotate the Anthropic API key with the proxy enabled:
+
+```sh
+kubectl -n factory create secret generic factory-model-api-key \
+  --from-literal=api-key='sk-ant-new-...' --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n factory rollout restart deployment/factory
+kubectl -n factory rollout status deployment/factory
+```
+
+After the server restarts with the new key, revoke the old key in the Anthropic console. Running workers do not hold
+the real key and need no restart.
 
 ## Install
 

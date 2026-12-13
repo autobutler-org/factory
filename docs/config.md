@@ -58,7 +58,9 @@ wins over the environment.
 | `--launcher-tolerations` | `FACTORY_LAUNCHER_TOLERATIONS` | unset | Tolerations for worker pods: `key=value:Effect` (operator Equal) or `key:Effect` (operator Exists), comma-separated. |
 | `--launcher-requests` | `FACTORY_LAUNCHER_REQUESTS` | `cpu=1,memory=2Gi,ephemeral-storage=10Gi` | Worker container requests. Only `cpu`, `memory` and `ephemeral-storage`. |
 | `--launcher-limits` | `FACTORY_LAUNCHER_LIMITS` | `cpu=4,memory=8Gi,ephemeral-storage=20Gi` | Worker container limits. |
-| `--launcher-model-key-secret` | `FACTORY_LAUNCHER_MODEL_KEY_SECRET` | `factory-model-api-key` | Secret in the worker namespace whose key `api-key` workers get as `ANTHROPIC_API_KEY`. |
+| `--launcher-model-key-secret` | `FACTORY_LAUNCHER_MODEL_KEY_SECRET` | `factory-model-api-key` | Secret in the worker namespace whose key `api-key` workers get as `ANTHROPIC_API_KEY`. Ignored when `ANTHROPIC_API_KEY` is set on the server (setting it explicitly alongside `ANTHROPIC_API_KEY` is a usage error). |
+| none | `ANTHROPIC_API_KEY` | unset | When set, the server proxies Anthropic model API calls at `/proxy/anthropic/` using per-sandbox tokens (`fmp_...`), sets `FACTORY_MODEL_PROXY=true` on worker Jobs, and omits `--launcher-model-key-secret` from worker pods. Environment only. |
+| `--model-proxy-upstream` | `FACTORY_MODEL_PROXY_UPSTREAM` | `https://api.anthropic.com` | Upstream Anthropic API base URL for `/proxy/anthropic/` when `ANTHROPIC_API_KEY` is set. |
 | `--launcher-runtime-class` | `FACTORY_LAUNCHER_RUNTIME_CLASS` | unset | RuntimeClass of worker pods, such as `gvisor`. |
 
 Authentication is on when `FACTORY_API_TOKEN` or `--oidc-issuer` is set. With it on, `--addr` defaults to `:8080`,
@@ -101,8 +103,8 @@ Durations use Go's syntax: `90s`, `5m`, `3h`. The lease settings are explained i
 `factory serve` refuses to start against a database that is behind its migrations and says to run
 `factory migrate up`.
 
-Fixed limits: request bodies are capped at 1 MiB (a worker's gate output upload at 5 MiB), headers must arrive within 10 seconds, a request must be read
-within 30 seconds and answered within 60, and shutdown waits up to 10 seconds for requests in flight.
+Fixed limits: request bodies are capped at 1 MiB (a worker's gate output upload at 5 MiB, a model proxy request at 32 MiB), headers must arrive within 10 seconds, a request must be read
+within 30 seconds and answered within 60 (cleared per request on `/proxy/anthropic/` for streaming responses), and shutdown waits up to 10 seconds for requests in flight.
 
 ## `factory migrate`
 
@@ -122,6 +124,7 @@ Runs inside a worker sandbox; see [architecture/worker.md](architecture/worker.m
 | none | `FACTORY_API_TOKEN` | unset | Bearer token when `--token-file` is not set: for a worker outside Kubernetes against a server without `--launcher`. |
 | none | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Where to export spans over OTLP/HTTP (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` also turns it on). The other `OTEL_EXPORTER_OTLP_*` settings, such as `_HEADERS`, apply. Unset, nothing is exported and nothing connects ([observability.md](observability.md#traces)). |
 | `--contained` | `FACTORY_CONTAINED` | `false` | The worker has a container of its own, as in a sandbox Job (which sets it): refuse to start unless a child process cannot read the worker's memory, and kill every other process of the user before a git command gets a code host token ([the session boundary](architecture/worker.md#the-session-boundary)). Linux only. Never set it on a shared machine. |
+| `--model-proxy` | `FACTORY_MODEL_PROXY` | `false` | Route Anthropic agent sessions through the factory server's model API proxy using the per-sandbox token issued at registration. Keeps the token in worker memory and injects `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY` into agent sessions only. Fails fast if the server does not return a proxy token. |
 | `--sandbox` | `FACTORY_SANDBOX` | the host name | The worker's name: the sandbox it runs in. The same name registers as the same worker. |
 | `--sandbox-key` | `FACTORY_SANDBOX_KEY` | unset | Claim only this chain's steps (`<item id>/<owner>/<repo>`). |
 | `--work-dir` | `FACTORY_WORK_DIR` | `$TMPDIR/factory-worker` | Where checkouts live, one per sandbox key. |
@@ -129,7 +132,8 @@ Runs inside a worker sandbox; see [architecture/worker.md](architecture/worker.m
 | `--git-url` | `FACTORY_GIT_URL` | `https://github.com` | Base of clone URLs: `<git-url>/<owner>/<repo>.git`. |
 | `--github-api-url` | `FACTORY_GITHUB_API_URL` | `https://api.github.com` | GitHub REST API base URL. |
 
-The model API key (`ANTHROPIC_API_KEY`, `XAI_API_KEY`) is passed to agent sessions only. Fixed limits: one git command
+The model API key (`ANTHROPIC_API_KEY`, `XAI_API_KEY`) — or, with `--model-proxy`, the per-sandbox proxy token and
+`ANTHROPIC_BASE_URL` — is passed to agent sessions only, never to the gate or git. Fixed limits: one git command
 10 minutes, a session silent for 15 minutes is killed, one API call 30 seconds, the release on shutdown 10 seconds.
 
 ### `.factory/config.toml`

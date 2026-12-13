@@ -21,6 +21,9 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_CONTAINED):
   --harnesses STRING
       agent CLIs to use, in order; those not installed or not logged in are
       skipped (default claude-code,grok)
+  --model-proxy
+      route Anthropic sessions through the factory server's model API proxy
+      using the per-sandbox token issued at registration
   --sandbox NAME
       the worker's name, the sandbox it runs in (default: the host name)
   --sandbox-key STRING

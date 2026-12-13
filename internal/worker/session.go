@@ -49,7 +49,11 @@ func (i idleWriter) Write(p []byte) (int, error) {
 // far the last one got. Harnesses that hit their limit are skipped for the
 // rest of the process.
 func (e *executor) session(ctx context.Context, dir, prompt string, limit time.Duration) error {
-	req := harness.Request{Dir: dir, Prompt: prompt, Env: harnessEnv(os.Environ()), Output: e.cfg.Output}
+	env := harnessEnv(os.Environ())
+	if e.modelProxyToken != "" {
+		env = withEnv(env, "ANTHROPIC_BASE_URL="+e.modelProxyURL, "ANTHROPIC_API_KEY="+e.modelProxyToken)
+	}
+	req := harness.Request{Dir: dir, Prompt: prompt, Env: env, Output: e.cfg.Output}
 	for _, h := range e.cfg.Harnesses {
 		if e.exhausted[h.Name()] {
 			continue

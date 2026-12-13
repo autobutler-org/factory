@@ -21,38 +21,58 @@ import (
 // is for the agent CLI, not the worker.
 func TestWorkerJobEnvironmentIsWhatTheWorkerReads(t *testing.T) {
 	t.Parallel()
-	client := fake.NewClientset()
-	jobs, err := sandbox.NewJobs(client, &rest.Config{Host: "https://kube.test"}, sandbox.JobsConfig{
-		Namespace: "factory-workers", Image: "w:1", ServerURL: "http://factory:80",
-		ModelKeySecret: "factory-model-api-key",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := jobs.Ensure(t.Context(), "worker-a", "item/o/r", ""); err != nil {
-		t.Fatal(err)
-	}
-	job, err := client.BatchV1().Jobs("factory-workers").Get(t.Context(), "worker-a", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := job.Spec.Template.Spec.Containers[0]
-	if strings.Join(c.Args, " ") != "worker" {
-		t.Errorf("args = %v, want [worker]", c.Args)
-	}
-	fs, _ := workerCommand().flags()
-	for _, e := range c.Env {
-		switch {
-		case e.Name == apiTokenEnv, e.Name == "ANTHROPIC_API_KEY":
-			continue
-		case !strings.HasPrefix(e.Name, "FACTORY_"):
-			t.Errorf("%s is not a factory worker setting", e.Name)
-			continue
-		}
-		flagName := strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(e.Name, "FACTORY_"), "_", "-"))
-		if envName(flagName) != e.Name || fs.Lookup(flagName) == nil {
-			t.Errorf("the Job sets %s, but factory worker has no --%s flag", e.Name, flagName)
-		}
+	for _, tc := range []struct {
+		name string
+		cfg  sandbox.JobsConfig
+	}{
+		{
+			name: "direct model key secret",
+			cfg: sandbox.JobsConfig{
+				Namespace: "factory-workers", Image: "w:1", ServerURL: "http://factory:80",
+				ModelKeySecret: "factory-model-api-key",
+			},
+		},
+		{
+			name: "model proxy",
+			cfg: sandbox.JobsConfig{
+				Namespace: "factory-workers", Image: "w:1", ServerURL: "http://factory:80",
+				ModelProxy: true,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			client := fake.NewClientset()
+			jobs, err := sandbox.NewJobs(client, &rest.Config{Host: "https://kube.test"}, tc.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := jobs.Ensure(t.Context(), "worker-a", "item/o/r", ""); err != nil {
+				t.Fatal(err)
+			}
+			job, err := client.BatchV1().Jobs("factory-workers").Get(t.Context(), "worker-a", metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := job.Spec.Template.Spec.Containers[0]
+			if strings.Join(c.Args, " ") != "worker" {
+				t.Errorf("args = %v, want [worker]", c.Args)
+			}
+			fs, _ := workerCommand().flags()
+			for _, e := range c.Env {
+				switch {
+				case e.Name == apiTokenEnv, e.Name == "ANTHROPIC_API_KEY":
+					continue
+				case !strings.HasPrefix(e.Name, "FACTORY_"):
+					t.Errorf("%s is not a factory worker setting", e.Name)
+					continue
+				}
+				flagName := strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(e.Name, "FACTORY_"), "_", "-"))
+				if envName(flagName) != e.Name || fs.Lookup(flagName) == nil {
+					t.Errorf("the Job sets %s, but factory worker has no --%s flag", e.Name, flagName)
+				}
+			}
+		})
 	}
 }
 

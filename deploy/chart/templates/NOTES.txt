@@ -24,7 +24,9 @@ The chart creates no Secrets. These must exist (see docs/operations.md):
 {{- if .Values.github.appId }}
   {{ .Release.Namespace }}/{{ .Values.github.privateKeySecretName }}  key private-key.pem  GitHub App private key
 {{- end }}
-{{- if .Values.launcher.enabled }}
+{{- if .Values.modelProxy.enabled }}
+  {{ .Release.Namespace }}/{{ .Values.modelProxy.apiKeySecretName }}  key api-key  model API key (server proxy)
+{{- else if .Values.launcher.enabled }}
   {{ .Values.workers.namespace }}/{{ .Values.workers.modelKeySecretName }}  key api-key  model API key
 {{- end }}
 

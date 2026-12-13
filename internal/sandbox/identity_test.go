@@ -46,14 +46,17 @@ func podStatus(name, uid string) authnv1.TokenReviewStatus {
 	}
 }
 
-func jobPod(name, uid, job string) *corev1.Pod {
-	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-		Name: name, Namespace: "factory-workers", UID: types.UID(uid),
-		Labels: map[string]string{batchv1.JobNameLabel: job},
-		OwnerReferences: []metav1.OwnerReference{{
-			APIVersion: "batch/v1", Kind: "Job", Name: job, Controller: new(true),
-		}},
-	}}
+func jobPod(name, uid, job, ip string) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: "factory-workers", UID: types.UID(uid),
+			Labels: map[string]string{batchv1.JobNameLabel: job},
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: "batch/v1", Kind: "Job", Name: job, Controller: new(true),
+			}},
+		},
+		Status: corev1.PodStatus{PodIP: ip},
+	}
 }
 
 func TestJobsIdentify(t *testing.T) {
@@ -67,8 +70,8 @@ func TestJobsIdentify(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []*corev1.Pod{
-		jobPod("worker-a1-xyz", "uid-1", "worker-a1"),
-		jobPod("not-ours-abc", "uid-3", "not-ours"),
+		jobPod("worker-a1-xyz", "uid-1", "worker-a1", "10.244.1.12"),
+		jobPod("not-ours-abc", "uid-3", "not-ours", "10.244.1.13"),
 		{ObjectMeta: metav1.ObjectMeta{Name: "loose", Namespace: "factory-workers", UID: "uid-4"}},
 	} {
 		if _, err := client.CoreV1().Pods("factory-workers").Create(t.Context(), p, metav1.CreateOptions{}); err != nil {
@@ -101,8 +104,8 @@ func TestJobsIdentify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Identify(good): %v", err)
 	}
-	if got != (Identity{Sandbox: "worker-a1", Key: "item-1/o/r", Pod: "worker-a1-xyz", PodUID: "uid-1"}) {
-		t.Errorf("Identify(good) = %+v, want worker-a1's pod with its sandbox key", got)
+	if got != (Identity{Sandbox: "worker-a1", Key: "item-1/o/r", Pod: "worker-a1-xyz", PodUID: "uid-1", PodIP: "10.244.1.12"}) {
+		t.Errorf("Identify(good) = %+v, want worker-a1's pod with its sandbox key and pod IP", got)
 	}
 
 	for _, tt := range []struct{ token, want string }{

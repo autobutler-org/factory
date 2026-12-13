@@ -43,6 +43,21 @@ func harnessEnv(environ []string) []string {
 	return filterEnv(environ, baseEnv(), slices.Concat(basePrefixes(), harnessPrefixes()))
 }
 
+// withEnv returns a copy of env with each KEY=VALUE entry in overrides
+// replacing any existing entry for the same KEY, or appended if absent.
+func withEnv(env []string, overrides ...string) []string {
+	out := slices.Clone(env)
+	for _, entry := range overrides {
+		key, _, _ := strings.Cut(entry, "=")
+		out = slices.DeleteFunc(out, func(existing string) bool {
+			name, _, _ := strings.Cut(existing, "=")
+			return name == key
+		})
+		out = append(out, entry)
+	}
+	return out
+}
+
 // gateEnv is the environment of the gate and of git: the base only, with
 // HOME and TMPDIR pointed at scratch so nothing is read from, or left in,
 // the worker's home. The model API key never reaches the gate.
