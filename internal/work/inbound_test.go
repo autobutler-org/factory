@@ -131,3 +131,82 @@ func TestTakeDelivery(t *testing.T) {
 		t.Errorf("unknown delivery: err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestDeliveriesRejectsUnknownResult(t *testing.T) {
+	svc := work.New(nil)
+	if _, err := svc.Deliveries(context.Background(), work.DeliveryFilter{Result: "bogus"}); !errors.Is(err, work.ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", err)
+	}
+}
+
+func TestDeliveries(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newService(t)
+
+	empty, err := svc.Deliveries(ctx, work.DeliveryFilter{})
+	if err != nil {
+		t.Fatalf("empty deliveries: %v", err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("empty deliveries = %#v, want non-nil empty slice", empty)
+	}
+
+	seed := []struct {
+		source, id, actor, result, reason string
+	}{
+		{"github", "gh-1", "", work.InboundApplied, ""},
+		{"github", "gh-2", "", work.InboundIgnored, "not tracked"},
+		{"api", "work-1", "user/alice", work.InboundRejected, "bad payload"},
+		{"api", "work-2", "user/bob", work.InboundError, "db down"},
+		{"github", "gh-3", "", "", ""},
+	}
+	for _, s := range seed {
+		if _, err := svc.ReceiveDelivery(ctx, work.Delivery{Source: s.source, ID: s.id, Payload: []byte("{}"), Actor: s.actor}); err != nil {
+			t.Fatal(err)
+		}
+		if s.result != "" {
+			if err := svc.FinishDelivery(ctx, s.source, s.id, s.result, s.reason); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	all, err := svc.Deliveries(ctx, work.DeliveryFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != len(seed) {
+		t.Fatalf("got %d deliveries, want %d", len(all), len(seed))
+	}
+	// Newest first: gh-3 is in flight, reported as processing with nil ProcessedAt.
+	if all[0].DeliveryID != "gh-3" || all[0].Result != work.InboundProcessing || all[0].ProcessedAt != nil {
+		t.Errorf("first delivery = %+v, want gh-3 processing with nil ProcessedAt", all[0])
+	}
+	if all[1].DeliveryID != "work-2" || all[1].Actor != "user/bob" || all[1].Error != "db down" || all[1].ProcessedAt == nil {
+		t.Errorf("second delivery = %+v, want work-2 error with actor and reason", all[1])
+	}
+
+	// Filter by source.
+	apiOnly, err := svc.Deliveries(ctx, work.DeliveryFilter{Source: "api"})
+	if err != nil || len(apiOnly) != 2 || apiOnly[0].DeliveryID != "work-2" || apiOnly[1].DeliveryID != "work-1" {
+		t.Errorf("source=api: got %+v, %v", apiOnly, err)
+	}
+
+	// Filter by processing matches NULL result rows.
+	inFlight, err := svc.Deliveries(ctx, work.DeliveryFilter{Result: work.InboundProcessing})
+	if err != nil || len(inFlight) != 1 || inFlight[0].DeliveryID != "gh-3" {
+		t.Errorf("result=processing: got %+v, %v", inFlight, err)
+	}
+
+	// Filter by both source and result.
+	ignoredGH, err := svc.Deliveries(ctx, work.DeliveryFilter{Source: "github", Result: work.InboundIgnored})
+	if err != nil || len(ignoredGH) != 1 || ignoredGH[0].DeliveryID != "gh-2" || ignoredGH[0].Error != "not tracked" {
+		t.Errorf("source=github&result=ignored: got %+v, %v", ignoredGH, err)
+	}
+
+	// Limit caps the result set.
+	limited, err := svc.Deliveries(ctx, work.DeliveryFilter{Limit: 2})
+	if err != nil || len(limited) != 2 || limited[0].DeliveryID != "gh-3" || limited[1].DeliveryID != "work-2" {
+		t.Errorf("limit=2: got %+v, %v", limited, err)
+	}
+}

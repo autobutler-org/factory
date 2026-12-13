@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/autobutler-org/factory/internal/adapters"
@@ -71,6 +73,44 @@ func (h handlers) webhook(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, map[string]string{"result": result, "reason": reason})
 	}
+}
+
+// listDeliveries is GET /api/v1/adapters/deliveries: the configured adapter
+// sources (plus "api") and recent stored delivery metadata, newest first.
+func (h handlers) listDeliveries(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	f := work.DeliveryFilter{
+		Source: q.Get("source"),
+		Result: q.Get("result"),
+	}
+	if raw := q.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			h.fail(w, r, fmt.Errorf("%w: limit must be a positive integer", work.ErrInvalid))
+			return
+		}
+		f.Limit = n
+	}
+	deliveries, err := h.cfg.Work.Deliveries(r.Context(), f)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if deliveries == nil {
+		deliveries = []work.DeliverySummary{}
+	}
+	sources := make([]string, 0, len(h.adapters)+1)
+	for s := range h.adapters {
+		if s != apiSource {
+			sources = append(sources, s)
+		}
+	}
+	sources = append(sources, apiSource)
+	slices.Sort(sources)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"adapters":   sources,
+		"deliveries": deliveries,
+	})
 }
 
 // replay is POST /api/v1/adapters/{source}/deliveries/{id}/replay: a stored

@@ -119,6 +119,59 @@ export type LogRead = {
   pending: { reason: string; message: string } | null;
 };
 
+// Delivery metrics (GET /api/v1/metrics/dora, internal/dora).
+export type Quantiles = {
+  count: number;
+  median: number;
+  p90: number;
+};
+
+export type DoraMetrics = {
+  group?: string;
+  deployments: number;
+  deployment_frequency: number | null;
+  lead_time: Quantiles | null;
+  lead_time_end: string;
+  segments: Record<string, Quantiles | null>;
+  flow: Quantiles | null;
+  change_failure_rate: number | null;
+  recovery_time: Quantiles | null;
+  open_failures: number;
+  rework_rate: number | null;
+  items: string[];
+};
+
+export type DoraReport = {
+  repo: string;
+  from: string;
+  to: string;
+  group_by?: string;
+  total: DoraMetrics;
+  groups: DoraMetrics[];
+  missing: string[];
+};
+
+// Stored inbound delivery metadata (GET /api/v1/adapters/deliveries).
+export type Delivery = {
+  source: string;
+  delivery_id: string;
+  received_at: string;
+  processed_at: string | null;
+  result: string;
+  error: string;
+  actor: string;
+};
+
+export type DeliveriesResponse = {
+  adapters: string[];
+  deliveries: Delivery[];
+};
+
+export type ReplayResult = {
+  result: string;
+  reason: string;
+};
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;

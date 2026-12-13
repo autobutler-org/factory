@@ -5,8 +5,9 @@
 // allowed past MaxBodyBytes). POST /webhooks/{source} takes a delivery for one of
 // Config.Adapters, authenticated by its signature rather than the token, and
 // runs it through the guards and the work service (see webhook);
-// POST /api/v1/adapters/{source}/deliveries/{id}/replay applies a stored one
-// again. POST /api/v1/work and /api/v1/work:batch are the API input adapter
+// GET /api/v1/adapters/deliveries lists stored delivery metadata and configured
+// adapter sources, and POST /api/v1/adapters/{source}/deliveries/{id}/replay
+// applies a stored one again. POST /api/v1/work and /api/v1/work:batch are the API input adapter
 // (#18): by value, or by reference to a tracker's item, which one of
 // Config.Resolvers reads. Each call is recorded the same way, under source
 // "api", with the enqueued repos checked against Config.RepoOwners; so are
@@ -244,6 +245,7 @@ func (h handlers) routes() []route {
 		{"GET /api/v1/work/{id}/sandboxes", read, h.listSandboxes},
 		{"GET /api/v1/work/{id}/sandboxes/{name}/logs", read, h.sandboxLogs},
 		{"POST /api/v1/work/{id}/replan", write, h.replan},
+		{"GET /api/v1/adapters/deliveries", read, h.listDeliveries},
 		{"POST /api/v1/adapters/{source}/deliveries/{id}/replay", write, h.replay},
 		{"POST /api/v1/deployments", write, h.recordDeployment},
 		{"POST /api/v1/change-failures", write, h.recordFailure},

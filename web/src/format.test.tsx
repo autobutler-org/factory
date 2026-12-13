@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { State, stateRole } from "./format";
+import { duration, State, stateRole } from "./format";
 
 test.each([
   // Work items
@@ -25,10 +25,33 @@ test.each([
   ["active", "success"],
   ["draining", "warning"],
   ["gone", "danger"],
+  // Deliveries
+  ["applied", "success"],
+  ["ignored", "neutral"],
+  ["rejected", "danger"],
+  ["error", "danger"],
+  ["processing", "progress"],
   // A state this UI does not know yet
   ["something_new", "neutral"],
 ])("%s is %s", (state, role) => {
   expect(stateRole(state)).toBe(role);
+});
+
+test.each([
+  [0, "0s"],
+  [-3, "0s"],
+  [0.25, "<1s"],
+  [1, "1s"],
+  [45, "45s"],
+  [59.6, "1m"],
+  [720, "12m"],
+  [3599, "1h"],
+  [3600, "1h"],
+  [12600, "3.5h"],
+  [86400, "1d"],
+  [181440, "2.1d"],
+])("duration(%s) is %s", (seconds, want) => {
+  expect(duration(seconds)).toBe(want);
 });
 
 test("a state is written out, not only colored", () => {

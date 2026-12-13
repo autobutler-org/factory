@@ -7,7 +7,7 @@ session's cookie
 workers send their own credential instead and reach only the worker protocol
 ([architecture/workers.md](architecture/workers.md#workload-identity)). `POST /webhooks/{source}` is authenticated by the sender's signature instead ([Webhooks](#webhooks)). Every other path outside `/healthz`, `/readyz` and `/metrics` serves the
 web UI without a credential: a file of the build when the path names one, otherwise `index.html`, so the UI's own routes
-(`/work/{id}`, `/workers`, `/new`) load. The UI uses the browser's sign-in session, or asks for an API token and sends it on its API calls. Every response carries an `X-Request-ID` header; send one
+(`/work/{id}`, `/workers`, `/adapters`, `/delivery`, `/new`) load. The UI uses the browser's sign-in session, or asks for an API token and sends it on its API calls. Every response carries an `X-Request-ID` header; send one
 to have yours used instead.
 
 ## Authentication and roles
@@ -33,7 +33,7 @@ Each route needs one **scope**, its endpoint class. A token holds a set of scope
 
 | Scope | Routes | `viewer` | `operator` | `admin` |
 | --- | --- | --- | --- | --- |
-| `work:read` | every `GET` under `/api/v1` but `/api/v1/tokens`: work, events, outputs, graphs, sandboxes and their logs, gate output, workers, status, doctor, delivery metrics | yes | yes | yes |
+| `work:read` | every `GET` under `/api/v1` but `/api/v1/tokens`: work, events, outputs, graphs, sandboxes and their logs, gate output, workers, status, doctor, adapter deliveries, delivery metrics | yes | yes | yes |
 | `work:enqueue` | `POST /api/v1/work` and `POST /api/v1/work:batch` | no | yes | yes |
 | `work:write` | every other write: `PATCH` an item, transitions, dependencies, replan, completing a wait step, recording an output, replaying an adapter delivery, recording a deployment or change failure, and the claim, stage, result, release, heartbeat, gate output upload and code host token routes a worker outside the cluster uses | no | yes | yes |
 | `admin` | `POST`, `GET` and `DELETE` under `/api/v1/tokens`, `POST /api/v1/work/{id}/steal`, and exec sessions (`GET /api/v1/work/{id}/exec`) | no | no | yes |
@@ -518,6 +518,37 @@ The GitHub adapter (`internal/adapters/github`) takes GitHub's webhook with cont
 A merge or close goes through the same `work.Service.ObservePull` as the launcher's poll
 ([architecture/workers.md](architecture/workers.md#polling-the-code-host)), so whichever sees it second changes
 nothing. Checks and approvals are left to the poll. Any other event, such as `ping`, is stored as `ignored`.
+
+### List stored deliveries: `GET /api/v1/adapters/deliveries`
+
+Needs the `work:read` scope. Lists the server's configured adapter sources (plus `api`, sorted) and recent stored
+delivery metadata from `inbound_events`, newest first, omitting `headers` and `payload` bytes.
+
+Query parameters (all optional):
+
+- `source`: filter by source name (such as `github` or `api`).
+- `result`: filter by result (`applied`, `ignored`, `rejected`, `error`, or `processing` for deliveries still in flight
+  whose `result` is `NULL`).
+- `limit`: positive integer, default `50`, capped at `200`.
+
+An invalid `limit` or unknown `result` answers `422 invalid_request`. The answer is `200`:
+
+```json
+{
+  "adapters": ["api", "github"],
+  "deliveries": [
+    {
+      "source": "github",
+      "delivery_id": "12345678-90ab-cdef-1234-567890abcdef",
+      "received_at": "2026-11-20T10:00:00Z",
+      "processed_at": "2026-11-20T10:00:01Z",
+      "result": "applied",
+      "error": "",
+      "actor": ""
+    }
+  ]
+}
+```
 
 ### Replay a stored delivery: `POST /api/v1/adapters/{source}/deliveries/{id}/replay`
 
