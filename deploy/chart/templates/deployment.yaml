@@ -41,9 +41,31 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+            {{- if .Values.ingress.enabled }}
+            - name: internal
+              containerPort: {{ .Values.internalService.port }}
+              protocol: TCP
+            {{- end }}
+            {{- if or .Values.ingress.enabled .Values.metrics.separatePort }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+            {{- end }}
           env:
             - name: FACTORY_ADDR
               value: "0.0.0.0:8080"
+            {{- if .Values.ingress.enabled }}
+            - name: FACTORY_INTERNAL_ADDR
+              value: {{ printf "0.0.0.0:%v" .Values.internalService.port | quote }}
+            {{- end }}
+            {{- if or .Values.ingress.enabled .Values.metrics.separatePort }}
+            - name: FACTORY_METRICS_ADDR
+              value: {{ printf "0.0.0.0:%v" .Values.metrics.port | quote }}
+            {{- end }}
+            {{- with .Values.proxy.trustedCidrs }}
+            - name: FACTORY_TRUSTED_PROXIES
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- include "factory.databaseEnv" . | nindent 12 }}
             - name: FACTORY_API_TOKEN
               valueFrom:
@@ -70,6 +92,10 @@ spec:
                   name: {{ required "oidc.clientSecretName is required with oidc.issuer" .clientSecretName }}
                   key: client-secret
             {{- end }}
+            {{- end }}
+            {{- if and .Values.ingress.enabled (not .Values.oidc.issuer) }}
+            - name: FACTORY_PUBLIC_URL
+              value: {{ .Values.oidc.publicUrl | default (printf "%s://%s" (ternary "https" "http" .Values.ingress.tls.enabled) (required "ingress.host is required when ingress.enabled is true" .Values.ingress.host)) | quote }}
             {{- end }}
             {{- if .Values.github.appId }}
             - name: FACTORY_GITHUB_APP_ID

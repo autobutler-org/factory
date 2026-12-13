@@ -255,3 +255,16 @@ test("while it checks for a session it says so, and a failed check offers the to
   );
   expect(screen.getByLabelText("Token")).toBeInTheDocument();
 });
+
+test("signed out hides navigation links and fetches only /api/v1/me", async () => {
+  const fetch = mockAPI({ ...emptyBoard, "/me": signInFirst });
+  render(<App />);
+  expect(await screen.findByRole("heading", { level: 1, name: "Sign in" })).toBeInTheDocument();
+  expect(screen.getByText("factory")).toBeInTheDocument();
+  expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  for (const name of ["Board", "Workers", "Adapters", "Delivery", "New work item"]) {
+    expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
+  }
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(String(fetch.mock.calls[0][0])).toBe("/api/v1/me");
+});

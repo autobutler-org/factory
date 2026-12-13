@@ -108,14 +108,14 @@ export function App() {
   return (
     <>
       <header>
-        <nav aria-label="Main">
-          <span className="brand">factory</span>
-          <Link to="/">Board</Link>
-          <Link to="/workers">Workers</Link>
-          <Link to="/adapters">Adapters</Link>
-          <Link to="/delivery">Delivery</Link>
-          <Link to="/new">New work item</Link>
-          {signedIn ? (
+        {signedIn ? (
+          <nav aria-label="Main">
+            <span className="brand">factory</span>
+            <Link to="/">Board</Link>
+            <Link to="/workers">Workers</Link>
+            <Link to="/adapters">Adapters</Link>
+            <Link to="/delivery">Delivery</Link>
+            <Link to="/new">New work item</Link>
             <span className="actions">
               <button type="button" aria-pressed={paused} onClick={() => setPaused(!paused)}>
                 Pause updates
@@ -139,8 +139,12 @@ export function App() {
                 </button>
               )}
             </span>
-          ) : null}
-        </nav>
+          </nav>
+        ) : (
+          <div className="bar">
+            <span className="brand">factory</span>
+          </div>
+        )}
       </header>
       <main>
         {signOutError && auth.kind === "session" ? (

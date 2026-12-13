@@ -1,5 +1,7 @@
 // Package telemetry is factory's OpenTelemetry setup. For the server: a
-// meter provider exported in the Prometheus format at /metrics, HTTP server
+// meter provider exported in the Prometheus format at /metrics (either on
+// the main handler via Handler or on a separate listener via MetricsHandler
+// and Instrument), HTTP server
 // metrics and spans for every other request, and the work metrics of the
 // catalog in docs/observability.md. For the server and the worker: tracing
 // (NewTracing), exported over OTLP only when OTEL_EXPORTER_OTLP_ENDPOINT is
@@ -82,18 +84,28 @@ func New(version string, tracing Tracing) (*Telemetry, error) {
 	}, nil
 }
 
-// Handler serves GET /metrics, with no credential, and sends every other
-// request to next, measured with the OpenTelemetry HTTP server metrics and
-// traced with a span named by its method that continues the caller's trace
-// context.
-func (t *Telemetry) Handler(next http.Handler) http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", t.scrape)
+// MetricsHandler serves the Prometheus metrics registry with no credential
+// and no HTTP instrumentation. Serve it on a separate listener when
+// --metrics-addr is set.
+func (t *Telemetry) MetricsHandler() http.Handler { return t.scrape }
+
+// Instrument wraps next with the OpenTelemetry HTTP server metrics and a
+// tracing span named by the request method that continues the caller's trace
+// context, without serving /metrics.
+func (t *Telemetry) Instrument(next http.Handler) http.Handler {
 	// A fixed server name keeps the Host header, which the client chooses,
 	// out of the labels.
-	mux.Handle("/", otelhttp.NewHandler(next, "factory", otelhttp.WithMeterProvider(t.provider), otelhttp.WithServerName("factory"),
+	return otelhttp.NewHandler(next, "factory", otelhttp.WithMeterProvider(t.provider), otelhttp.WithServerName("factory"),
 		otelhttp.WithTracerProvider(t.tracing.Provider), otelhttp.WithPropagators(t.tracing.Propagator),
-		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method })))
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method }))
+}
+
+// Handler serves GET /metrics, with no credential, and sends every other
+// request to next through Instrument.
+func (t *Telemetry) Handler(next http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", t.MetricsHandler())
+	mux.Handle("/", t.Instrument(next))
 	return mux
 }
 

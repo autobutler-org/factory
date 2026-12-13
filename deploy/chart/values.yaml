@@ -124,13 +124,39 @@ lease:
   maxAttempts: ""
   retryDelay: ""
 
-# The server's Service. This is plain HTTP: the server does not terminate TLS and the chart has no ingress or
-# certificate. With the default LoadBalancer type the API, and its bearer token, cross the network
-# unencrypted. Resolve this before real use.
+# The server's Service. Without ingress.enabled this is plain HTTP: the server does not terminate TLS, so with
+# the default LoadBalancer type the API and its bearer token cross the network unencrypted. Set service.type to
+# ClusterIP and enable `ingress` below for public HTTPS.
 service:
   type: LoadBalancer
   port: 80
   annotations: {}
+
+# Public Ingress with TLS (docs/operations.md#public-ingress-and-tls). Off by default so existing installs keep
+# a single Service and port. When enabled, cluster workers talk to the release's internal Service on
+# internalService.port, /metrics moves to metrics.port, and the public listener excludes worker routes.
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  # Annotations for the ingress controller, for example cert-manager.io/cluster-issuer or longer proxy timeouts
+  # (nginx.ingress.kubernetes.io/proxy-read-timeout: "3600", proxy-send-timeout: "3600") for WebSocket exec
+  # sessions.
+  annotations: {}
+  tls:
+    enabled: true
+    # Existing or cert-manager-managed TLS Secret. Empty defaults to <release-fullname>-tls.
+    secretName: ""
+
+# Reverse proxy CIDRs whose X-Forwarded-For and X-Forwarded-Proto headers the server trusts
+# (FACTORY_TRUSTED_PROXIES). Empty trusts none. Set to the ingress controller's pod or node CIDR when
+# ingress.enabled is true.
+proxy:
+  trustedCidrs: []
+
+# Internal ClusterIP Service for cluster workers when ingress.enabled is true (FACTORY_INTERNAL_ADDR).
+internalService:
+  port: 8081
 
 # Placement and resources for the server pod. The launcher's worker placement is under `launcher`.
 resources: {}
@@ -252,6 +278,10 @@ networkPolicy:
         - 6443
 
 metrics:
+  # Serve GET /metrics on a dedicated port (FACTORY_METRICS_ADDR) instead of the HTTP port. Always on when
+  # ingress.enabled is true.
+  separatePort: false
+  port: 9090
   podMonitor:
     # Scrapes the server's /metrics (docs/observability.md). The PodMonitor is the Azure managed Prometheus CRD,
     # azmonitoring.coreos.com/v1, so it is off by default: other clusters do not have it.

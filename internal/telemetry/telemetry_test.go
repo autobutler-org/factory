@@ -290,3 +290,39 @@ func TestCatchUpWaitsForEventsToSettle(t *testing.T) {
 		t.Fatalf("last event %d, %v; cursor %d", last, err, after)
 	}
 }
+
+func TestSeparateMetricsAndInstrumentHandlers(t *testing.T) {
+	tel, err := New("test", NoTracing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tel.Shutdown(context.Background()) })
+
+	// Instrument passes /metrics to next instead of serving the scrape endpoint.
+	instrumented := tel.Instrument(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/metrics" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	rec := httptest.NewRecorder()
+	instrumented.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("Instrument GET /metrics: %d, want 404 (metrics must not be exposed on public handler)", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	instrumented.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/work", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Instrument GET /api/v1/work: %d, want 200", rec.Code)
+	}
+
+	// MetricsHandler serves the metrics recorded by Instrument.
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", tel.MetricsHandler())
+	families := scrape(t, mux)
+	if _, ok := families["http_server_request_duration_seconds"]; !ok {
+		t.Error("http_server_request_duration_seconds not exported by MetricsHandler")
+	}
+}

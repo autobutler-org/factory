@@ -5,8 +5,8 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -218,7 +218,7 @@ func validCSRF(r *http.Request, sessionID string) bool {
 }
 
 func (h handlers) allowSignIn(w http.ResponseWriter, r *http.Request) bool {
-	if h.limiter.Allow(clientAddr(r), time.Now()) {
+	if h.limiter.Allow(h.clientAddr(r), time.Now()) {
 		return true
 	}
 	w.Header().Set("Retry-After", "60")
@@ -226,17 +226,33 @@ func (h handlers) allowSignIn(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-// clientAddr is the address a request came from.
-//
-// ponytail: the TCP peer, so behind a load balancer that does not keep
-// client addresses every person shares one budget; trust a forwarded
-// header only once a proxy we run sets it.
-func clientAddr(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+// clientAddr is the address a request came from. When the TCP peer is in
+// Config.TrustedProxies and X-Forwarded-For is set, it walks the forwarded
+// addresses right to left, skipping trusted proxies, and returns the first
+// untrusted valid address; otherwise it returns the TCP peer address.
+func (h handlers) clientAddr(r *http.Request) string {
+	peer := peerHost(r.RemoteAddr)
+	if !h.isTrustedPeer(r) {
+		return peer
 	}
-	return host
+	xff := r.Header.Values("X-Forwarded-For")
+	for i := len(xff) - 1; i >= 0; i-- {
+		parts := strings.Split(xff[i], ",")
+		for j := len(parts) - 1; j >= 0; j-- {
+			s := strings.TrimSpace(parts[j])
+			if s == "" {
+				continue
+			}
+			addr, err := netip.ParseAddr(s)
+			if err != nil {
+				return peer
+			}
+			if !h.isTrustedAddr(addr) {
+				return addr.Unmap().String()
+			}
+		}
+	}
+	return peer
 }
 
 // localPath is p when it is a path on this server, else "/": a sign-in

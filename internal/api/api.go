@@ -40,7 +40,11 @@
 // credential bound to its worker and sandbox key. That credential reaches
 // only the worker protocol routes, only for its own worker and chain, and
 // neither the shared token, an API token nor a session may act as a worker.
-// The package does not listen or manage the
+// Config.ExcludeWorkerRoutes leaves worker-only routes unmounted and hides
+// readiness error details on a public listener. Config.TrustedProxies names
+// reverse proxies whose X-Forwarded-For and X-Forwarded-Proto headers are
+// honored for sign-in rate limiting, HSTS and HTTP-to-HTTPS redirects when
+// Config.PublicURL uses https. The package does not listen or manage the
 // server's lifetime; cmd/factory does.
 package api
 
@@ -56,7 +60,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -134,6 +141,18 @@ type Config struct {
 	// factory takes work for, matched without regard to case: every entry
 	// of an enqueued item's repos must be owned by one. Empty checks none.
 	RepoOwners []string
+	// TrustedProxies are the reverse proxy CIDRs whose X-Forwarded-For and
+	// X-Forwarded-Proto headers this handler trusts. Empty trusts none.
+	TrustedProxies []netip.Prefix
+	// PublicURL is the URL people reach the factory at. When its scheme is
+	// https, HTTPS responses set Strict-Transport-Security and trusted
+	// forwarded HTTP requests redirect with 308 Permanent Redirect to its
+	// host.
+	PublicURL *url.URL
+	// ExcludeWorkerRoutes, when true, leaves worker-only protocol routes
+	// unmounted (404), refuses worker credentials and pod registration on
+	// this listener, and returns a generic message on /readyz errors.
+	ExcludeWorkerRoutes bool
 }
 
 type ctxKey struct{}
@@ -165,6 +184,9 @@ func New(cfg Config) http.Handler {
 
 	v1 := http.NewServeMux()
 	for _, rt := range h.routes() {
+		if cfg.ExcludeWorkerRoutes && rt.workerOnly {
+			continue
+		}
 		v1.Handle(rt.pattern, h.require(rt.scope, rt.handler))
 	}
 	// Every principal may ask who it is; it needs no scope.
@@ -205,11 +227,13 @@ type handlers struct {
 }
 
 // route is one /api/v1 route and the scope, its endpoint class, a person or
-// script needs to call it (docs/api.md).
+// script needs to call it (docs/api.md). workerOnly routes are left unmounted
+// when Config.ExcludeWorkerRoutes is true.
 type route struct {
-	pattern string
-	scope   auth.Scope
-	handler http.HandlerFunc
+	pattern    string
+	scope      auth.Scope
+	handler    http.HandlerFunc
+	workerOnly bool
 }
 
 // routes is every /api/v1 route people and scripts reach. Reads need
@@ -218,52 +242,54 @@ type route struct {
 func (h handlers) routes() []route {
 	read, enqueue, write, admin := auth.ScopeRead, auth.ScopeEnqueue, auth.ScopeWrite, auth.ScopeAdmin
 	return []route{
-		{"GET /api/v1/work", read, h.listWork},
-		{"POST /api/v1/work", enqueue, h.enqueue},
-		{"POST /api/v1/work:batch", enqueue, h.enqueueBatch},
-		{"GET /api/v1/work/{id}", read, h.getWork},
-		{"PATCH /api/v1/work/{id}", write, h.patchWork},
-		{"POST /api/v1/work/{id}/transitions", write, h.transition},
-		{"GET /api/v1/work/{id}/events", read, h.events},
-		{"GET /api/v1/work/{id}/outputs", read, h.outputs},
-		{"PUT /api/v1/work/{id}/dependencies/{blocked_by_id}", write, h.putDependency},
-		{"DELETE /api/v1/work/{id}/dependencies/{blocked_by_id}", write, h.deleteDependency},
-		{"POST /api/v1/work/{id}/claim", write, h.claimItem},
-		{"POST /api/v1/work/{id}/release", write, h.release},
-		{"POST /api/v1/work/{id}/steal", admin, h.steal},
-		{"GET /api/v1/work/{id}/exec", admin, h.exec},
-		{"POST /api/v1/work/{id}/stage", write, h.stage},
-		{"POST /api/v1/work/{id}/result", write, h.result},
-		{"POST /api/v1/work/{id}/outputs", write, h.recordOutput},
-		{"POST /api/v1/work/{id}/codehost-token", write, h.codehostToken},
-		{"POST /api/v1/workers", write, h.registerWorker},
-		{"GET /api/v1/workers", read, h.listWorkers},
-		{"GET /api/v1/status", read, h.status},
-		{"GET /api/v1/admin/doctor", read, h.doctor},
-		{"POST /api/v1/workers/{id}/heartbeat", write, h.heartbeat},
-		{"POST /api/v1/workers/{id}/claim", write, h.claimStep},
-		{"GET /api/v1/work/{id}/graph", read, h.graph},
-		{"GET /api/v1/work/{id}/sandboxes", read, h.listSandboxes},
-		{"GET /api/v1/work/{id}/sandboxes/{name}/logs", read, h.sandboxLogs},
-		{"POST /api/v1/work/{id}/replan", write, h.replan},
-		{"GET /api/v1/adapters/deliveries", read, h.listDeliveries},
-		{"POST /api/v1/adapters/{source}/deliveries/{id}/replay", write, h.replay},
-		{"POST /api/v1/deployments", write, h.recordDeployment},
-		{"POST /api/v1/change-failures", write, h.recordFailure},
-		{"GET /api/v1/metrics/dora", read, h.doraMetrics},
-		{"POST /api/v1/steps/{id}/stage", write, h.stepStage},
-		{"POST /api/v1/steps/{id}/result", write, h.stepResult},
-		{"POST /api/v1/steps/{id}/release", write, h.stepRelease},
-		{"POST /api/v1/steps/{id}/complete", write, h.completeWait},
-		{"PUT /api/v1/steps/{id}/output", write, h.putStepOutput},
-		{"GET /api/v1/steps/{id}/output", read, h.stepOutput},
-		{"POST /api/v1/tokens", admin, h.createToken},
-		{"GET /api/v1/tokens", admin, h.listTokens},
-		{"DELETE /api/v1/tokens/{name}", admin, h.revokeToken},
+		{pattern: "GET /api/v1/work", scope: read, handler: h.listWork},
+		{pattern: "POST /api/v1/work", scope: enqueue, handler: h.enqueue},
+		{pattern: "POST /api/v1/work:batch", scope: enqueue, handler: h.enqueueBatch},
+		{pattern: "GET /api/v1/work/{id}", scope: read, handler: h.getWork},
+		{pattern: "PATCH /api/v1/work/{id}", scope: write, handler: h.patchWork},
+		{pattern: "POST /api/v1/work/{id}/transitions", scope: write, handler: h.transition},
+		{pattern: "GET /api/v1/work/{id}/events", scope: read, handler: h.events},
+		{pattern: "GET /api/v1/work/{id}/outputs", scope: read, handler: h.outputs},
+		{pattern: "PUT /api/v1/work/{id}/dependencies/{blocked_by_id}", scope: write, handler: h.putDependency},
+		{pattern: "DELETE /api/v1/work/{id}/dependencies/{blocked_by_id}", scope: write, handler: h.deleteDependency},
+		{pattern: "POST /api/v1/work/{id}/claim", scope: write, handler: h.claimItem},
+		{pattern: "POST /api/v1/work/{id}/release", scope: write, handler: h.release},
+		{pattern: "POST /api/v1/work/{id}/steal", scope: admin, handler: h.steal},
+		{pattern: "GET /api/v1/work/{id}/exec", scope: admin, handler: h.exec},
+		{pattern: "POST /api/v1/work/{id}/stage", scope: write, handler: h.stage},
+		{pattern: "POST /api/v1/work/{id}/result", scope: write, handler: h.result},
+		{pattern: "POST /api/v1/work/{id}/outputs", scope: write, handler: h.recordOutput},
+		{pattern: "POST /api/v1/work/{id}/codehost-token", scope: write, handler: h.codehostToken, workerOnly: true},
+		{pattern: "POST /api/v1/workers", scope: write, handler: h.registerWorker, workerOnly: true},
+		{pattern: "GET /api/v1/workers", scope: read, handler: h.listWorkers},
+		{pattern: "GET /api/v1/status", scope: read, handler: h.status},
+		{pattern: "GET /api/v1/admin/doctor", scope: read, handler: h.doctor},
+		{pattern: "POST /api/v1/workers/{id}/heartbeat", scope: write, handler: h.heartbeat, workerOnly: true},
+		{pattern: "POST /api/v1/workers/{id}/claim", scope: write, handler: h.claimStep, workerOnly: true},
+		{pattern: "GET /api/v1/work/{id}/graph", scope: read, handler: h.graph},
+		{pattern: "GET /api/v1/work/{id}/sandboxes", scope: read, handler: h.listSandboxes},
+		{pattern: "GET /api/v1/work/{id}/sandboxes/{name}/logs", scope: read, handler: h.sandboxLogs},
+		{pattern: "POST /api/v1/work/{id}/replan", scope: write, handler: h.replan},
+		{pattern: "GET /api/v1/adapters/deliveries", scope: read, handler: h.listDeliveries},
+		{pattern: "POST /api/v1/adapters/{source}/deliveries/{id}/replay", scope: write, handler: h.replay},
+		{pattern: "POST /api/v1/deployments", scope: write, handler: h.recordDeployment},
+		{pattern: "POST /api/v1/change-failures", scope: write, handler: h.recordFailure},
+		{pattern: "GET /api/v1/metrics/dora", scope: read, handler: h.doraMetrics},
+		{pattern: "POST /api/v1/steps/{id}/stage", scope: write, handler: h.stepStage, workerOnly: true},
+		{pattern: "POST /api/v1/steps/{id}/result", scope: write, handler: h.stepResult, workerOnly: true},
+		{pattern: "POST /api/v1/steps/{id}/release", scope: write, handler: h.stepRelease, workerOnly: true},
+		{pattern: "POST /api/v1/steps/{id}/complete", scope: write, handler: h.completeWait},
+		{pattern: "PUT /api/v1/steps/{id}/output", scope: write, handler: h.putStepOutput, workerOnly: true},
+		{pattern: "GET /api/v1/steps/{id}/output", scope: read, handler: h.stepOutput},
+		{pattern: "POST /api/v1/tokens", scope: admin, handler: h.createToken},
+		{pattern: "GET /api/v1/tokens", scope: admin, handler: h.listTokens},
+		{pattern: "DELETE /api/v1/tokens/{name}", scope: admin, handler: h.revokeToken},
 	}
 }
 
-// observe assigns a request ID, limits the body, and writes an access log.
+// observe assigns a request ID, sets security headers, redirects trusted
+// forwarded HTTP requests when an https PublicURL is configured, limits the
+// body, and writes an access log.
 func (h handlers) observe(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -274,24 +300,77 @@ func (h handlers) observe(next http.Handler) http.Handler {
 			id = hex.EncodeToString(raw)
 		}
 		w.Header().Set("X-Request-ID", id)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
 		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, id))
+		rec := &recorder{ResponseWriter: w, status: http.StatusOK}
+		if h.cfg.PublicURL != nil && h.cfg.PublicURL.Scheme == "https" {
+			switch {
+			case h.isHTTPS(r):
+				w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+			case h.isTrustedPeer(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "http") &&
+				r.URL.Path != "/healthz" && r.URL.Path != "/readyz":
+				http.Redirect(rec, r, "https://"+h.cfg.PublicURL.Host+r.URL.RequestURI(), http.StatusPermanentRedirect)
+				h.logRequest(r, id, rec, start)
+				return
+			}
+		}
 		limit := int64(MaxBodyBytes)
-		if isStepOutputUpload(r) {
+		if !h.cfg.ExcludeWorkerRoutes && isStepOutputUpload(r) {
 			limit = work.MaxStepOutputBytes
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
-		rec := &recorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
-		h.cfg.Logger.LogAttrs(r.Context(), slog.LevelInfo, "request",
-			slog.String("request_id", id),
-			slog.String("method", r.Method),
-			slog.String("path", r.URL.Path),
-			slog.Int("status", rec.status),
-			slog.Int("bytes", rec.bytes),
-			slog.Duration("duration", time.Since(start)),
-			slog.String("remote", r.RemoteAddr),
-		)
+		h.logRequest(r, id, rec, start)
 	})
+}
+
+func (h handlers) logRequest(r *http.Request, id string, rec *recorder, start time.Time) {
+	h.cfg.Logger.LogAttrs(r.Context(), slog.LevelInfo, "request",
+		slog.String("request_id", id),
+		slog.String("method", r.Method),
+		slog.String("path", r.URL.Path),
+		slog.Int("status", rec.status),
+		slog.Int("bytes", rec.bytes),
+		slog.Duration("duration", time.Since(start)),
+		slog.String("remote", r.RemoteAddr),
+	)
+}
+
+func (h handlers) isTrustedAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	for _, p := range h.cfg.TrustedProxies {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h handlers) isTrustedPeer(r *http.Request) bool {
+	if len(h.cfg.TrustedProxies) == 0 {
+		return false
+	}
+	addr, err := netip.ParseAddr(peerHost(r.RemoteAddr))
+	if err != nil {
+		return false
+	}
+	return h.isTrustedAddr(addr)
+}
+
+func (h handlers) isHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	return h.isTrustedPeer(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+func peerHost(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return remoteAddr
+	}
+	return host
 }
 
 type recorder struct {
@@ -326,7 +405,7 @@ func (r *recorder) Write(b []byte) (int, error) {
 // a request without an API token acts as the local admin.
 func (h handlers) authenticate(people, workers http.Handler) http.Handler {
 	want := sha256.Sum256([]byte(h.cfg.Token))
-	identity := h.cfg.IdentifyWorker != nil
+	identity := h.cfg.IdentifyWorker != nil && !h.cfg.ExcludeWorkerRoutes
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		presented, hasBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		hasBearer = hasBearer && presented != ""
@@ -523,7 +602,12 @@ func (h handlers) doctor(w http.ResponseWriter, r *http.Request) {
 
 func (h handlers) readyz(w http.ResponseWriter, r *http.Request) {
 	if err := h.cfg.Ready(r.Context()); err != nil {
-		writeError(w, r, http.StatusServiceUnavailable, "not_ready", err.Error(), nil)
+		msg := err.Error()
+		if h.cfg.ExcludeWorkerRoutes {
+			h.cfg.Logger.WarnContext(r.Context(), "readiness check failed", "err", err)
+			msg = "not ready"
+		}
+		writeError(w, r, http.StatusServiceUnavailable, "not_ready", msg, nil)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})

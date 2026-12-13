@@ -364,6 +364,21 @@ check/chart: ## Lint the Helm chart and render it with the default, our cluster'
 	helm template factory deploy/chart --namespace factory --set oidc.issuer=https://id.example --set oidc.clientId=factory \
 		--set oidc.roles=factory-admins=admin --set oidc.publicUrl=https://factory.example --set oidc.clientSecretName=factory-oidc \
 		--set oidc.cliClientId=factory-cli | grep -q FACTORY_OIDC_CLI_CLIENT_ID
+	if helm template factory deploy/chart --namespace factory | grep -q '^kind: Ingress$$'; then
+		echo "ingress.enabled=false should not render an Ingress"
+		exit 1
+	fi
+	rendered="$$(helm template factory deploy/chart --namespace factory \
+		--set ingress.enabled=true --set ingress.host=factory.example.com \
+		--set 'proxy.trustedCidrs={10.244.0.0/16}' \
+		--set metrics.podMonitor.enabled=true \
+		--set networkPolicy.server.enabled=true)"
+	for want in 'kind: Ingress' 'name: factory-internal' 'FACTORY_METRICS_ADDR' 'FACTORY_INTERNAL_ADDR' 'FACTORY_TRUSTED_PROXIES' 'port: metrics' 'http://factory-internal.factory.svc.cluster.local:8081'; do
+		if ! printf '%s\n' "$$rendered" | grep -q "$$want"; then
+			echo "ingress.enabled=true render missing: $$want"
+			exit 1
+		fi
+	done
 
 .PHONY: check/observability
 check/observability: ## Check the dashboards and alert rules in deploy/observability against docs/observability.md

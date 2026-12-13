@@ -9,6 +9,9 @@ wins over the environment.
 | Flag | Environment | Default | Meaning |
 | --- | --- | --- | --- |
 | `--addr` | `FACTORY_ADDR` | `127.0.0.1:8080` with authentication off, `:8080` with it on | Address the HTTP API listens on. |
+| `--internal-addr` | `FACTORY_INTERNAL_ADDR` | unset | Separate listen address for internal cluster traffic (including worker-protocol routes). When set, `--addr` excludes worker-only routes (`404`) and returns a generic `"not ready"` error on `/readyz` failures. |
+| `--metrics-addr` | `FACTORY_METRICS_ADDR` | unset | Separate listen address serving only `GET /metrics`. When set, `/metrics` is not served on `--addr`. |
+| `--trusted-proxies` | `FACTORY_TRUSTED_PROXIES` | unset | Comma-separated CIDRs of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers are trusted (empty trusts none). Used for per-client sign-in rate limiting, HSTS, and HTTP-to-HTTPS redirects. |
 | `--allow-unauthenticated` | `FACTORY_ALLOW_UNAUTHENTICATED` | `false` | Serve on a non-loopback `--addr` with authentication off. Anyone who reaches the server is admin; it logs a warning at startup. |
 | `--database-url` | `FACTORY_DATABASE_URL` | none, required | Postgres URL, for example `postgres://factory:factory@127.0.0.1:5432/factory?sslmode=disable`. |
 | `--lease` | `FACTORY_LEASE` | `5m` | How long a claim lasts without a heartbeat. A worker silent this long is marked gone. |
@@ -40,7 +43,7 @@ wins over the environment.
 | none | `FACTORY_OIDC_CLIENT_SECRET` | none, required with `--oidc-issuer` | The client secret. Environment only, so it does not show up in process listings. |
 | `--oidc-roles` | `FACTORY_OIDC_ROLES` | none, required with `--oidc-issuer` | Comma-separated `group=role` pairs, such as `factory-admins=admin,factory-devs=operator`, mapping a group in the ID token's `groups` claim to `viewer`, `operator` or `admin`. |
 | `--oidc-cli-client-id` | `FACTORY_OIDC_CLI_CLIENT_ID` | unset | The public client `factory login` signs in with by the device flow ([CLI sign-in](api.md#cli-sign-in)). Needs `--oidc-issuer`; unset leaves CLI sign-in off. |
-| `--public-url` | `FACTORY_PUBLIC_URL` | none, required with `--oidc-issuer` | The URL people reach the factory at, such as `https://factory.example.com`. The redirect URI is it plus `/auth/callback`. |
+| `--public-url` | `FACTORY_PUBLIC_URL` | none, required with `--oidc-issuer` | The URL people reach the factory at, such as `https://factory.example.com`. The OIDC redirect URI is it plus `/auth/callback`. When its scheme is `https`, HTTPS responses include `Strict-Transport-Security` and trusted forwarded HTTP requests redirect with `308 Permanent Redirect`. |
 | `--launcher` | `FACTORY_LAUNCHER` | `false` | Run the launcher: start worker sandboxes as Kubernetes Jobs and run server-side steps (`merge`). Needs in-cluster config. |
 | `--launcher-namespace` | `FACTORY_LAUNCHER_NAMESPACE` | `factory-workers` | Namespace the worker Jobs run in. |
 | `--launcher-image` | `FACTORY_LAUNCHER_IMAGE` | none, required with `--launcher` | Default worker image, for every chain whose repository names no `image`. |

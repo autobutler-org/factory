@@ -1,8 +1,18 @@
 factory {{ .Chart.AppVersion }} is installed as {{ include "factory.fullname" . }} in {{ .Release.Namespace }}.
+{{- if .Values.ingress.enabled }}
 
-WARNING: the {{ .Values.service.type }} Service serves plain HTTP. The server does not terminate TLS and this
-chart has no ingress or certificate, so the API and its bearer token cross the network unencrypted.
+Public URL: {{ ternary "https" "http" .Values.ingress.tls.enabled }}://{{ .Values.ingress.host }}
+{{- if not .Values.ingress.tls.enabled }}
+
+WARNING: ingress.tls.enabled is false, so traffic to the Ingress crosses the network unencrypted.
+Enable TLS before real use.
+{{- end }}
+{{- else }}
+
+WARNING: the {{ .Values.service.type }} Service serves plain HTTP. The server does not terminate TLS and
+ingress.enabled is false, so the API and its bearer token cross the network unencrypted.
 Resolve this before real use.
+{{- end }}
 
 The chart creates no Secrets. These must exist (see docs/operations.md):
 

@@ -1,6 +1,8 @@
 {{- if and .Values.networkPolicy.enabled .Values.networkPolicy.server.enabled }}
-# Server pods: ingress on 8080 from worker pods and networkPolicy.server.ingressFrom; egress to DNS, the in-cluster
-# Postgres, and networkPolicy.server.egress (the Kubernetes API, the code host, an external database).
+# Server pods: ingress from worker pods on the worker port (8080, or internalService.port when ingress.enabled)
+# and from networkPolicy.server.ingressFrom on 8080 (plus metrics.port when metrics run on a separate port);
+# egress to DNS, the in-cluster Postgres, and networkPolicy.server.egress (the Kubernetes API, the code host,
+# an external database).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -22,12 +24,20 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: factory-worker
-        {{- with .Values.networkPolicy.server.ingressFrom }}
+      ports:
+        - port: {{ ternary .Values.internalService.port 8080 .Values.ingress.enabled }}
+          protocol: TCP
+    {{- with .Values.networkPolicy.server.ingressFrom }}
+    - from:
         {{- toYaml . | nindent 8 }}
-        {{- end }}
       ports:
         - port: 8080
           protocol: TCP
+        {{- if or $.Values.ingress.enabled $.Values.metrics.separatePort }}
+        - port: {{ $.Values.metrics.port }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
   egress:
     - to:
         - namespaceSelector:

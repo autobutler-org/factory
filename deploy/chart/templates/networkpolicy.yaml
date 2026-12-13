@@ -36,7 +36,7 @@ spec:
             {{- include "factory.selectorLabels" . | nindent 12 }}
       toPorts:
         - ports:
-            - port: "8080"
+            - port: {{ ternary .Values.internalService.port 8080 .Values.ingress.enabled | quote }}
               protocol: TCP
     - toFQDNs:
         {{- range .Values.workers.egress.fqdns }}
@@ -88,7 +88,7 @@ spec:
             matchLabels:
               {{- include "factory.selectorLabels" . | nindent 14 }}
       ports:
-        - port: 8080
+        - port: {{ ternary .Values.internalService.port 8080 .Values.ingress.enabled }}
           protocol: TCP
     - to:
         - ipBlock:

@@ -33,6 +33,9 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
       owners whose GitHub webhooks POST /webhooks/github takes (required with
       FACTORY_GITHUB_WEBHOOK_SECRET), and whose repositories enqueued work may
       name. Unset, enqueued work may name any repository
+  --internal-addr ADDRESS
+      separate listen address for internal cluster traffic including worker
+      protocol routes; when set, --addr excludes worker routes
   --jira-base-url URL
       Jira site base URL for issue browse links (<url>/browse/<KEY>); empty
       derives it from issue.self
@@ -111,6 +114,9 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
       marked gone (default 5m0s)
   --max-attempts INT
       failed attempts before a step or item is failed (default 3)
+  --metrics-addr ADDRESS
+      separate listen address for GET /metrics; when set, /metrics is not
+      served on --addr
   --oidc-cli-client-id ID
       the public OIDC client ID 'factory login' signs in with by the device
       flow; CLI sign-in is off when unset
@@ -132,6 +138,9 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
   --stuck-after DURATION
       revoke a claim with no stage report for this long and count an attempt
       (default 3h0m0s)
+  --trusted-proxies CIDRS
+      comma-separated CIDRs of reverse proxies whose X-Forwarded-For and
+      X-Forwarded-Proto headers are trusted (empty trusts none)
 
 Environment:
   FACTORY_API_TOKEN    the bootstrap admin token: with it set, /api/v1 needs
