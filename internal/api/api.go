@@ -10,7 +10,8 @@
 // applies a stored one again. POST /api/v1/work and /api/v1/work:batch are the API input adapter
 // (#18): by value, or by reference to a tracker's item, which one of
 // Config.Resolvers reads. Each call is recorded the same way, under source
-// "api", with the enqueued repos checked against Config.RepoOwners; so are
+// "api", with the enqueued source and repos checked against any limits on
+// the caller's API token and Config.RepoOwners; so are
 // POST /api/v1/deployments and /api/v1/change-failures, which record a
 // production deployment or a change failure for the delivery metrics (#23),
 // which GET /api/v1/metrics/dora reports.
@@ -428,9 +429,37 @@ func withCaller(r *http.Request, p auth.Principal, via, csrf string) *http.Reque
 
 // caller is the person or script a request authenticated as; the zero
 // Principal, which may do nothing, for one that did not.
-func caller(r *http.Request) auth.Principal {
-	a, _ := r.Context().Value(callerKey{}).(authenticated)
+func caller(r *http.Request) auth.Principal { return ctxCaller(r.Context()) }
+
+// ctxCaller is caller for code that has only the request's context.
+func ctxCaller(ctx context.Context) auth.Principal {
+	a, _ := ctx.Value(callerKey{}).(authenticated)
 	return a.Principal
+}
+
+// checkTokenLimits enforces an API token's optional source and repository
+// restrictions against the caller in ctx.
+func (h handlers) checkTokenLimits(ctx context.Context, source string, repos []string) error {
+	p := ctxCaller(ctx)
+	if !p.AllowsSource(source) {
+		if h.cfg.Logger != nil {
+			h.cfg.Logger.WarnContext(ctx, "refused: source not allowed", "principal", p.Name, "source", source, "allowed_sources", p.Sources)
+		}
+		if source == "" {
+			return fmt.Errorf("%w: %s requires a source (allowed sources: %s)", errForbidden, p.Name, strings.Join(p.Sources, ", "))
+		}
+		return fmt.Errorf("%w: source %q is not allowed by %s (allowed sources: %s)", errForbidden, source, p.Name, strings.Join(p.Sources, ", "))
+	}
+	if bad, ok := p.AllowsRepos(repos); !ok {
+		if h.cfg.Logger != nil {
+			h.cfg.Logger.WarnContext(ctx, "refused: repo not allowed", "principal", p.Name, "repo", bad, "allowed_repos", p.Repos)
+		}
+		if bad == "" {
+			return fmt.Errorf("%w: %s requires a repository (allowed repos: %s)", errForbidden, p.Name, strings.Join(p.Repos, ", "))
+		}
+		return fmt.Errorf("%w: repository %q is not allowed by %s (allowed repos: %s)", errForbidden, bad, p.Name, strings.Join(p.Repos, ", "))
+	}
+	return nil
 }
 
 // require lets the request through only when its caller holds scope.
@@ -544,6 +573,7 @@ func classify(err error) (status int, code, message string, extra map[string]any
 		code   string
 	}{
 		{errMalformed, http.StatusBadRequest, "malformed_request"},
+		{errForbidden, http.StatusForbidden, "forbidden"},
 		{work.ErrInvalid, http.StatusUnprocessableEntity, "invalid_request"},
 		{work.ErrNotFound, http.StatusNotFound, "not_found"},
 		{work.ErrUnfinishedDependencies, http.StatusConflict, "unfinished_dependencies"},
@@ -569,7 +599,10 @@ func classify(err error) (status int, code, message string, extra map[string]any
 	return http.StatusInternalServerError, "internal", "internal error; the server log has the details", nil
 }
 
-var errMalformed = errors.New("malformed request body")
+var (
+	errMalformed = errors.New("malformed request body")
+	errForbidden = errors.New("forbidden")
+)
 
 // decode reads a JSON body into v, refusing unknown fields and trailing data.
 func decode(r *http.Request, v any) error { return decodeJSON(r.Body, v) }

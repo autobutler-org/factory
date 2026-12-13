@@ -1,6 +1,7 @@
 package work
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/autobutler-org/factory/internal/auth"
@@ -37,6 +39,8 @@ type APIToken struct {
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
 	Scopes    []string   `json:"scopes"`
+	Sources   []string   `json:"sources"`
+	Repos     []string   `json:"repos"`
 	CreatedBy string     `json:"created_by"`
 	CreatedAt time.Time  `json:"created_at"`
 	ExpiresAt *time.Time `json:"expires_at"`
@@ -44,8 +48,16 @@ type APIToken struct {
 }
 
 func tokenView(t db.ApiToken) APIToken {
+	sources := t.Sources
+	if len(sources) == 0 {
+		sources = []string{}
+	}
+	repos := t.Repos
+	if len(repos) == 0 {
+		repos = []string{}
+	}
 	return APIToken{
-		ID: t.ID, Name: t.Name, Scopes: t.Scopes, CreatedBy: t.CreatedBy,
+		ID: t.ID, Name: t.Name, Scopes: t.Scopes, Sources: sources, Repos: repos, CreatedBy: t.CreatedBy,
 		CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, RevokedAt: t.RevokedAt,
 	}
 }
@@ -56,6 +68,12 @@ type TokenInput struct {
 	// digits, '.', '_' and '-', at most 63.
 	Name   string
 	Scopes []auth.Scope
+	// Sources, when non-empty, limits which item or event sources this token
+	// may enqueue or record.
+	Sources []string
+	// Repos, when non-empty, limits which repositories (owner/name) this
+	// token may enqueue or record against.
+	Repos []string
 	// ExpiresAt, when set, is in the future. Nil never expires.
 	ExpiresAt *time.Time
 	// CreatedBy is the principal creating it.
@@ -78,6 +96,14 @@ func (s *Service) CreateToken(ctx context.Context, in TokenInput) (APIToken, str
 		}
 		scopes[i] = string(sc)
 	}
+	sources, err := normalizeTokenSources(in.Sources)
+	if err != nil {
+		return APIToken{}, "", err
+	}
+	repos, err := normalizeTokenRepos(in.Repos)
+	if err != nil {
+		return APIToken{}, "", err
+	}
 	if in.ExpiresAt != nil && !in.ExpiresAt.After(time.Now()) {
 		return APIToken{}, "", fmt.Errorf("%w: the expiry %s is not in the future", ErrInvalid, in.ExpiresAt.UTC().Format(time.RFC3339))
 	}
@@ -87,7 +113,7 @@ func (s *Service) CreateToken(ctx context.Context, in TokenInput) (APIToken, str
 	secret := TokenPrefix + rand.Text() + rand.Text()
 	hash := sha256.Sum256([]byte(secret))
 	row, err := db.New(s.pool).CreateAPIToken(ctx, db.CreateAPITokenParams{
-		Name: in.Name, Scopes: scopes, TokenHash: hash[:], CreatedBy: in.CreatedBy, ExpiresAt: in.ExpiresAt,
+		Name: in.Name, Scopes: scopes, Sources: sources, Repos: repos, TokenHash: hash[:], CreatedBy: in.CreatedBy, ExpiresAt: in.ExpiresAt,
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "api_tokens_name_key" {
@@ -97,6 +123,44 @@ func (s *Service) CreateToken(ctx context.Context, in TokenInput) (APIToken, str
 		return APIToken{}, "", fmt.Errorf("create the token: %w", err)
 	}
 	return tokenView(row), secret, nil
+}
+
+func normalizeTokenSources(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return []string{}, nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		s := strings.TrimSpace(entry)
+		if s == "" {
+			return nil, fmt.Errorf("%w: sources must not contain an empty entry", ErrInvalid)
+		}
+		out = append(out, s)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+func normalizeTokenRepos(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return []string{}, nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		r := strings.TrimSpace(entry)
+		owner, name, ok := strings.Cut(r, "/")
+		if !ok || owner == "" || name == "" || strings.Contains(name, "/") || strings.ContainsAny(r, " \t\n\r") {
+			return nil, fmt.Errorf("%w: repo %q must be owner/name", ErrInvalid, entry)
+		}
+		out = append(out, r)
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		if c := cmp.Compare(strings.ToLower(a), strings.ToLower(b)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	})
+	return slices.CompactFunc(out, strings.EqualFold), nil
 }
 
 // TokenPrincipal returns the principal an API token authenticates, named
@@ -122,7 +186,7 @@ func (s *Service) TokenPrincipal(ctx context.Context, token string) (auth.Princi
 	for i, sc := range row.Scopes {
 		scopes[i] = auth.Scope(sc)
 	}
-	return auth.Principal{Name: "token:" + row.Name, Scopes: scopes}, nil
+	return auth.Principal{Name: "token:" + row.Name, Scopes: scopes, Sources: row.Sources, Repos: row.Repos}, nil
 }
 
 // Tokens lists every API token by name, revoked and expired ones included.

@@ -1,0 +1,6 @@
+$ factory tokens create deploy-bot --role operator --repos quark
+exit 2
+--- stdout
+--- stderr
+factory tokens create: --repos entry "quark" must be owner/name
+Run 'factory tokens create --help' for usage.

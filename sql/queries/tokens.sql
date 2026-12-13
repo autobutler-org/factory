@@ -1,6 +1,6 @@
 -- name: CreateAPIToken :one
-INSERT INTO api_tokens (name, scopes, token_hash, created_by, expires_at)
-VALUES (@name, @scopes, @token_hash, @created_by, @expires_at)
+INSERT INTO api_tokens (name, scopes, sources, repos, token_hash, created_by, expires_at)
+VALUES (@name, @scopes, @sources::text[], @repos::text[], @token_hash, @created_by, @expires_at)
 RETURNING *;
 
 -- name: APITokenByHash :one

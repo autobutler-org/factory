@@ -91,12 +91,15 @@ groups takes effect with the next ID token, at the latest when it is refreshed.
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `POST /api/v1/tokens` | `{"name": "deploy-bot", "role": "operator"}` or `{"name", "scopes": ["work:enqueue"]}`, and `"expires_at"?: "2027-01-01T00:00:00Z"` | `201` with the token's row and `"token": "fat_..."`, shown this once |
-| `GET /api/v1/tokens` | | `200 {"tokens": [{"id", "name", "scopes", "created_by", "created_at", "expires_at", "revoked_at"}]}` by name, revoked and expired ones included, never a secret or hash |
+| `POST /api/v1/tokens` | `{"name": "deploy-bot", "role": "operator"}` or `{"name", "scopes": ["work:enqueue"]}`, with optional `"sources": ["github"]`, `"repos": ["autobutler-org/quark"]`, and `"expires_at": "2027-01-01T00:00:00Z"` | `201` with the token's row and `"token": "fat_..."`, shown this once |
+| `GET /api/v1/tokens` | | `200 {"tokens": [{"id", "name", "scopes", "sources", "repos", "created_by", "created_at", "expires_at", "revoked_at"}]}` by name, revoked and expired ones included, never a secret or hash |
 | `DELETE /api/v1/tokens/{name}` | | `200` with the revoked row; the token is refused from the next request on. Revoking again keeps the first time. |
 
 A name is lowercase letters, digits, `.`, `_` and `-`, at most 63, and is never reused, even after a revoke. Give a
-role or scopes, not both; `expires_at` must be in the future and is optional.
+role or scopes, not both; `expires_at` must be in the future and is optional. Optional `sources` and `repos` (each
+`owner/name`, matched without regard to case) restrict `POST /api/v1/work`, `POST /api/v1/work:batch`,
+`POST /api/v1/deployments` and `POST /api/v1/change-failures`: empty arrays allow any source or repository, and a
+non-empty list refuses missing or unlisted values with `403 forbidden`.
 
 ## Health
 
@@ -112,7 +115,7 @@ role or scopes, not both; `expires_at` must be in the future and is optional.
 | --- | --- | --- |
 | `POST /api/v1/work` | an item, see below | `201` with a new item, `200` with an existing one |
 | `POST /api/v1/work:batch` | `{"items": [...]}`, 1 to 100 items, see below | `200 {"results": [...]}`, one per item, by index |
-| `GET /api/v1/work?state=&source=&repo=&limit=&cursor=` | | `200 {"items": [...], "next_cursor": "..."}`, by priority (highest first) then oldest first; `next_cursor` is empty on the last page; `limit` is at most 200 |
+| `GET /api/v1/work?state=&source=&repo=&claimed_by=&mine=&limit=&cursor=` | | `200 {"items": [...], "next_cursor": "..."}`, by priority (highest first) then oldest first; `next_cursor` is empty on the last page; `limit` is at most 200 |
 | `GET /api/v1/work/{id}` | | `200` item, with `allowed_transitions`: the states a transition may move it to now |
 | `PATCH /api/v1/work/{id}` | `{"title"?, "body"?, "priority"?}` | `200` item |
 | `POST /api/v1/work/{id}/transitions` | `{"to": "ready", "reason"?: "..."}` | `200` item |
@@ -135,7 +138,9 @@ dependencies or outputs: `in_progress` while a dependency is unfinished, `comple
 an open one. A client offers only these moves; the web UI does. It is read without a lock, so a move made meanwhile
 can still make the transition answer `409` with the moves allowed then. Only the single-item read carries it.
 
-`GET /api/v1/work` also filters on `claimed_by=<worker id>`. States and transition rules are in
+`GET /api/v1/work` also filters on `claimed_by=<worker id>` or `mine=true` (items claimed locally by the calling
+principal, returning an empty list when the caller has never claimed anything locally; combining `mine=true` with
+`claimed_by` or sending a value other than `true`/`false` is `422 invalid_request`). States and transition rules are in
 [architecture/work.md](architecture/work.md); the step graph, its states and the default template are in
 [architecture/graph.md](architecture/graph.md).
 
@@ -342,7 +347,9 @@ Only `title` is required. `requires` lists the capabilities a worker needs to be
 `fixes_output_id`; that records a change failure against the deployment that shipped the output ([dora.md](dora.md)),
 and `fixes_output_id` on any other kind is `422 invalid_request`. `state` is `design` or `ready` (default `ready`). Unknown fields are refused, as are a title over 1 KiB and a body over 256 KiB.
 When the server has an owners allowlist (`--github-webhook-orgs`, [config.md](config.md)), every entry of `repos`
-must be `owner/name` with one of those owners, or the item is `422 invalid_request`.
+must be `owner/name` with one of those owners, or the item is `422 invalid_request`. When the caller's API token
+restricts `sources` or `repos`, an item with a missing or unlisted source or repository is `403 forbidden` (per item
+on `POST /api/v1/work:batch`, and after resolving `ref` on by-reference enqueues).
 Enqueueing an existing `(source, external_id)` returns that item with `200`, refreshing title and body only while
 it is in `design` or `ready`; it never changes the item's state. For work with no `source`, send an
 `Idempotency-Key` header: a repeat with the same key returns the first item and creates nothing. The response is:
@@ -402,8 +409,9 @@ runs a recorded call again ([adapters.md](adapters.md#the-api-input-adapter)).
 The delivery metrics ([dora.md](dora.md)) need to know when a change reached production and when one failed there.
 GitHub deployments and releases arrive through the [webhook](#github-events); these routes are for pipelines that do
 not use GitHub deployments and for incident tools. Like an enqueue, each call needs the API token, is recorded in
-`inbound_events` under source `api` (delivery IDs `deployment-<random>` and `failure-<random>`, replayable), and its
-`repo` must be owned by an owner in `--github-webhook-orgs` when that is set.
+`inbound_events` under source `api` (delivery IDs `deployment-<random>` and `failure-<random>`, replayable), is
+checked against the token's optional `sources` and `repos` limits (`403 forbidden`, using the default source `api`
+when `source` is omitted), and its `repo` must be owned by an owner in `--github-webhook-orgs` when that is set.
 
 | Route | Body | Answer |
 | --- | --- | --- |
@@ -595,7 +603,7 @@ Every error has the same shape:
 | 409 | `not_stealable` | Stealing an item that is not `in_progress`, or that the caller already holds. |
 | 409 | `not_replannable` | Replanning an item that is not `in_progress` or `in_review`. |
 | 403 | `repo_not_allowed` | A code host token was asked for a repository the claim does not cover. |
-| 403 | `forbidden`, `workload_identity_required` | A worker credential acting outside its own worker and chain, or the shared token acting as a worker while the launcher is on; see [architecture/workers.md](architecture/workers.md#workload-identity). |
+| 403 | `forbidden`, `workload_identity_required` | An API token writing outside its configured `sources` or `repos` limits, a worker credential acting outside its own worker and chain, or the shared token acting as a worker while the launcher is on; see [architecture/workers.md](architecture/workers.md#workload-identity). |
 | 409 | `already_registered` | A worker pod registering a second time. |
 | 503 | `sandboxes_not_configured` | A sandbox route on a server started without `--launcher`. |
 | 503 | `adapter_not_configured` | Replaying a delivery for a source the server has no input adapter for. |

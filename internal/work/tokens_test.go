@@ -26,6 +26,9 @@ func TestCreateTokenStoresOnlyItsHash(t *testing.T) {
 	if tok.Name != "deploy-bot" || !slices.Equal(tok.Scopes, []string{"work:enqueue"}) || tok.CreatedBy != "shared-token" {
 		t.Errorf("token row = %+v", tok)
 	}
+	if tok.Sources == nil || len(tok.Sources) != 0 || tok.Repos == nil || len(tok.Repos) != 0 {
+		t.Errorf("unrestricted limits = sources %#v, repos %#v; want non-nil empty slices", tok.Sources, tok.Repos)
+	}
 	var stored []byte
 	if err := pool.QueryRow(ctx, `SELECT token_hash FROM api_tokens WHERE name = 'deploy-bot'`).Scan(&stored); err != nil {
 		t.Fatal(err)
@@ -62,6 +65,13 @@ func TestCreateTokenRefuses(t *testing.T) {
 		{"unknown scope", work.TokenInput{Name: "n2", Scopes: []auth.Scope{"root"}, CreatedBy: "a"}},
 		{"expired already", work.TokenInput{Name: "n3", Scopes: read, CreatedBy: "a", ExpiresAt: &past}},
 		{"no creator", work.TokenInput{Name: "n4", Scopes: read}},
+		{"empty source", work.TokenInput{Name: "n5", Scopes: read, CreatedBy: "a", Sources: []string{"github", ""}}},
+		{"whitespace source", work.TokenInput{Name: "n6", Scopes: read, CreatedBy: "a", Sources: []string{"   "}}},
+		{"repo without slash", work.TokenInput{Name: "n7", Scopes: read, CreatedBy: "a", Repos: []string{"factory"}}},
+		{"repo empty owner", work.TokenInput{Name: "n8", Scopes: read, CreatedBy: "a", Repos: []string{"/factory"}}},
+		{"repo empty name", work.TokenInput{Name: "n9", Scopes: read, CreatedBy: "a", Repos: []string{"autobutler-org/"}}},
+		{"repo extra slash", work.TokenInput{Name: "n10", Scopes: read, CreatedBy: "a", Repos: []string{"a/b/c"}}},
+		{"repo internal whitespace", work.TokenInput{Name: "n11", Scopes: read, CreatedBy: "a", Repos: []string{"autobutler-org/my repo"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -132,5 +142,61 @@ func TestRevokeToken(t *testing.T) {
 	list, err := svc.Tokens(ctx)
 	if err != nil || len(list) != 1 || list[0].Name != "t" {
 		t.Errorf("Tokens = %+v, %v", list, err)
+	}
+}
+
+func TestCreateTokenWithLimits(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newService(t)
+	tok, secret, err := svc.CreateToken(ctx, work.TokenInput{
+		Name:      "scoped-bot",
+		Scopes:    []auth.Scope{auth.ScopeEnqueue, auth.ScopeWrite},
+		Sources:   []string{" jira ", "github", "jira"},
+		Repos:     []string{" autobutler-org/quark ", "Autobutler-Org/Quark", "autobutler-org/factory"},
+		CreatedBy: "shared-token",
+	})
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	wantSources := []string{"github", "jira"}
+	wantRepos := []string{"autobutler-org/factory", "Autobutler-Org/Quark"}
+	if !slices.Equal(tok.Sources, wantSources) {
+		t.Errorf("tok.Sources = %v, want %v", tok.Sources, wantSources)
+	}
+	if !slices.Equal(tok.Repos, wantRepos) {
+		t.Errorf("tok.Repos = %v, want %v", tok.Repos, wantRepos)
+	}
+
+	p, err := svc.TokenPrincipal(ctx, secret)
+	if err != nil {
+		t.Fatalf("TokenPrincipal: %v", err)
+	}
+	if !slices.Equal(p.Sources, wantSources) || !slices.Equal(p.Repos, wantRepos) {
+		t.Errorf("principal limits = sources %v repos %v, want %v %v", p.Sources, p.Repos, wantSources, wantRepos)
+	}
+}
+
+func TestCreateTokenValidatesLimitsWithoutDB(t *testing.T) {
+	ctx := context.Background()
+	svc := work.New(nil)
+	read := []auth.Scope{auth.ScopeRead}
+	tests := []struct {
+		name string
+		in   work.TokenInput
+	}{
+		{"empty source", work.TokenInput{Name: "n1", Scopes: read, CreatedBy: "a", Sources: []string{""}}},
+		{"whitespace source", work.TokenInput{Name: "n2", Scopes: read, CreatedBy: "a", Sources: []string{"\t "}}},
+		{"repo without slash", work.TokenInput{Name: "n3", Scopes: read, CreatedBy: "a", Repos: []string{"quark"}}},
+		{"repo empty owner", work.TokenInput{Name: "n4", Scopes: read, CreatedBy: "a", Repos: []string{"/quark"}}},
+		{"repo empty name", work.TokenInput{Name: "n5", Scopes: read, CreatedBy: "a", Repos: []string{"org/"}}},
+		{"repo two slashes", work.TokenInput{Name: "n6", Scopes: read, CreatedBy: "a", Repos: []string{"org/a/b"}}},
+		{"repo with spaces", work.TokenInput{Name: "n7", Scopes: read, CreatedBy: "a", Repos: []string{"org/a b"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, _, err := svc.CreateToken(ctx, tt.in); !errors.Is(err, work.ErrInvalid) {
+				t.Errorf("CreateToken = %v, want ErrInvalid", err)
+			}
+		})
 	}
 }

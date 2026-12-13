@@ -243,8 +243,9 @@ authenticated by the API token, not a signature.
 - **Idempotent.** An existing `(source, external_id)` is returned with `200`, its title and body refreshed only
   while it is `design` or `ready`; `changed` is false and `reason` says why when it was left as it was. Work with
   no source sends an `Idempotency-Key` header instead.
-- **Validated at the boundary.** Unknown fields, a title over 1 KiB and a body over 256 KiB are refused, and every
-  entry of `repos` must be owned by one of `--github-webhook-orgs` when it is set.
+- **Validated at the boundary.** Unknown fields, a title over 1 KiB and a body over 256 KiB are refused, every entry
+  of `repos` must be owned by one of `--github-webhook-orgs` when it is set, and API tokens created with `--sources`
+  or `--repos` limits are restricted to those sources and repositories (`403 forbidden`).
 - **Recorded like a delivery.** Each call is a row in `inbound_events` with source `api`, the caller in `actor`,
   and the result, and `factory adapters replay --source api <delivery>` runs it again. The server's log names each
   call's delivery ID (`work-...` or `batch-...`).
@@ -330,8 +331,6 @@ service like the others.
 
 ## Not yet
 
-- API tokens scoped to sources or repositories (`factory tokens create`), and recording the calling client or user
-  instead of `api` as the actor of enqueued work: sign-in and tokens (#15).
 - Counting API enqueues under `source="api"` with the webhooks' result labels: the metrics (#13).
 
 - A counter of deliveries refused for their signature, with the metrics (#13).

@@ -140,7 +140,7 @@ func (h handlers) enqueueItems(ctx context.Context, body []byte, key string) ([]
 }
 
 // enqueueItem decodes one item, resolves it when it is a reference, checks
-// its repos against the allowlist and upserts it.
+// the caller's token limits and the server's repo allowlist, and upserts it.
 func (h handlers) enqueueItem(ctx context.Context, raw []byte, key string) outcome {
 	var req enqueueRequest
 	if err := decodeJSON(bytes.NewReader(raw), &req); err != nil {
@@ -156,6 +156,9 @@ func (h handlers) enqueueItem(ctx context.Context, raw []byte, key string) outco
 		if in, err = h.resolve(ctx, req, in); err != nil {
 			return outcome{err: err}
 		}
+	}
+	if err := h.checkTokenLimits(ctx, in.Source, in.Repos); err != nil {
+		return outcome{err: err}
 	}
 	if err := h.checkRepos(in.Repos); err != nil {
 		return outcome{err: err}

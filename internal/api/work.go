@@ -11,6 +11,18 @@ import (
 func (h handlers) listWork(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := work.Filter{State: q.Get("state"), Source: q.Get("source"), Repo: q.Get("repo"), ClaimedBy: q.Get("claimed_by"), Cursor: q.Get("cursor")}
+	switch mine := q.Get("mine"); mine {
+	case "", "false":
+	case "true":
+		if f.ClaimedBy != "" {
+			h.fail(w, r, fmt.Errorf("%w: use mine or claimed_by, not both", work.ErrInvalid))
+			return
+		}
+		f.ClaimedByPrincipal = caller(r).Name
+	default:
+		h.fail(w, r, fmt.Errorf("%w: mine must be true or false, not %q", work.ErrInvalid, mine))
+		return
+	}
 	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 {

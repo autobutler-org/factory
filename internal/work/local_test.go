@@ -171,3 +171,62 @@ func deref(s *string) string {
 	}
 	return *s
 }
+
+func TestListClaimedByPrincipal(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newService(t)
+	alice := work.Actor{Kind: work.ActorUser, ID: "token:alice"}
+	bob := work.Actor{Kind: work.ActorUser, ID: "token:bob"}
+	unclaimed := work.Actor{Kind: work.ActorUser, ID: "token:carol"}
+
+	itemA := mustCreate(t, svc, work.NewItem{Title: "a", Repos: []string{"o/a"}})
+	itemB := mustCreate(t, svc, work.NewItem{Title: "b", Repos: []string{"o/a"}})
+	_ = mustCreate(t, svc, work.NewItem{Title: "c", Repos: []string{"o/a"}})
+
+	// Listing for a principal that has never claimed anything returns empty and creates no worker.
+	items, next, err := svc.List(ctx, work.Filter{ClaimedByPrincipal: unclaimed.ID})
+	if err != nil || len(items) != 0 || next != "" {
+		t.Fatalf("list before any claim = %+v %q %v, want empty", items, next, err)
+	}
+	workers, err := svc.Workers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range workers {
+		if w.Name == unclaimed.ID {
+			t.Errorf("List created a local worker for %s", unclaimed.ID)
+		}
+	}
+
+	if _, err := svc.ClaimLocal(ctx, itemA.ID, alice); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ClaimLocal(ctx, itemB.ID, bob); err != nil {
+		t.Fatal(err)
+	}
+
+	gotA, _, err := svc.List(ctx, work.Filter{ClaimedByPrincipal: alice.ID})
+	if err != nil || len(gotA) != 1 || gotA[0].ID != itemA.ID {
+		t.Errorf("alice's items = %+v %v, want [%s]", gotA, err, itemA.ID)
+	}
+	gotB, _, err := svc.List(ctx, work.Filter{ClaimedByPrincipal: bob.ID})
+	if err != nil || len(gotB) != 1 || gotB[0].ID != itemB.ID {
+		t.Errorf("bob's items = %+v %v, want [%s]", gotB, err, itemB.ID)
+	}
+
+	// ClaimedBy and ClaimedByPrincipal together are rejected.
+	if _, _, err := svc.List(ctx, work.Filter{ClaimedBy: "00000000-0000-4000-8000-000000000001", ClaimedByPrincipal: alice.ID}); !errors.Is(err, work.ErrInvalid) {
+		t.Errorf("both ClaimedBy and ClaimedByPrincipal = %v, want ErrInvalid", err)
+	}
+}
+
+func TestListRejectsClaimedByAndPrincipalWithoutDB(t *testing.T) {
+	svc := work.New(nil)
+	_, _, err := svc.List(context.Background(), work.Filter{
+		ClaimedBy:          "00000000-0000-4000-8000-000000000001",
+		ClaimedByPrincipal: "token:alice",
+	})
+	if !errors.Is(err, work.ErrInvalid) {
+		t.Errorf("List with both ClaimedBy and ClaimedByPrincipal = %v, want ErrInvalid", err)
+	}
+}

@@ -395,12 +395,13 @@ func (s *Service) Get(ctx context.Context, id string) (db.WorkItem, error) {
 // Filter narrows List. Empty fields do not filter. Cursor is the value List
 // returned for the previous page.
 type Filter struct {
-	State     string
-	Source    string
-	Repo      string
-	ClaimedBy string
-	Limit     int
-	Cursor    string
+	State              string
+	Source             string
+	Repo               string
+	ClaimedBy          string
+	ClaimedByPrincipal string
+	Limit              int
+	Cursor             string
 }
 
 type cursor struct {
@@ -414,6 +415,9 @@ type cursor struct {
 func (s *Service) List(ctx context.Context, f Filter) ([]db.WorkItem, string, error) {
 	if f.State != "" && AllowedTargets(f.State) == nil {
 		return nil, "", fmt.Errorf("%w: unknown state %q", ErrInvalid, f.State)
+	}
+	if f.ClaimedBy != "" && f.ClaimedByPrincipal != "" {
+		return nil, "", fmt.Errorf("%w: use claimed_by or mine, not both", ErrInvalid)
 	}
 	if f.ClaimedBy != "" && !uuidPattern.MatchString(f.ClaimedBy) {
 		return nil, "", fmt.Errorf("%w: claimed_by must be a worker id", ErrInvalid)
@@ -433,6 +437,16 @@ func (s *Service) List(ctx context.Context, f Filter) ([]db.WorkItem, string, er
 			return nil, "", fmt.Errorf("%w: cursor is not one this API returned", ErrInvalid)
 		}
 		params.AfterID, params.AfterPriority, params.AfterCreatedAt = &c.ID, &c.Priority, &c.CreatedAt
+	}
+	if f.ClaimedByPrincipal != "" {
+		w, err := db.New(s.pool).GetLocalWorkerByName(ctx, f.ClaimedByPrincipal)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return []db.WorkItem{}, "", nil
+		}
+		if err != nil {
+			return nil, "", fmt.Errorf("look up local worker: %w", err)
+		}
+		params.ClaimedBy = &w.ID
 	}
 	items, err := db.New(s.pool).ListItems(ctx, params)
 	if err != nil {

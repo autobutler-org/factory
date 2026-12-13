@@ -18,6 +18,8 @@ type ApiToken struct {
 	CreatedAt time.Time  `json:"created_at"`
 	ExpiresAt *time.Time `json:"expires_at"`
 	RevokedAt *time.Time `json:"revoked_at"`
+	Sources   []string   `json:"sources"`
+	Repos     []string   `json:"repos"`
 }
 
 type ChangeFailure struct {

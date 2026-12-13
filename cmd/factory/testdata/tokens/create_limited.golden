@@ -1,0 +1,6 @@
+$ factory tokens create github-bot --scopes work:enqueue,work:write --sources argo,github --repos autobutler-org/quark
+exit 0
+--- stdout
+fat_SECRETSECRETSECRETSECRETSECRETSECRETSECRETSECRETSE
+--- stderr
+Created token github-bot with work:enqueue, work:write (sources argo, github; repos autobutler-org/quark), never expires. This is the only time it is shown: store it now.

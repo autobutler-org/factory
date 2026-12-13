@@ -31,6 +31,8 @@ admin (every scope). Names are never reused, even after a revoke.`,
 			cf := addClientFlags(fs)
 			role := fs.String("role", "", "the token's `role`: "+roleList())
 			scopes := fs.String("scopes", "", "the token's `scopes`, comma-separated, instead of a role: "+scopeList())
+			sources := fs.String("sources", "", "limit enqueue and delivery writes to these `sources`, comma-separated; unset allows any source")
+			repos := fs.String("repos", "", "limit enqueue and delivery writes to these `repositories` (owner/name), comma-separated; unset allows any repository")
 			expiresIn := fs.Duration("expires-in", 0, "expire the token after this `duration`, such as 720h; it never expires when unset")
 			return func(ctx context.Context, args []string, s streams) int {
 				const name = "tokens create"
@@ -41,7 +43,21 @@ admin (every scope). Names are never reused, even after a revoke.`,
 				if _, err := auth.Resolve(*role, scopeNames); err != nil {
 					return usageError(s, name, strings.TrimPrefix(err.Error(), auth.ErrInvalid.Error()+": "))
 				}
-				in := apiclient.NewToken{Name: args[0], Role: *role, Scopes: scopeNames}
+				sourceNames, err := parseCommaList(*sources, "--sources")
+				if err != nil {
+					return usageError(s, name, err.Error())
+				}
+				repoNames, err := parseCommaList(*repos, "--repos")
+				if err != nil {
+					return usageError(s, name, err.Error())
+				}
+				for _, r := range repoNames {
+					owner, repoName, ok := strings.Cut(r, "/")
+					if !ok || owner == "" || repoName == "" || strings.Contains(repoName, "/") || strings.ContainsAny(r, " \t\n\r") {
+						return usageError(s, name, fmt.Sprintf("--repos entry %q must be owner/name", r))
+					}
+				}
+				in := apiclient.NewToken{Name: args[0], Role: *role, Scopes: scopeNames, Sources: sourceNames, Repos: repoNames}
 				switch {
 				case *expiresIn < 0:
 					return usageError(s, name, fmt.Sprintf("--expires-in %s is negative; use a duration such as 720h", *expiresIn))
@@ -61,8 +77,8 @@ admin (every scope). Names are never reused, even after a revoke.`,
 					return printJSON(s, tok)
 				}
 				fmt.Fprintln(s.out, tok.Token)
-				fmt.Fprintf(s.err, "Created token %s with %s, %s. This is the only time it is shown: store it now.\n",
-					tok.Name, strings.Join(tok.Scopes, ", "), expiry(tok.APIToken))
+				fmt.Fprintf(s.err, "Created token %s with %s%s, %s. This is the only time it is shown: store it now.\n",
+					tok.Name, strings.Join(tok.Scopes, ", "), tokenLimitsSummary(tok.APIToken), expiry(tok.APIToken))
 				return 0
 			}
 		},
@@ -94,9 +110,11 @@ func tokensListCommand() command {
 					return 0
 				}
 				t := newTable(s.out)
-				fmt.Fprintln(t, "NAME\tSCOPES\tSTATE\tCREATED\tBY")
+				fmt.Fprintln(t, "NAME\tSCOPES\tSOURCES\tREPOS\tSTATE\tCREATED\tBY")
 				for _, tok := range tokens {
-					fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\n", tok.Name, strings.Join(tok.Scopes, ","), tokenState(tok), when(tok.CreatedAt), tok.CreatedBy)
+					fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+						tok.Name, strings.Join(tok.Scopes, ","), joinOrDash(tok.Sources), joinOrDash(tok.Repos),
+						tokenState(tok), when(tok.CreatedAt), tok.CreatedBy)
 				}
 				_ = t.Flush()
 				return 0
@@ -165,4 +183,41 @@ func scopeList() string {
 		out = append(out, string(sc))
 	}
 	return strings.Join(out, ", ")
+}
+
+func parseCommaList(raw, flagName string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		v := strings.TrimSpace(p)
+		if v == "" {
+			return nil, fmt.Errorf("%s must not contain an empty entry", flagName)
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func tokenLimitsSummary(t work.APIToken) string {
+	var parts []string
+	if len(t.Sources) > 0 {
+		parts = append(parts, "sources "+strings.Join(t.Sources, ", "))
+	}
+	if len(t.Repos) > 0 {
+		parts = append(parts, "repos "+strings.Join(t.Repos, ", "))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, "; ") + ")"
+}
+
+func joinOrDash(values []string) string {
+	if len(values) == 0 {
+		return "-"
+	}
+	return strings.Join(values, ",")
 }

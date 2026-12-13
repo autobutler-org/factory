@@ -64,3 +64,55 @@ func TestZeroPrincipalAllowsNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestPrincipalAllowsSource(t *testing.T) {
+	tests := []struct {
+		name    string
+		sources []string
+		source  string
+		want    bool
+	}{
+		{name: "unrestricted allows empty source", source: "", want: true},
+		{name: "unrestricted allows any source", source: "github", want: true},
+		{name: "restricted allows listed source", sources: []string{"github", "jira"}, source: "jira", want: true},
+		{name: "restricted refuses unlisted source", sources: []string{"github", "jira"}, source: "cron", want: false},
+		{name: "restricted refuses empty source", sources: []string{"github"}, source: "", want: false},
+		{name: "restricted is case-sensitive", sources: []string{"github"}, source: "GitHub", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := auth.Principal{Name: "token:bot", Sources: tt.sources}
+			if got := p.AllowsSource(tt.source); got != tt.want {
+				t.Errorf("AllowsSource(%q) = %v, want %v", tt.source, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPrincipalAllowsRepos(t *testing.T) {
+	tests := []struct {
+		name    string
+		allowed []string
+		repos   []string
+		wantBad string
+		wantOK  bool
+	}{
+		{name: "unrestricted allows empty repos", repos: nil, wantOK: true},
+		{name: "unrestricted allows any repo", repos: []string{"o/a", "x/b"}, wantOK: true},
+		{name: "restricted refuses empty slice", allowed: []string{"o/a"}, repos: nil, wantBad: "", wantOK: false},
+		{name: "restricted refuses empty string repo", allowed: []string{"o/a"}, repos: []string{""}, wantBad: "", wantOK: false},
+		{name: "restricted allows exact match", allowed: []string{"o/a", "o/b"}, repos: []string{"o/a"}, wantOK: true},
+		{name: "restricted allows multiple matching repos", allowed: []string{"o/a", "o/b"}, repos: []string{"o/b", "o/a"}, wantOK: true},
+		{name: "restricted matches case-insensitively", allowed: []string{"autobutler-org/quark"}, repos: []string{"Autobutler-Org/Quark"}, wantOK: true},
+		{name: "restricted returns first disallowed repo", allowed: []string{"o/a"}, repos: []string{"o/a", "o/b", "o/c"}, wantBad: "o/b", wantOK: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := auth.Principal{Name: "token:bot", Repos: tt.allowed}
+			bad, ok := p.AllowsRepos(tt.repos)
+			if bad != tt.wantBad || ok != tt.wantOK {
+				t.Errorf("AllowsRepos(%v) = (%q, %v), want (%q, %v)", tt.repos, bad, ok, tt.wantBad, tt.wantOK)
+			}
+		})
+	}
+}

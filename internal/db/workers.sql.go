@@ -144,6 +144,26 @@ func (q *Queries) ExtendLeases(ctx context.Context, arg ExtendLeasesParams) ([]s
 	return items, nil
 }
 
+const getLocalWorkerByName = `-- name: GetLocalWorkerByName :one
+SELECT id, name, kind, capabilities, version, registered_at, last_seen_at, state FROM workers WHERE name = $1 AND kind = 'local'
+`
+
+func (q *Queries) GetLocalWorkerByName(ctx context.Context, name string) (Worker, error) {
+	row := q.db.QueryRow(ctx, getLocalWorkerByName, name)
+	var i Worker
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Kind,
+		&i.Capabilities,
+		&i.Version,
+		&i.RegisteredAt,
+		&i.LastSeenAt,
+		&i.State,
+	)
+	return i, err
+}
+
 const getWorker = `-- name: GetWorker :one
 SELECT id, name, kind, capabilities, version, registered_at, last_seen_at, state FROM workers WHERE id = $1
 `

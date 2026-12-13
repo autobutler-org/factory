@@ -17,6 +17,8 @@ func (h handlers) createToken(w http.ResponseWriter, r *http.Request) {
 		Name      string     `json:"name"`
 		Role      string     `json:"role"`
 		Scopes    []string   `json:"scopes"`
+		Sources   []string   `json:"sources"`
+		Repos     []string   `json:"repos"`
 		ExpiresAt *time.Time `json:"expires_at"`
 	}
 	if err := decode(r, &req); err != nil {
@@ -29,12 +31,14 @@ func (h handlers) createToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	by := caller(r).Name
-	tok, secret, err := h.cfg.Work.CreateToken(r.Context(), work.TokenInput{Name: req.Name, Scopes: scopes, ExpiresAt: req.ExpiresAt, CreatedBy: by})
+	tok, secret, err := h.cfg.Work.CreateToken(r.Context(), work.TokenInput{
+		Name: req.Name, Scopes: scopes, Sources: req.Sources, Repos: req.Repos, ExpiresAt: req.ExpiresAt, CreatedBy: by,
+	})
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	h.cfg.Logger.InfoContext(r.Context(), "API token created", "name", tok.Name, "scopes", tok.Scopes, "expires_at", tok.ExpiresAt, "by", by)
+	h.cfg.Logger.InfoContext(r.Context(), "API token created", "name", tok.Name, "scopes", tok.Scopes, "sources", tok.Sources, "repos", tok.Repos, "expires_at", tok.ExpiresAt, "by", by)
 	writeJSON(w, http.StatusCreated, struct {
 		work.APIToken
 		Token string `json:"token"`

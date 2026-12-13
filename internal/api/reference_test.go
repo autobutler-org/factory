@@ -169,3 +169,22 @@ func TestWebhookAndEnqueueShareOneItem(t *testing.T) {
 		}
 	})
 }
+
+func TestEnqueueByReferenceEnforcesTokenLimits(t *testing.T) {
+	c := newGitHubServer(t)
+	wrongSource := c.createToken(`{"name":"jira-only","role":"operator","sources":["jira"]}`)
+	wrongRepo := c.createToken(`{"name":"factory-only","role":"operator","repos":["autobutler-org/factory"]}`)
+	matching := c.createToken(`{"name":"quark-gh","role":"operator","sources":["github"],"repos":["autobutler-org/quark"]}`)
+
+	var e apiError
+	if resp := c.as(wrongSource.Token, http.MethodPost, "/api/v1/work", `{"ref":"`+issueURL+`"}`, &e); resp.StatusCode != http.StatusForbidden || e.Error.Code != "forbidden" {
+		t.Errorf("wrong source ref: %d %+v, want 403 forbidden", resp.StatusCode, e.Error)
+	}
+	e = apiError{}
+	if resp := c.as(wrongRepo.Token, http.MethodPost, "/api/v1/work", `{"ref":"`+issueURL+`"}`, &e); resp.StatusCode != http.StatusForbidden || e.Error.Code != "forbidden" {
+		t.Errorf("wrong repo ref: %d %+v, want 403 forbidden", resp.StatusCode, e.Error)
+	}
+	if resp := c.as(matching.Token, http.MethodPost, "/api/v1/work", `{"ref":"`+issueURL+`"}`, nil); resp.StatusCode != http.StatusCreated {
+		t.Errorf("matching token ref: %d, want 201", resp.StatusCode)
+	}
+}
