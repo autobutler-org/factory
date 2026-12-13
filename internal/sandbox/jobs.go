@@ -3,6 +3,7 @@ package sandbox
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -35,6 +36,8 @@ const (
 	workerGID        = int64(1000)
 	// annotationKey holds the sandbox key of the chain a Job serves.
 	annotationKey = "factory.autobutler.org/sandbox-key"
+	// LabelPreview marks Jobs and Pods that serve a live preview (#29).
+	LabelPreview = "factory.autobutler.org/preview"
 
 	// WorkspaceDir is where the shared emptyDir workspace is mounted in both
 	// the worker and session containers.
@@ -169,6 +172,64 @@ func workerLabels() map[string]string {
 	return map[string]string{labelName: nameValue, labelManagedBy: managedByValue}
 }
 
+// IsPreviewKey reports whether sandbox key belongs to a preview step.
+func IsPreviewKey(key string) bool {
+	return strings.HasSuffix(key, "/preview")
+}
+
+// PreviewJobName returns a DNS-safe Job name for a preview sandbox key
+// (`fw-<item8>-<repoSlug>-preview-<rand4>`), capped to at most 50 characters so
+// the Kubernetes pod name (`<job>-<5chars>`) always stays well within the
+// 63-character DNS label limit.
+func PreviewJobName(key string) string {
+	itemID, rest, _ := strings.Cut(key, "/")
+	repo := strings.TrimSuffix(rest, "/preview")
+
+	var itemBuf strings.Builder
+	for _, r := range strings.ToLower(itemID) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			itemBuf.WriteRune(r)
+			if itemBuf.Len() == 8 {
+				break
+			}
+		}
+	}
+	item8 := cmp.Or(itemBuf.String(), "0")
+
+	repoSlug := dnsSlug(repo, 25)
+	suffix := strings.ToLower(rand.Text())[:4]
+	if repoSlug == "" {
+		return fmt.Sprintf("fw-%s-preview-%s", item8, suffix)
+	}
+	return fmt.Sprintf("fw-%s-%s-preview-%s", item8, repoSlug, suffix)
+}
+
+func dnsSlug(s string, maxLen int) string {
+	var b strings.Builder
+	prevDash := true
+	for _, r := range strings.ToLower(s) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			prevDash = false
+		} else if !prevDash {
+			b.WriteByte('-')
+			prevDash = true
+		}
+		if b.Len() >= maxLen {
+			break
+		}
+	}
+	return strings.TrimRight(b.String(), "-")
+}
+
+func jobLabels(key string) map[string]string {
+	m := workerLabels()
+	if IsPreviewKey(key) {
+		m[LabelPreview] = "true"
+	}
+	return m
+}
+
 func secretEnv(name, secret, key string) []corev1.EnvVar {
 	if secret == "" {
 		return nil
@@ -259,7 +320,7 @@ func (j *Jobs) job(name, key, image string) *batchv1.Job {
 
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: name, Namespace: j.cfg.Namespace, Labels: workerLabels(),
+			Name: name, Namespace: j.cfg.Namespace, Labels: jobLabels(key),
 			Annotations: map[string]string{annotationKey: key},
 		},
 		Spec: batchv1.JobSpec{
@@ -269,7 +330,7 @@ func (j *Jobs) job(name, key, image string) *batchv1.Job {
 			BackoffLimit:            new(int32(0)),
 			TTLSecondsAfterFinished: new(finishedJobTTL),
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: workerLabels(), Annotations: map[string]string{annotationKey: key}},
+				ObjectMeta: metav1.ObjectMeta{Labels: jobLabels(key), Annotations: map[string]string{annotationKey: key}},
 				Spec: corev1.PodSpec{
 					RestartPolicy: corev1.RestartPolicyNever,
 					// Time for the worker to release its step on SIGTERM.

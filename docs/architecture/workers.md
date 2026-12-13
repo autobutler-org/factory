@@ -197,26 +197,39 @@ a time (a Postgres advisory lock, scoped to the factory's schema), it:
    output open for the poll to record when the queue lands it; otherwise it merges and records the output
    `merged`. A code host error is a retryable failure. Without a GitHub App this step is skipped, with a warning
    at startup, and `merge` steps stay `ready`.
-3. **Plans ready items** while there is room under `--launcher-max-sandboxes` (`work.Service.StartReady`), whose
+3. **Expires live previews** whose TTL has elapsed (`work.Service.ExpirePreviews`), marking each `stopped` with reason
+   `ttl_expired` and canceling its `preview` step.
+4. **Plans ready items** while there is room under `--launcher-max-sandboxes` (`work.Service.StartReady`), whose
    requirements are all in `--launcher-capabilities`. A sandbox's worker claims only its own chain and never plans
    an item, so the server does it. With a GitHub App it first reads each repository's `.factory/config.toml` at its
    default branch through the code host and plans with it ([config.md](../config.md#factoryconfigtoml)): a missing or
    invalid config, or a disallowed image, blocks the item; a code host outage leaves it `ready` until the retry
    delay passes. The `planned` event (with the config's commit and image per repository) and the move to
    `in_progress` are recorded with the actor `system/launcher`.
-4. **Starts one sandbox per chain** (`sandbox.Reconcile`): every sandbox key with a ready, available, non-wait step
-   and no running step (`work.Service.RunnableSandboxes`) that has no live (pending or running) sandbox gets a new
-   Job named `worker-<12 random characters>`, up to the cap, highest-priority item first. A chain waiting on an event
-   or a retry delay gets none. The Job runs the image the chain's repository named (`image` in its config, carried
-   on the chain's `workspace` step params, `work.Service.SandboxImage`), or `--launcher-image` when it named none.
-   The image is checked against `--launcher-allowed-images` again here, before it runs: one no longer allowed
-   blocks the item with the reason and starts nothing. It never falls back to the default image.
-5. **Stops a live sandbox only when its chain has nothing left**: no step of its sandbox key is pending, ready or
-   running (`work.Service.EndIdleSandbox`). The check and the Job's deletion happen under the item's row lock, which
+5. **Destroys obsolete preview Jobs immediately** (`work.Service.EndObsoletePreviewSandbox`): any live preview sandbox
+   (`<item>/<repo>/preview`) whose preview step is no longer unfinished or whose `work_previews` row ended (stopped,
+   expired, failed, or restarted for a new commit) is deleted right away so it frees its preview slot without waiting
+   for an idle timeout.
+6. **Starts sandboxes with separate caps for normal and preview chains**:
+   - Normal chains (`sandbox.Reconcile`) get Jobs named `worker-<12 random characters>`, capped by
+     `--launcher-max-sandboxes`, highest-priority item first.
+   - Preview chains (`<item>/<repo>/preview`) get DNS-safe Jobs named `fw-<item8>-<repoSlug>-preview-<rand4>` (at most
+     50 characters, labeled `factory.autobutler.org/preview=true` on both Job and PodTemplate), capped independently by
+     `--launcher-max-previews` and `--launcher-max-previews-per-repo` so previews never starve build or review workers.
+   - Every Job runs the image the chain's repository named (`image` in its config, carried on the `workspace` or
+     `preview` step params, `work.Service.SandboxImage`), or `--launcher-image` when it named none. The image is checked
+     against `--launcher-allowed-images` again here, before it runs: one no longer allowed blocks the item with the
+     reason and starts nothing. It never falls back to the default image.
+7. **Stops idle normal sandboxes only when their chain has nothing left**: no step of its sandbox key is pending, ready
+   or running (`work.Service.EndIdleSandbox`). The check and the Job's deletion happen under the item's row lock, which
    every claim takes, so a sandbox whose worker holds a step is never stopped. Normally the worker has exited
    already; this cleans up after one that hangs. A sandbox still pending after `--launcher-pending-timeout`
    (default 10 minutes: an image that will not pull, a pod that cannot be scheduled) is destroyed with a logged
    warning, since its worker never started and holds no step; its chain gets a new sandbox in the same pass.
+8. **Syncs in-place pull request comments for previews** (when a GitHub App is configured): upserts one comment per
+   `(work_item_id, repo)` marked with `<!-- factory: preview <repo> -->`, showing the preview URL (when ready), state,
+   commit SHA, expiration time, or stopped reason, and persists `pr_comment_id` on `work_previews`. Unchanged comment
+   bodies are skipped to avoid redundant GitHub API calls.
 
 Ended Jobs are left for Kubernetes to delete an hour after they finish (`ttlSecondsAfterFinished`), so their logs
 stay readable; they do not count against the cap.
@@ -235,6 +248,7 @@ every open pull request output of the items in `in_progress`, `in_review`, `bloc
 | A counted check is still running, or a required one has not reported | nothing |
 | No check at all on the head commit | nothing for two minutes from when the step became ready or the head was committed, whichever is later; then a pass, so a repository without CI does not wait forever |
 | The pull request is approved (GitHub's review decision; with no review rule, an approval and no change request) | completes the ready `await_approval` |
+| An open pull request's head commit moved past an active preview's `commit_sha` | stops the active preview with reason `new_commit` and resets the `preview` step to `ready` (`work.Service.RestartPreviewForCommit`) so a fresh preview starts for the new commit |
 | The pull request is merged, by the factory, its merge queue or a person | records the output `merged` (`work.Service.ObservePull`) with the head SHA it saw; once every output of the item has landed, the item completes and its remaining steps are canceled, whatever wait step it was on |
 | The pull request is closed without merging | records the output `closed` and moves the item to `blocked` with the reason `pull request <url> was closed without merging` |
 | The pull request of a `blocked` or `failed` item is merged | records the output `merged`; once every output of the item is merged (none open or closed), the item completes with the reason `pull request <url> was merged` |

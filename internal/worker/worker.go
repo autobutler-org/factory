@@ -9,7 +9,7 @@
 // ErrNetworkNotReady; a step that fails that way is retryable.
 //
 // Each sandbox step kind (workspace, implement, gate, secret_scan, open_pr,
-// review, fix) and merge is ported from schmeide's runner, re-pointed at the
+// preview, review, fix) and merge is ported from schmeide's runner, re-pointed at the
 // step protocol. Every kind is safe to run twice and rebuilds what it needs
 // from the claim (the results of earlier steps and the item's outputs) and
 // the pushed branch, so a step can land in a fresh sandbox with an empty
@@ -58,6 +58,7 @@ import (
 
 	"github.com/autobutler-org/factory/internal/codehost"
 	"github.com/autobutler-org/factory/internal/harness"
+	"github.com/autobutler-org/factory/internal/plan"
 	"github.com/autobutler-org/factory/internal/sessionexec"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -131,6 +132,10 @@ type Config struct {
 	// while the sandbox's network comes up; zero is the default. Tests
 	// shorten it.
 	netWait netWait
+	// previewReadyTimeout and previewPollInterval override the default preview
+	// startup timeout (5m) and readiness poll interval (250ms) in tests.
+	previewReadyTimeout time.Duration
+	previewPollInterval time.Duration
 }
 
 // current is the step being worked on, shared with the heartbeat.
@@ -285,6 +290,9 @@ func Run(ctx context.Context, cfg Config) error {
 			span.SetStatus(codes.Error, "lost the claim")
 			span.End()
 			sl.Warn("lost the step's claim; not reporting on it")
+			if claim.Step.Kind == plan.Preview {
+				return nil
+			}
 			continue
 		case ctx.Err() != nil:
 			span.SetStatus(codes.Error, "released on shutdown")
@@ -292,10 +300,13 @@ func Run(ctx context.Context, cfg Config) error {
 			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 			err := cfg.Client.Release(rctx, claim.Step.ID, id, "worker shutting down")
 			rcancel()
-			if err != nil {
-				sl.Error("could not release the step on shutdown; it returns when its lease expires", "err", err)
-			} else {
+			switch {
+			case err == nil:
 				sl.Info("released the step on shutdown")
+			case errors.Is(err, ErrLost):
+				sl.Info("step claim already ended before shutdown release")
+			default:
+				sl.Error("could not release the step on shutdown; it returns when its lease expires", "err", err)
 			}
 			return nil
 		}
@@ -422,6 +433,8 @@ func (e *executor) run(ctx context.Context, claim Claim) outcome {
 		return s.secretScan(ctx)
 	case "open_pr":
 		return s.openPR(ctx)
+	case plan.Preview:
+		return s.preview(ctx)
 	case "review":
 		return s.review(ctx)
 	case "fix":

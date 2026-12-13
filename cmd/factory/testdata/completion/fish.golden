@@ -141,6 +141,8 @@ complete -c factory -n "__factory_at 'serve'" -l launcher-allowed-images
 complete -c factory -n "__factory_at 'serve'" -l launcher-capabilities
 complete -c factory -n "__factory_at 'serve'" -l launcher-image
 complete -c factory -n "__factory_at 'serve'" -l launcher-limits
+complete -c factory -n "__factory_at 'serve'" -l launcher-max-previews
+complete -c factory -n "__factory_at 'serve'" -l launcher-max-previews-per-repo
 complete -c factory -n "__factory_at 'serve'" -l launcher-max-sandboxes
 complete -c factory -n "__factory_at 'serve'" -l launcher-model-key-secret
 complete -c factory -n "__factory_at 'serve'" -l launcher-namespace

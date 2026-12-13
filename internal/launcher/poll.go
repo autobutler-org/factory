@@ -58,7 +58,8 @@ func (l *Launcher) pullStatus(ctx context.Context, row db.PollPullsRow) (codehos
 }
 
 // observe acts on one pull request: a merge or a close is recorded on the
-// item whatever step its chain is on; an open one may complete its wait step.
+// item whatever step its chain is on; an open one restarts any preview whose
+// commit SHA moved and may complete its wait step.
 func (l *Launcher) observe(ctx context.Context, row db.PollPullsRow, st codehost.PullStatus) (bool, error) {
 	status := ""
 	switch st.State {
@@ -67,7 +68,12 @@ func (l *Launcher) observe(ctx context.Context, row db.PollPullsRow, st codehost
 	case codehost.PullClosed:
 		status = work.OutputClosed
 	default:
-		return l.completeWait(ctx, row, st)
+		restarted, err := l.Work.RestartPreviewForCommit(ctx, row.WorkItemID, row.Repo, st.Head, poller)
+		if err != nil {
+			return false, err
+		}
+		waited, err := l.completeWait(ctx, row, st)
+		return restarted || waited, err
 	}
 	return l.Work.ObservePull(ctx, row.WorkItemID, work.OutputInput{
 		Repo: row.Repo, Kind: work.KindPullRequest, Branch: row.Branch, URL: row.Url, SHA: st.Head, Status: status,

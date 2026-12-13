@@ -48,6 +48,8 @@ func TestServeRefusesBeforeListening(t *testing.T) {
 		{name: "launcher without an image", args: []string{"--launcher", "--launcher-server-url", "http://f:8080"}, wantCode: 2, wantStderr: "--launcher-image"},
 		{name: "launcher without a server URL", args: []string{"--launcher", "--launcher-image", "w:1"}, wantCode: 2, wantStderr: "--launcher-server-url"},
 		{name: "launcher with no room", args: []string{"--launcher", "--launcher-image", "w:1", "--launcher-server-url", "http://f:8080", "--launcher-max-sandboxes", "0"}, wantCode: 2, wantStderr: "--launcher-max-sandboxes"},
+		{name: "launcher negative max previews", args: []string{"--launcher", "--launcher-image", "w:1", "--launcher-server-url", "http://f:8080", "--launcher-max-previews", "-1"}, wantCode: 2, wantStderr: "--launcher-max-previews"},
+		{name: "launcher negative max previews per repo", args: []string{"--launcher", "--launcher-image", "w:1", "--launcher-server-url", "http://f:8080", "--launcher-max-previews-per-repo", "-1"}, wantCode: 2, wantStderr: "--launcher-max-previews-per-repo"},
 		{name: "launcher polling faster than it passes", args: []string{"--launcher", "--launcher-image", "w:1", "--launcher-server-url", "http://f:8080", "--launcher-poll-interval", "1s"}, wantCode: 2, wantStderr: "--launcher-poll-interval"},
 		{name: "bad toleration", args: []string{"--launcher-tolerations", "a=b"}, wantCode: 2, wantStderr: "--launcher-tolerations"},
 		{name: "bad resources", args: []string{"--launcher-limits", "gpu=1"}, wantCode: 2, wantStderr: "--launcher-limits"},

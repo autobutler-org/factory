@@ -223,3 +223,22 @@ func (c *Client) UploadOutput(ctx context.Context, stepID, workerID string, outp
 	}
 	return nil
 }
+
+// PreviewReport is what a worker sends to POST /api/v1/steps/{id}/preview while
+// starting or serving a preview step.
+type PreviewReport struct {
+	WorkerID  string `json:"worker_id"`
+	Port      int    `json:"port"`
+	Branch    string `json:"branch,omitempty"`
+	CommitSHA string `json:"commit_sha,omitempty"`
+	State     string `json:"state"`
+	TTL       string `json:"ttl,omitempty"`
+}
+
+// ReportPreview reports that a running preview step is starting or ready.
+func (c *Client) ReportPreview(ctx context.Context, stepID string, req PreviewReport) error {
+	if _, err := c.call(ctx, http.MethodPost, "/api/v1/steps/"+stepID+"/preview", req, nil); err != nil {
+		return fmt.Errorf("report preview %s: %w", req.State, err)
+	}
+	return nil
+}

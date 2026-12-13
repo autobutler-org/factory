@@ -81,6 +81,12 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
   --launcher-limits STRING
       cpu, memory and ephemeral-storage limits of the worker container
       (default cpu=4,memory=8Gi,ephemeral-storage=20Gi)
+  --launcher-max-previews INT
+      most preview sandboxes alive at once; 0 disables preview sandboxes
+      (default 4)
+  --launcher-max-previews-per-repo INT
+      most preview sandboxes alive at once for one repository; 0 applies no
+      per-repository cap (default 2)
   --launcher-max-sandboxes INT
       most worker sandboxes alive at once (default 4)
   --launcher-model-key-secret NAME

@@ -137,15 +137,71 @@ func (q *Queries) ListActivePreviews(ctx context.Context) ([]WorkPreview, error)
 	return items, nil
 }
 
-const listExpiredPreviews = `-- name: ListExpiredPreviews :many
+const listActivePreviewsForItemRepo = `-- name: ListActivePreviewsForItemRepo :many
 SELECT id, work_item_id, step_id, repo, branch, commit_sha, pod_name, pod_ip, port, url, state, stop_reason, pr_comment_id, created_at, ready_at, expires_at, stopped_at, first_opened_by, first_opened_at FROM work_previews
-WHERE state IN ('starting', 'ready') AND expires_at <= now()
-ORDER BY expires_at
-LIMIT $1
+WHERE work_item_id = $1 AND lower(repo) = lower($2) AND state IN ('starting', 'ready')
+ORDER BY created_at DESC, id
 `
 
-func (q *Queries) ListExpiredPreviews(ctx context.Context, maxRows int32) ([]WorkPreview, error) {
-	rows, err := q.db.Query(ctx, listExpiredPreviews, maxRows)
+type ListActivePreviewsForItemRepoParams struct {
+	WorkItemID string `json:"work_item_id"`
+	Repo       string `json:"repo"`
+}
+
+func (q *Queries) ListActivePreviewsForItemRepo(ctx context.Context, arg ListActivePreviewsForItemRepoParams) ([]WorkPreview, error) {
+	rows, err := q.db.Query(ctx, listActivePreviewsForItemRepo, arg.WorkItemID, arg.Repo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkPreview{}
+	for rows.Next() {
+		var i WorkPreview
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkItemID,
+			&i.StepID,
+			&i.Repo,
+			&i.Branch,
+			&i.CommitSha,
+			&i.PodName,
+			&i.PodIp,
+			&i.Port,
+			&i.Url,
+			&i.State,
+			&i.StopReason,
+			&i.PrCommentID,
+			&i.CreatedAt,
+			&i.ReadyAt,
+			&i.ExpiresAt,
+			&i.StoppedAt,
+			&i.FirstOpenedBy,
+			&i.FirstOpenedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listExpiredPreviews = `-- name: ListExpiredPreviews :many
+SELECT id, work_item_id, step_id, repo, branch, commit_sha, pod_name, pod_ip, port, url, state, stop_reason, pr_comment_id, created_at, ready_at, expires_at, stopped_at, first_opened_by, first_opened_at FROM work_previews
+WHERE state IN ('starting', 'ready') AND expires_at <= $1
+ORDER BY expires_at
+LIMIT $2
+`
+
+type ListExpiredPreviewsParams struct {
+	Now     time.Time `json:"now"`
+	MaxRows int32     `json:"max_rows"`
+}
+
+func (q *Queries) ListExpiredPreviews(ctx context.Context, arg ListExpiredPreviewsParams) ([]WorkPreview, error) {
+	rows, err := q.db.Query(ctx, listExpiredPreviews, arg.Now, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +282,116 @@ func (q *Queries) ListPreviewsByWorkItem(ctx context.Context, workItemID string)
 		return nil, err
 	}
 	return items, nil
+}
+
+const listPreviewsForCommentSync = `-- name: ListPreviewsForCommentSync :many
+WITH latest_previews AS (
+    SELECT DISTINCT ON (work_item_id, lower(repo))
+        id, work_item_id, repo, branch, commit_sha, port, url, state, stop_reason,
+        pr_comment_id, expires_at, stopped_at
+    FROM work_previews
+    ORDER BY work_item_id, lower(repo), created_at DESC, id DESC
+),
+latest_pulls AS (
+    SELECT DISTINCT ON (work_item_id, lower(repo))
+        work_item_id, repo, url, status
+    FROM work_outputs
+    WHERE kind = 'pull_request'
+    ORDER BY work_item_id, lower(repo), id DESC
+),
+prior_comments AS (
+    SELECT work_item_id, lower(repo) AS repo_lower, max(pr_comment_id)::bigint AS max_comment_id
+    FROM work_previews
+    WHERE pr_comment_id > 0
+    GROUP BY work_item_id, lower(repo)
+)
+SELECT p.id, p.work_item_id, p.repo, p.branch, p.commit_sha, p.port, p.url,
+       p.state, p.stop_reason, p.expires_at,
+       p.pr_comment_id AS own_comment_id,
+       coalesce(nullif(p.pr_comment_id, 0), pc.max_comment_id, 0)::bigint AS effective_comment_id,
+       o.url AS pr_url, o.status AS pr_status
+FROM latest_previews p
+JOIN latest_pulls o ON o.work_item_id = p.work_item_id AND lower(o.repo) = lower(p.repo)
+LEFT JOIN prior_comments pc ON pc.work_item_id = p.work_item_id AND pc.repo_lower = lower(p.repo)
+WHERE o.status = 'open'
+   OR (coalesce(nullif(p.pr_comment_id, 0), pc.max_comment_id, 0) > 0
+       AND p.stopped_at IS NOT NULL
+       AND p.stopped_at >= now() - interval '1 hour')
+ORDER BY p.work_item_id, p.repo
+`
+
+type ListPreviewsForCommentSyncRow struct {
+	ID                 string    `json:"id"`
+	WorkItemID         string    `json:"work_item_id"`
+	Repo               string    `json:"repo"`
+	Branch             string    `json:"branch"`
+	CommitSha          string    `json:"commit_sha"`
+	Port               int32     `json:"port"`
+	Url                string    `json:"url"`
+	State              string    `json:"state"`
+	StopReason         string    `json:"stop_reason"`
+	ExpiresAt          time.Time `json:"expires_at"`
+	OwnCommentID       int64     `json:"own_comment_id"`
+	EffectiveCommentID int64     `json:"effective_comment_id"`
+	PrUrl              string    `json:"pr_url"`
+	PrStatus           string    `json:"pr_status"`
+}
+
+func (q *Queries) ListPreviewsForCommentSync(ctx context.Context) ([]ListPreviewsForCommentSyncRow, error) {
+	rows, err := q.db.Query(ctx, listPreviewsForCommentSync)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPreviewsForCommentSyncRow{}
+	for rows.Next() {
+		var i ListPreviewsForCommentSyncRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkItemID,
+			&i.Repo,
+			&i.Branch,
+			&i.CommitSha,
+			&i.Port,
+			&i.Url,
+			&i.State,
+			&i.StopReason,
+			&i.ExpiresAt,
+			&i.OwnCommentID,
+			&i.EffectiveCommentID,
+			&i.PrUrl,
+			&i.PrStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const previewSandboxEnded = `-- name: PreviewSandboxEnded :one
+SELECT (
+    coalesce(bool_or(state IN ('stopped', 'failed')), false)
+    AND NOT coalesce(bool_or(state IN ('starting', 'ready')), false)
+)::boolean
+FROM work_previews
+WHERE work_item_id = $1
+  AND (pod_name = $2::text OR left(pod_name, length($2::text) + 1) = $2::text || '-')
+`
+
+type PreviewSandboxEndedParams struct {
+	WorkItemID  string `json:"work_item_id"`
+	SandboxName string `json:"sandbox_name"`
+}
+
+func (q *Queries) PreviewSandboxEnded(ctx context.Context, arg PreviewSandboxEndedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, previewSandboxEnded, arg.WorkItemID, arg.SandboxName)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const recordPreviewFirstOpen = `-- name: RecordPreviewFirstOpen :execrows

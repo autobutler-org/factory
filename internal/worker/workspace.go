@@ -600,6 +600,34 @@ func (t *tree) head(ctx context.Context) (string, error) {
 	return t.gitRepo(ctx, "rev-parse", "HEAD")
 }
 
+// refreshRemote updates the local branch and working tree to match the remote
+// branch if the remote has moved, so a preview running in a reused working
+// directory always serves the latest pushed commit.
+func (t *tree) refreshRemote(ctx context.Context) error {
+	remote, err := t.remoteHead(ctx)
+	if err != nil || remote == "" {
+		return err
+	}
+	local, err := t.head(ctx)
+	if err != nil || local == remote {
+		return err
+	}
+	remoteRef := "refs/remotes/origin/" + t.branch
+	if _, err := t.remote(ctx, "fetch", "-q", t.url, "+refs/heads/"+t.branch+":"+remoteRef); err != nil {
+		return err
+	}
+	if _, err := t.gitRepo(ctx, "update-ref", "refs/heads/"+t.branch, remoteRef); err != nil {
+		return err
+	}
+	if _, err := t.gitWork(ctx, "read-tree", "--reset", "-u", "HEAD"); err != nil {
+		return err
+	}
+	if err := makeGroupWritable(t.dir, true); err != nil {
+		return fmt.Errorf("chmod worktree for session group: %w", err)
+	}
+	return t.syncSessionGit(ctx)
+}
+
 // push publishes the branch's HEAD. The commits it adds are scanned first,
 // in the secured clone; a finding refuses the push. A remote branch that is
 // not an ancestor of HEAD was not written by this checkout and is left in

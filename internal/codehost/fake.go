@@ -3,7 +3,6 @@ package codehost
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -44,10 +43,11 @@ type Fake struct {
 	// StatusErr, when set, is the error every PullStatus returns.
 	StatusErr error
 
-	mu       sync.Mutex
-	comments map[int][]string
-	merged   []int
-	enqueued []string
+	mu            sync.Mutex
+	comments      map[int][]IssueComment
+	nextCommentID int64
+	merged        []int
+	enqueued      []string
 }
 
 var _ Host = (*Fake)(nil)
@@ -86,14 +86,41 @@ func (f *Fake) OpenPull(_ context.Context, title, body, head, base string) (Pull
 	return p, nil
 }
 
-func (f *Fake) Comment(_ context.Context, number int, body string) error {
+func (f *Fake) Comment(ctx context.Context, number int, body string) error {
+	_, err := f.CreateComment(ctx, number, body)
+	return err
+}
+
+func (f *Fake) ListComments(_ context.Context, number int) ([]IssueComment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.comments[number]), nil
+}
+
+func (f *Fake) CreateComment(_ context.Context, number int, body string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.comments == nil {
-		f.comments = map[int][]string{}
+		f.comments = map[int][]IssueComment{}
 	}
-	f.comments[number] = append(f.comments[number], body)
-	return nil
+	f.nextCommentID++
+	id := f.nextCommentID
+	f.comments[number] = append(f.comments[number], IssueComment{ID: id, Body: body})
+	return id, nil
+}
+
+func (f *Fake) UpdateComment(_ context.Context, commentID int64, body string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for num, list := range f.comments {
+		for i := range list {
+			if list[i].ID == commentID {
+				f.comments[num][i].Body = body
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("comment %d: %w", commentID, ErrCommentNotFound)
 }
 
 func (f *Fake) CheckRuns(context.Context, string) ([]CheckRun, error) {
@@ -158,9 +185,16 @@ func (f *Fake) UpdatePull(_ context.Context, number int, title, body string) err
 func (f *Fake) Comments() map[int][]string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := maps.Clone(f.comments)
-	for k, v := range out {
-		out[k] = slices.Clone(v)
+	if f.comments == nil {
+		return nil
+	}
+	out := make(map[int][]string, len(f.comments))
+	for k, v := range f.comments {
+		bodies := make([]string, len(v))
+		for i, c := range v {
+			bodies[i] = c.Body
+		}
+		out[k] = bodies
 	}
 	return out
 }

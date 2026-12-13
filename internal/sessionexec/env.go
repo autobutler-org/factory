@@ -68,6 +68,28 @@ func GateEnv(environ []string, scratch string) []string {
 	return append(env, "HOME="+scratch, "TMPDIR="+scratch)
 }
 
+// PreviewEnv is the environment of a live preview server: the scrubbed gate
+// environment with only allowlisted preview variables (PORT and HOST) from
+// extra layered on top. Credentials and model keys never reach the preview.
+func PreviewEnv(base []string, scratch string, extra []string) []string {
+	env := GateEnv(base, scratch)
+	if allowed := filterPreviewExtra(extra); len(allowed) > 0 {
+		env = WithEnv(env, allowed...)
+	}
+	return env
+}
+
+func filterPreviewExtra(extra []string) []string {
+	var allowed []string
+	for _, entry := range extra {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok && (key == "PORT" || key == "HOST") {
+			allowed = append(allowed, entry)
+		}
+	}
+	return allowed
+}
+
 // RemoveTree removes path and everything under it, even when a gate or session
 // left directories in it read-only, as Go does its module cache (#126). It
 // makes each directory in the tree writable by its owner; it does not follow
