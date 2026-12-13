@@ -3,6 +3,7 @@ package launcher_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func (e env) wirePreviewHosts(hosts map[string]*codehost.Fake) {
 
 // advanceChainToOpenPR drives the repository's main chain through open_pr so
 // the side-branch preview step becomes ready and the item has an open PR.
-func (e env) advanceChainToOpenPR(t *testing.T, itemID, repo string) {
+func (e env) advanceChainToOpenPR(t *testing.T, itemID, repo string, prNumber int) {
 	t.Helper()
 	ctx := context.Background()
 	w, err := e.svc.RegisterWorker(ctx, work.WorkerInput{
@@ -71,7 +72,7 @@ func (e env) advanceChainToOpenPR(t *testing.T, itemID, repo string) {
 				Repo:   repo,
 				Kind:   work.KindPullRequest,
 				Branch: branch,
-				URL:    "https://github.test/" + repo + "/pull/1",
+				URL:    fmt.Sprintf("https://github.test/%s/pull/%d", repo, prNumber),
 				Status: work.OutputOpen,
 			}}
 		}
@@ -139,6 +140,10 @@ func TestPreviewConcurrencyLimitsIndependentOfMaxSandboxes(t *testing.T) {
 		"o/a": previewHost("o/a", "sha-a"),
 		"o/b": previewHost("o/b", "sha-b"),
 	}
+	pull2 := codehost.Pull{Number: 2, State: "open", HTMLURL: "https://github.test/o/a/pull/2"}
+	pull2.Head.Ref = branch
+	pull2.Head.Sha = "sha-a"
+	hosts["o/a"].Pulls = append(hosts["o/a"].Pulls, pull2)
 	e.wirePreviewHosts(hosts)
 
 	item1 := e.create(t, "o/a")
@@ -150,9 +155,9 @@ func TestPreviewConcurrencyLimitsIndependentOfMaxSandboxes(t *testing.T) {
 	if _, err := e.l.Work.StartReady(ctx, []string{"claude"}, 3); err != nil {
 		t.Fatal(err)
 	}
-	e.advanceChainToOpenPR(t, item1.ID, "o/a")
-	e.advanceChainToOpenPR(t, item2.ID, "o/a")
-	e.advanceChainToOpenPR(t, item3.ID, "o/b")
+	e.advanceChainToOpenPR(t, item1.ID, "o/a", 1)
+	e.advanceChainToOpenPR(t, item2.ID, "o/a", 2)
+	e.advanceChainToOpenPR(t, item3.ID, "o/b", 1)
 
 	r := e.pass(t)
 	// Normal workers get 1 sandbox (MaxSandboxes=1), previews get 2 (1 for o/a due to MaxPreviewsPerRepo=1, 1 for o/b).
@@ -199,7 +204,7 @@ func TestPreviewTTLExpirationStopsAndDestroysJob(t *testing.T) {
 
 	item := e.create(t, "o/web")
 	e.pass(t)
-	e.advanceChainToOpenPR(t, item.ID, "o/web")
+	e.advanceChainToOpenPR(t, item.ID, "o/web", 1)
 	e.pass(t)
 
 	prevKey := item.ID + "/o/web/preview"
@@ -252,7 +257,7 @@ func TestPreviewCommitChangeRestartsAndUpdatesCommentInPlace(t *testing.T) {
 
 	item := e.create(t, "o/web")
 	e.pass(t)
-	e.advanceChainToOpenPR(t, item.ID, "o/web")
+	e.advanceChainToOpenPR(t, item.ID, "o/web", 1)
 	e.pass(t)
 
 	prevKey := item.ID + "/o/web/preview"
@@ -306,7 +311,7 @@ func TestPreviewStopAndPRMergeCloseDestroyJobAndUpdateComment(t *testing.T) {
 
 			item := e.create(t, "o/web")
 			e.pass(t)
-			e.advanceChainToOpenPR(t, item.ID, "o/web")
+			e.advanceChainToOpenPR(t, item.ID, "o/web", 1)
 			e.pass(t)
 
 			prevKey := item.ID + "/o/web/preview"
