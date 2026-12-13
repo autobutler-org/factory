@@ -297,3 +297,161 @@ func TestReplay(t *testing.T) {
 		t.Errorf("source with no adapter: %d %+v, want 503 adapter_not_configured", status, a)
 	}
 }
+
+func TestListDeliveriesValidation(t *testing.T) {
+	handler := api.New(api.Config{
+		Work:   work.New(nil),
+		Ready:  func(context.Context) error { return nil },
+		Token:  token,
+		Logger: slog.New(slog.DiscardHandler),
+	})
+	t.Run("unauthorized", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/adapters/deliveries", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401; body = %s", rec.Code, rec.Body.String())
+		}
+	})
+	cases := []struct {
+		name     string
+		query    string
+		wantCode string
+	}{
+		{"zero limit", "limit=0", "invalid_request"},
+		{"negative limit", "limit=-5", "invalid_request"},
+		{"non-numeric limit", "limit=abc", "invalid_request"},
+		{"unknown result", "result=bogus", "invalid_request"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/adapters/deliveries?"+tc.query, nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422; body = %s", rec.Code, rec.Body.String())
+			}
+			var body struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Error.Code != tc.wantCode {
+				t.Errorf("code = %q, want %q", body.Error.Code, tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestListDeliveries(t *testing.T) {
+	ctx := context.Background()
+	h := newHooks(t, 0)
+	svc := work.New(h.pool)
+
+	type deliveriesResp struct {
+		Adapters   []string               `json:"adapters"`
+		Deliveries []work.DeliverySummary `json:"deliveries"`
+	}
+	fetch := func(query string, authorized bool) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, h.srv.URL+"/api/v1/adapters/deliveries"+query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if authorized {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, raw
+	}
+
+	// Unauthenticated is rejected.
+	if status, _ := fetch("", false); status != http.StatusUnauthorized {
+		t.Fatalf("without token: status = %d, want 401", status)
+	}
+
+	// Empty state returns sorted adapters (configured + api) and [] (never null).
+	status, raw := fetch("", true)
+	if status != http.StatusOK {
+		t.Fatalf("empty list: status = %d, body = %s", status, raw)
+	}
+	if !strings.Contains(string(raw), `"deliveries":[]`) {
+		t.Errorf("empty deliveries JSON = %s, want [] not null", raw)
+	}
+	var empty deliveriesResp
+	if err := json.Unmarshal(raw, &empty); err != nil {
+		t.Fatal(err)
+	}
+	if len(empty.Adapters) != 2 || empty.Adapters[0] != "api" || empty.Adapters[1] != "test" {
+		t.Errorf("adapters = %v, want [api test]", empty.Adapters)
+	}
+
+	// Seed deliveries across sources and results, including one still processing.
+	if status, _ := h.post("/webhooks/test", testSecret, upsertOne); status != http.StatusOK {
+		t.Fatalf("seed webhook: status %d", status)
+	}
+	if status, _ := h.post("/webhooks/test", testSecret, `{"delivery": "bad"}`); status != http.StatusBadRequest {
+		t.Fatalf("seed rejected webhook: status %d", status)
+	}
+	if _, err := svc.ReceiveDelivery(ctx, work.Delivery{Source: "api", ID: "work-1", Payload: []byte("{}"), Actor: "user/alice"}); err != nil {
+		t.Fatal(err)
+	}
+
+	status, raw = fetch("", true)
+	if status != http.StatusOK {
+		t.Fatalf("list: status = %d, body = %s", status, raw)
+	}
+	if strings.Contains(string(raw), `"headers"`) || strings.Contains(string(raw), `"payload"`) {
+		t.Errorf("list response leaked headers or payload: %s", raw)
+	}
+	var got deliveriesResp
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Deliveries) != 3 {
+		t.Fatalf("got %d deliveries, want 3: %+v", len(got.Deliveries), got.Deliveries)
+	}
+	if got.Deliveries[0].DeliveryID != "work-1" || got.Deliveries[0].Result != work.InboundProcessing || got.Deliveries[0].Actor != "user/alice" {
+		t.Errorf("first = %+v, want work-1 processing", got.Deliveries[0])
+	}
+	if got.Deliveries[1].DeliveryID != "bad" || got.Deliveries[1].Result != work.InboundRejected {
+		t.Errorf("second = %+v, want bad rejected", got.Deliveries[1])
+	}
+	if got.Deliveries[2].DeliveryID != "d1" || got.Deliveries[2].Result != work.InboundApplied {
+		t.Errorf("third = %+v, want d1 applied", got.Deliveries[2])
+	}
+
+	// Filtering by source, result, and limit.
+	status, raw = fetch("?source=test&result=rejected", true)
+	if status != http.StatusOK {
+		t.Fatalf("filtered: status = %d, body = %s", status, raw)
+	}
+	var filtered deliveriesResp
+	if err := json.Unmarshal(raw, &filtered); err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered.Deliveries) != 1 || filtered.Deliveries[0].DeliveryID != "bad" {
+		t.Errorf("filtered = %+v, want [bad]", filtered.Deliveries)
+	}
+
+	status, raw = fetch("?limit=1", true)
+	if status != http.StatusOK {
+		t.Fatalf("limited: status = %d, body = %s", status, raw)
+	}
+	var limited deliveriesResp
+	if err := json.Unmarshal(raw, &limited); err != nil {
+		t.Fatal(err)
+	}
+	if len(limited.Deliveries) != 1 || limited.Deliveries[0].DeliveryID != "work-1" {
+		t.Errorf("limited = %+v, want [work-1]", limited.Deliveries)
+	}
+}

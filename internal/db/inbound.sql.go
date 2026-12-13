@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"time"
 )
 
 const finishInbound = `-- name: FinishInbound :one
@@ -90,6 +91,64 @@ func (q *Queries) GetPullRequestItem(ctx context.Context, arg GetPullRequestItem
 		&i.FixesOutputID,
 	)
 	return i, err
+}
+
+const listInbound = `-- name: ListInbound :many
+SELECT source, delivery_id, received_at, processed_at, result, error, actor
+FROM inbound_events
+WHERE ($1::text = '' OR source = $1::text)
+  AND (
+    $2::text = ''
+    OR ($2::text = 'processing' AND result IS NULL)
+    OR result = $2::text
+  )
+ORDER BY received_at DESC, id DESC
+LIMIT $3::int
+`
+
+type ListInboundParams struct {
+	Source  string `json:"source"`
+	Result  string `json:"result"`
+	MaxRows int32  `json:"max_rows"`
+}
+
+type ListInboundRow struct {
+	Source      string     `json:"source"`
+	DeliveryID  string     `json:"delivery_id"`
+	ReceivedAt  time.Time  `json:"received_at"`
+	ProcessedAt *time.Time `json:"processed_at"`
+	Result      *string    `json:"result"`
+	Error       string     `json:"error"`
+	Actor       string     `json:"actor"`
+}
+
+// Metadata of stored deliveries, newest first, without headers or payload bytes.
+func (q *Queries) ListInbound(ctx context.Context, arg ListInboundParams) ([]ListInboundRow, error) {
+	rows, err := q.db.Query(ctx, listInbound, arg.Source, arg.Result, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInboundRow{}
+	for rows.Next() {
+		var i ListInboundRow
+		if err := rows.Scan(
+			&i.Source,
+			&i.DeliveryID,
+			&i.ReceivedAt,
+			&i.ProcessedAt,
+			&i.Result,
+			&i.Error,
+			&i.Actor,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const receiveInbound = `-- name: ReceiveInbound :one

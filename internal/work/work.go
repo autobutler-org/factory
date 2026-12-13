@@ -44,7 +44,7 @@
 // catches a delivery sent again (ReceiveDelivery), records how it ended
 // (FinishDelivery), and finds an item by its tracker ID (GetBySource) or by a
 // pull request it recorded (PullItem). TakeDelivery takes a stored delivery
-// back to apply it again. For the delivery metrics (#23) it records
+// back to apply it again, and Deliveries lists stored delivery metadata. For the delivery metrics (#23) it records
 // production deployments (RecordDeployment), attributing merged outputs to
 // them and resolving the change failures they recover, and change failures
 // (RecordChangeFailure, and a fix item that names an output); Metrics reads a

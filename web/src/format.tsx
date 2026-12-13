@@ -18,25 +18,46 @@ export function ago(at: string, now = Date.now()): string {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
+function oneDecimal(n: number): string {
+  return String(Number(n.toFixed(1)));
+}
+
+// duration writes a length of time in seconds for delivery metrics (e.g. 45s, 12m, 3.5h, 2.1d).
+export function duration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "0s";
+  if (seconds < 1) return "<1s";
+  if (seconds < 59.5) return `${Math.round(seconds)}s`;
+  const minutes = seconds / 60;
+  if (minutes < 59.5) return `${Math.round(minutes)}m`;
+  const hours = seconds / 3600;
+  if (Number(hours.toFixed(1)) < 24) return `${oneDecimal(hours)}h`;
+  return `${oneDecimal(seconds / 86400)}d`;
+}
+
 // label writes a state or event type as words. Headings capitalize it in CSS (.column h2).
 export const label = (state: string) =>
   state === "wont_fix" ? "won't fix" : state.replaceAll("_", " ");
 
-// The color role of every state the API returns: work items, steps, outputs and workers. One
-// state, one role, everywhere; style.css colors each role from a token. Unknown states are neutral.
+// The color role of every state the API returns: work items, steps, outputs, workers and
+// deliveries. One state, one role, everywhere; style.css colors each role from a token. Unknown
+// states are neutral.
 const ROLES: Record<string, "danger" | "warning" | "success" | "progress"> = {
   failed: "danger",
   gone: "danger",
+  rejected: "danger",
+  error: "danger",
   blocked: "warning",
   draining: "warning",
   completed: "success",
   succeeded: "success",
   merged: "success",
   active: "success",
+  applied: "success",
   in_progress: "progress",
   in_review: "progress",
   running: "progress",
   open: "progress",
+  processing: "progress",
 };
 
 export const stateRole = (state: string) => ROLES[state] ?? "neutral";

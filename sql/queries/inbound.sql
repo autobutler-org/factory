@@ -27,3 +27,16 @@ UPDATE inbound_events
 SET processed_at = NULL, result = NULL, error = ''
 WHERE source = @source AND delivery_id = @delivery_id
 RETURNING *;
+
+-- name: ListInbound :many
+-- Metadata of stored deliveries, newest first, without headers or payload bytes.
+SELECT source, delivery_id, received_at, processed_at, result, error, actor
+FROM inbound_events
+WHERE (@source::text = '' OR source = @source::text)
+  AND (
+    @result::text = ''
+    OR (@result::text = 'processing' AND result IS NULL)
+    OR result = @result::text
+  )
+ORDER BY received_at DESC, id DESC
+LIMIT @max_rows::int;

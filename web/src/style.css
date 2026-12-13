@@ -2,7 +2,7 @@
  * Color tokens. Components use only these semantic names (role, not hue), so a theme repoints
  * them in one place. Every text pair is measured against both backgrounds it renders on
  * (WCAG 2, light / dark): text-primary 16.7 / 15.0, text-secondary 6.4 / 6.6, accent-text 6.1 /
- * 7.9, danger-text and danger-border 6.3 / 9.8, warning-text 5.7 / 10.1, success-text 6.3 / 9.4, progress-text
+ * 7.9, danger-text and danger-border 6.3 / 9.8, warning-text and warning-border 5.7 / 10.1, success-text 6.3 / 9.4, progress-text
  * 6.2 / 8.0, all at least 4.5:1; border-control 3.3 / 3.7 and focus-ring 6.1 / 7.9, at least
  * 3:1 (1.4.11). border-subtle only separates surfaces that already differ, so it has no minimum.
  * State color follows stateRole in format.tsx and is never the only cue: every state is also
@@ -23,6 +23,7 @@
   --color-danger-text: #b3261e;
   --color-danger-border: #b3261e;
   --color-warning-text: #8a5a00;
+  --color-warning-border: #8a5a00;
   --color-success-text: #146c2e;
   --color-progress-text: #6f42c1;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
@@ -44,6 +45,7 @@
     --color-danger-text: #f2b8b5;
     --color-danger-border: #f2b8b5;
     --color-warning-text: #f0c36d;
+    --color-warning-border: #f0c36d;
     --color-success-text: #8fd19e;
     --color-progress-text: #c4a7f0;
   }
@@ -113,6 +115,7 @@ h3 {
 }
 button,
 input,
+select,
 textarea {
   font: inherit;
   color: inherit;
@@ -147,6 +150,7 @@ nav .who {
   max-width: 30rem;
 }
 input,
+select,
 textarea {
   padding: 0.3rem 0.5rem;
   border: 1px solid var(--color-border-control);
@@ -203,7 +207,7 @@ textarea {
 .action p {
   margin: 0;
 }
-.action button[aria-disabled="true"] {
+button[aria-disabled="true"] {
   cursor: progress;
 }
 .status {
@@ -260,7 +264,8 @@ textarea {
 }
 .count,
 .number,
-.status {
+.status,
+time {
   font-variant-numeric: tabular-nums;
 }
 .count,
@@ -373,4 +378,74 @@ pre.log time {
 }
 .tag-warning {
   color: var(--color-warning-text);
+}
+/* Delivery metrics and adapter deliveries. */
+.notice {
+  border: 1px solid var(--color-border-subtle);
+  border-inline-start: 3px solid var(--color-warning-border);
+  border-radius: 4px;
+  padding: 0.5rem 0.75rem;
+  margin: 0.75rem 0;
+  background: var(--color-bg-surface);
+}
+.notice ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+}
+.notice p {
+  margin: 0;
+}
+.metric-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin: 0.25rem 0;
+}
+.metric-unavailable {
+  color: var(--color-text-secondary);
+  font-size: 1rem;
+  font-weight: 400;
+}
+.segments {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  gap: 0.75rem;
+}
+.segment-name::first-letter {
+  text-transform: uppercase;
+}
+.item-links {
+  max-height: 18rem;
+  overflow-y: auto;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 6px;
+  padding-block: 0.5rem;
+  padding-inline: 1.75rem 0.75rem;
+  margin: 0.5rem 0;
+  background: var(--color-bg-surface);
+}
+.item-links li {
+  margin: 0.2rem 0;
+}
+.deliveries {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+  max-height: 40rem;
+  overflow-y: auto;
+}
+.delivery-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  align-items: baseline;
+}
+.delivery-head .replay-btn {
+  margin-inline-start: auto;
+}
+.replay-feedback p {
+  margin: 0.25rem 0;
 }

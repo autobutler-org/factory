@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { NewWorkItem } from "./Actions";
+import { Adapters } from "./Adapters";
 import { ApiError, getter, poster, signOut, whoAmI, type Me } from "./api";
 import { Board } from "./Board";
+import { Delivery } from "./Delivery";
 import { SandboxPage } from "./Logs";
 import { Link, usePath, useTitle } from "./nav";
 import { ApiContext } from "./poll";
@@ -110,6 +112,8 @@ export function App() {
           <span className="brand">factory</span>
           <Link to="/">Board</Link>
           <Link to="/workers">Workers</Link>
+          <Link to="/adapters">Adapters</Link>
+          <Link to="/delivery">Delivery</Link>
           <Link to="/new">New work item</Link>
           {signedIn ? (
             <span className="actions">
@@ -187,6 +191,8 @@ function Page() {
   const work = /^\/work\/([^/]+)\/?$/.exec(path);
   if (work) return <WorkItemPage key={work[1]} id={decodeURIComponent(work[1])} />;
   if (path === "/workers" || path === "/workers/") return <Workers />;
+  if (path === "/adapters" || path === "/adapters/") return <Adapters />;
+  if (path === "/delivery" || path === "/delivery/") return <Delivery />;
   if (path === "/new" || path === "/new/") return <NewWorkItem />;
   if (path === "/") return <Board />;
   return <NotFound path={path} />;

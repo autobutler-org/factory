@@ -5,17 +5,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/autobutler-org/factory/internal/db"
 	"github.com/jackc/pgx/v5"
 )
 
-// How a webhook delivery ended, as inbound_events records it.
+// How a webhook delivery ended, as inbound_events records it. InboundProcessing
+// is reported when result is NULL in the database (in flight, or the server
+// stopped while applying it).
 const (
-	InboundApplied  = "applied"
-	InboundIgnored  = "ignored"
-	InboundRejected = "rejected"
-	InboundError    = "error"
+	InboundApplied    = "applied"
+	InboundIgnored    = "ignored"
+	InboundRejected   = "rejected"
+	InboundError      = "error"
+	InboundProcessing = "processing"
+
+	defaultDeliveriesLimit = 50
 )
 
 // Delivery is one webhook delivery an input adapter received, or one call
@@ -87,4 +93,67 @@ func (s *Service) TakeDelivery(ctx context.Context, source, id string) (Delivery
 		return Delivery{}, fmt.Errorf("decode the headers of delivery %s: %w", id, err)
 	}
 	return d, nil
+}
+
+// DeliveryFilter narrows Deliveries. Empty fields do not filter. Limit defaults
+// to 50 and is capped at 200.
+type DeliveryFilter struct {
+	Source string
+	Result string
+	Limit  int
+}
+
+// DeliverySummary is the metadata of one stored inbound delivery, without its
+// headers or payload bytes. Result is InboundProcessing while the delivery has
+// no recorded result yet.
+type DeliverySummary struct {
+	Source      string     `json:"source"`
+	DeliveryID  string     `json:"delivery_id"`
+	ReceivedAt  time.Time  `json:"received_at"`
+	ProcessedAt *time.Time `json:"processed_at"`
+	Result      string     `json:"result"`
+	Error       string     `json:"error"`
+	Actor       string     `json:"actor"`
+}
+
+// Deliveries returns stored inbound deliveries matching f, newest first,
+// without their headers or payload bytes.
+func (s *Service) Deliveries(ctx context.Context, f DeliveryFilter) ([]DeliverySummary, error) {
+	switch f.Result {
+	case "", InboundApplied, InboundIgnored, InboundRejected, InboundError, InboundProcessing:
+	default:
+		return nil, fmt.Errorf("%w: result must be applied, ignored, rejected, error or processing, not %q", ErrInvalid, f.Result)
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = defaultDeliveriesLimit
+	}
+	if limit > maxListLimit {
+		limit = maxListLimit
+	}
+	rows, err := db.New(s.pool).ListInbound(ctx, db.ListInboundParams{
+		Source:  f.Source,
+		Result:  f.Result,
+		MaxRows: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list deliveries: %w", err)
+	}
+	out := make([]DeliverySummary, 0, len(rows))
+	for _, r := range rows {
+		result := InboundProcessing
+		if r.Result != nil && *r.Result != "" {
+			result = *r.Result
+		}
+		out = append(out, DeliverySummary{
+			Source:      r.Source,
+			DeliveryID:  r.DeliveryID,
+			ReceivedAt:  r.ReceivedAt,
+			ProcessedAt: r.ProcessedAt,
+			Result:      result,
+			Error:       r.Error,
+			Actor:       r.Actor,
+		})
+	}
+	return out, nil
 }

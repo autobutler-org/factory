@@ -101,7 +101,11 @@ test("links move between pages without reloading", async () => {
 
 test("a navigation titles the page and moves focus to its heading", async () => {
   sessionStorage.setItem("factory.apiToken", "s3cret");
-  mockAPI({ ...emptyBoard, "/workers": { workers: [] } });
+  mockAPI({
+    ...emptyBoard,
+    "/workers": { workers: [] },
+    "/adapters/deliveries": { adapters: ["api"], deliveries: [] },
+  });
   render(<App />);
   expect(await screen.findByRole("heading", { name: "Board" })).toBeInTheDocument();
   expect(document.title).toBe("Board · factory");
@@ -110,6 +114,18 @@ test("a navigation titles the page and moves focus to its heading", async () => 
   const heading = await screen.findByRole("heading", { level: 1, name: "Workers" });
   expect(heading).toHaveFocus();
   expect(document.title).toBe("Workers · factory");
+
+  await userEvent.click(screen.getByRole("link", { name: "Adapters" }));
+  expect(window.location.pathname).toBe("/adapters");
+  expect(await screen.findByRole("heading", { level: 1, name: "Adapters" })).toHaveFocus();
+  expect(document.title).toBe("Adapters · factory");
+  expect(screen.getByRole("link", { name: "Adapters" })).toHaveAttribute("aria-current", "page");
+
+  await userEvent.click(screen.getByRole("link", { name: "Delivery" }));
+  expect(window.location.pathname).toBe("/delivery");
+  expect(await screen.findByRole("heading", { level: 1, name: "Delivery" })).toHaveFocus();
+  expect(document.title).toBe("Delivery · factory");
+  expect(screen.getByRole("link", { name: "Delivery" })).toHaveAttribute("aria-current", "page");
 
   await userEvent.click(screen.getByRole("link", { name: "New work item" }));
   expect(window.location.pathname).toBe("/new");

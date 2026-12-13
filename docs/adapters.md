@@ -338,4 +338,5 @@ service like the others.
 - Writing back to the source (a comment when work fails or blocks, a label that mirrors the state): the outbound
   half of an adapter, a follow-up issue once inbound works end to end.
 - A public HTTPS address for the cluster, so GitHub can reach `/webhooks/github` (#56).
-- Listing stored deliveries from the CLI or the UI; today the server's log and the sender's record name them.
+- Listing stored deliveries from the CLI; the web UI's Adapters view (`/adapters`, backed by
+  `GET /api/v1/adapters/deliveries`) lists and replays them.
