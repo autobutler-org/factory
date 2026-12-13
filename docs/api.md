@@ -66,7 +66,8 @@ signs in again to pick them up. An expired or ended session gets `401 unauthoriz
 with sign-in on every `401` carries `"sign_in_url": "/auth/login"`.
 
 The sign-in routes allow 20 requests a minute from one address and answer `429 rate_limited` with `Retry-After`
-past that. A callback that fails answers `400 sign_in_failed` (a state that does not match the cookie, was already
+past that. When the TCP peer is in `--trusted-proxies`, the server reads `X-Forwarded-For` right-to-left, skipping
+trusted proxy addresses, to find the client's address; otherwise it uses the TCP peer directly. A callback that fails answers `400 sign_in_failed` (a state that does not match the cookie, was already
 used, or expired), `401 sign_in_failed` (the issuer refused, or its ID token failed verification; the reason is in
 the server log) or `403 no_role` (no group maps to a role). Each says to sign in again at `/auth/login`.
 
@@ -106,8 +107,18 @@ non-empty list refuses missing or unlisted values with `403 forbidden`.
 | Route | Answer |
 | --- | --- |
 | `GET /healthz` | `200 {"status":"ok"}` while the process is up. |
-| `GET /readyz` | `200 {"status":"ready"}` when the database answers and is fully migrated; `503` with code `not_ready` and the reason otherwise. |
-| `GET /metrics` | The server's metrics in the Prometheus text format, without the token and without an `X-Request-ID` or access log line. The catalog is in [observability.md](observability.md). |
+| `GET /readyz` | `200 {"status":"ready"}` when the database answers and is fully migrated; `503` with code `not_ready` otherwise (returns the error detail on single-listener or internal listeners, and a generic `"not ready"` on the public listener when `--internal-addr` is set). |
+| `GET /metrics` | The server's metrics in the Prometheus text format, without the token and without an `X-Request-ID` or access log line. Served on `--metrics-addr` alone when that flag is set. The catalog is in [observability.md](observability.md). |
+
+Every response carries `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. When `--public-url` uses
+`https`, requests arriving over TLS or with `X-Forwarded-Proto: https` from a `--trusted-proxies` peer also receive
+`Strict-Transport-Security: max-age=31536000; includeSubDomains`, and trusted `X-Forwarded-Proto: http` requests
+(except `/healthz` and `/readyz`) receive `308 Permanent Redirect` to the `--public-url` host over HTTPS.
+
+When `--internal-addr` is set, worker-only protocol routes (`POST /api/v1/workers`,
+`POST /api/v1/workers/{id}/heartbeat`, `POST /api/v1/workers/{id}/claim`, `POST /api/v1/steps/{id}/stage`,
+`POST /api/v1/steps/{id}/result`, `POST /api/v1/steps/{id}/release`, `PUT /api/v1/steps/{id}/output`, and
+`POST /api/v1/work/{id}/codehost-token`) are mounted only on `--internal-addr` and answer `404` on `--addr`.
 
 ## Work
 

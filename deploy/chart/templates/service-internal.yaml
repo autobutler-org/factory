@@ -1,0 +1,18 @@
+{{- if .Values.ingress.enabled }}
+# Internal ClusterIP Service for cluster workers; carries the worker protocol routes.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "factory.fullname" . }}-internal
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "factory.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: internal
+      port: {{ .Values.internalService.port }}
+      targetPort: internal
+      protocol: TCP
+{{- end }}

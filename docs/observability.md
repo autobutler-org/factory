@@ -9,9 +9,11 @@ Dashboards and alert rules are in [`deploy/observability`](../deploy/observabili
 ## Metrics
 
 The server serves its metrics in the Prometheus text format at `GET /metrics` on its HTTP port (8080, the chart's
-`http` port), with no credential. The chart's `PodMonitor` (`metrics.podMonitor.enabled`, on in our cluster's
-values) tells Azure's managed Prometheus to scrape it; we run no Prometheus or collector of our own. `/metrics` is
-not access-logged.
+`http` port), with no credential. When `--metrics-addr` is set (automatic in the chart whenever `ingress.enabled` or
+`metrics.separatePort` is true), `/metrics` moves to that dedicated port (`metrics`, default 9090) and is no longer
+served on the HTTP port. The chart's `PodMonitor` (`metrics.podMonitor.enabled`, on in our cluster's
+values) scrapes whichever port serves `/metrics` so Azure's managed Prometheus collects it; we run no Prometheus or
+collector of our own. `/metrics` is not access-logged.
 
 The instruments are OpenTelemetry instruments, exported through the OpenTelemetry Prometheus exporter
 (`internal/telemetry`). Their OpenTelemetry names are dotted (`factory.work.transitions`); the catalog lists them as

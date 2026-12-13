@@ -68,7 +68,13 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 
 {{- define "factory.serverUrl" -}}
-{{- .Values.launcher.serverUrl | default (printf "http://%s.%s.svc.cluster.local:%v" (include "factory.fullname" .) .Release.Namespace .Values.service.port) -}}
+{{- if .Values.launcher.serverUrl -}}
+{{- .Values.launcher.serverUrl -}}
+{{- else if .Values.ingress.enabled -}}
+{{- printf "http://%s-internal.%s.svc.cluster.local:%v" (include "factory.fullname" .) .Release.Namespace .Values.internalService.port -}}
+{{- else -}}
+{{- printf "http://%s.%s.svc.cluster.local:%v" (include "factory.fullname" .) .Release.Namespace .Values.service.port -}}
+{{- end -}}
 {{- end -}}
 
 {{/* Pod and container securityContext that meet the Pod Security restricted level. */}}

@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -66,6 +68,9 @@ in-cluster config.`,
 
 func serveSetup(fs *flag.FlagSet) runner {
 	addr := fs.String("addr", "", "listen `address` (default 127.0.0.1:8080 with authentication off, :8080 with it on)")
+	internalAddr := fs.String("internal-addr", "", "separate listen `address` for internal cluster traffic including worker protocol routes; when set, --addr excludes worker routes")
+	metricsAddr := fs.String("metrics-addr", "", "separate listen `address` for GET /metrics; when set, /metrics is not served on --addr")
+	trustedProxies := fs.String("trusted-proxies", "", "comma-separated `CIDRs` of reverse proxies whose X-Forwarded-For and X-Forwarded-Proto headers are trusted (empty trusts none)")
 	allowUnauthenticated := fs.Bool("allow-unauthenticated", false, "serve on a non-loopback --addr with authentication off (no FACTORY_API_TOKEN, no --oidc-issuer): anyone who reaches it is admin")
 	databaseURL := fs.String("database-url", "", "Postgres `URL`")
 	defaults := lease.DefaultPolicy()
@@ -89,7 +94,12 @@ func serveSetup(fs *flag.FlagSet) runner {
 			fmt.Fprintf(stderr, "factory serve: %v\nRun 'factory serve --help' for usage.\n", err)
 			return 2
 		}
-		signInConfig, signInOn, err := signIn.config()
+		signInConfig, publicURL, signInOn, err := signIn.config()
+		if err != nil {
+			fmt.Fprintf(stderr, "factory serve: %v\nRun 'factory serve --help' for usage.\n", err)
+			return 2
+		}
+		proxies, err := parseTrustedProxies(*trustedProxies)
 		if err != nil {
 			fmt.Fprintf(stderr, "factory serve: %v\nRun 'factory serve --help' for usage.\n", err)
 			return 2
@@ -102,6 +112,18 @@ func serveSetup(fs *flag.FlagSet) runner {
 		if err != nil {
 			fmt.Fprintf(stderr, "factory serve: --addr %q is not host:port (%v). Use, for example, --addr 127.0.0.1:8080.\n", listen, err)
 			return 2
+		}
+		if *internalAddr != "" {
+			if _, _, err := net.SplitHostPort(*internalAddr); err != nil {
+				fmt.Fprintf(stderr, "factory serve: --internal-addr %q is not host:port (%v). Use, for example, --internal-addr 0.0.0.0:8081.\n", *internalAddr, err)
+				return 2
+			}
+		}
+		if *metricsAddr != "" {
+			if _, _, err := net.SplitHostPort(*metricsAddr); err != nil {
+				fmt.Fprintf(stderr, "factory serve: --metrics-addr %q is not host:port (%v). Use, for example, --metrics-addr 0.0.0.0:9090.\n", *metricsAddr, err)
+				return 2
+			}
 		}
 		public := !isLoopback(host)
 		if !authOn && public && !*allowUnauthenticated {
@@ -195,6 +217,7 @@ func serveSetup(fs *flag.FlagSet) runner {
 			Work: svc, Ready: ready, Token: token, Logger: logger, MintToken: mintToken, CommitIdentity: commitIdentity,
 			UI: server.UI(server.Public()), Version: version, Doctor: serverChecks(ready, app, jobs, svc), SignIn: provider,
 			Adapters: inputs, RepoOwners: owners, Resolvers: referenceResolvers(app, owners, *githubAPI),
+			TrustedProxies: proxies, PublicURL: publicURL,
 		}
 		if jobs != nil {
 			// Assigned only when set: a nil *Jobs in the interface would not be nil.
@@ -213,18 +236,52 @@ func serveSetup(fs *flag.FlagSet) runner {
 			fmt.Fprintf(stderr, "factory serve: %v\n", err)
 			return 1
 		}
-		srv := &http.Server{
-			Handler:           tel.Handler(api.New(apiConfig)),
-			ReadHeaderTimeout: 10 * time.Second,
-			ReadTimeout:       30 * time.Second,
-			WriteTimeout:      60 * time.Second,
-			IdleTimeout:       2 * time.Minute,
-			ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+		publicConfig := apiConfig
+		if *internalAddr != "" {
+			publicConfig.ExcludeWorkerRoutes = true
+		}
+		var mainHandler http.Handler
+		if *metricsAddr != "" {
+			mainHandler = tel.Instrument(api.New(publicConfig))
+		} else {
+			mainHandler = tel.Handler(api.New(publicConfig))
+		}
+		type listenerServer struct {
+			name string
+			srv  *http.Server
+			ln   net.Listener
+		}
+		var servers []listenerServer
+		closeListeners := func() {
+			for _, s := range servers {
+				_ = s.ln.Close()
+			}
 		}
 		listener, err := net.Listen("tcp", listen)
 		if err != nil {
 			fmt.Fprintf(stderr, "factory serve: listen on %s: %v. Pick a free address with --addr.\n", listen, err)
 			return 1
+		}
+		servers = append(servers, listenerServer{name: "serving", srv: newHTTPServer(mainHandler, logger), ln: listener})
+		if *internalAddr != "" {
+			internalListener, err := net.Listen("tcp", *internalAddr)
+			if err != nil {
+				closeListeners()
+				fmt.Fprintf(stderr, "factory serve: listen on %s: %v. Pick a free address with --internal-addr.\n", *internalAddr, err)
+				return 1
+			}
+			servers = append(servers, listenerServer{name: "serving internal", srv: newHTTPServer(tel.Instrument(api.New(apiConfig)), logger), ln: internalListener})
+		}
+		if *metricsAddr != "" {
+			metricsListener, err := net.Listen("tcp", *metricsAddr)
+			if err != nil {
+				closeListeners()
+				fmt.Fprintf(stderr, "factory serve: listen on %s: %v. Pick a free address with --metrics-addr.\n", *metricsAddr, err)
+				return 1
+			}
+			metricsMux := http.NewServeMux()
+			metricsMux.Handle("GET /metrics", tel.MetricsHandler())
+			servers = append(servers, listenerServer{name: "serving metrics", srv: newHTTPServer(metricsMux, logger), ln: metricsListener})
 		}
 		switch {
 		case !authOn && public:
@@ -236,18 +293,22 @@ func serveSetup(fs *flag.FlagSet) runner {
 		if provider != nil {
 			logger.Info("sign-in on", "issuer", signInConfig.Issuer, "redirect_url", signInConfig.RedirectURL, "cli_client_id", signInConfig.CLIClientID)
 		}
-		logger.Info("serving", "addr", listener.Addr().String())
+		for _, s := range servers {
+			logger.Info(s.name, "addr", s.ln.Addr().String())
+		}
 
+		runCtx, stopRun := context.WithCancel(ctx)
+		defer stopRun()
 		reaperDone := make(chan struct{})
 		go func() {
 			defer close(reaperDone)
-			reap(ctx, svc, max(policy.Lease/5, time.Second), logger)
+			reap(runCtx, svc, max(policy.Lease/5, time.Second), logger)
 		}()
 		defer func() { <-reaperDone }()
 		metricsDone := make(chan struct{})
 		go func() {
 			defer close(metricsDone)
-			workMetrics.Follow(ctx, logger)
+			workMetrics.Follow(runCtx, logger)
 		}()
 		defer func() { <-metricsDone }()
 
@@ -258,28 +319,45 @@ func serveSetup(fs *flag.FlagSet) runner {
 			launcherDone := make(chan struct{})
 			go func() {
 				defer close(launcherDone)
-				l.Run(ctx, launcherInterval)
+				l.Run(runCtx, launcherInterval)
 			}()
 			defer func() { <-launcherDone }()
 			logger.Info("launcher on", "namespace", jobsConfig.Namespace, "image", jobsConfig.Image, "allowed_images", *launch.allowedImages, "max_sandboxes", *launch.maxSandboxes)
 		}
 
-		served := make(chan error, 1)
-		go func() { served <- srv.Serve(listener) }()
+		type serveResult struct {
+			name string
+			err  error
+		}
+		served := make(chan serveResult, len(servers))
+		for _, s := range servers {
+			go func(s listenerServer) {
+				err := s.srv.Serve(s.ln)
+				if err != nil && !errors.Is(err, http.ErrServerClosed) {
+					served <- serveResult{name: s.name, err: err}
+				}
+			}(s)
+		}
+		exitCode := 0
 		select {
-		case err := <-served:
-			logger.Error("server stopped", "err", err)
-			return 1
+		case res := <-served:
+			logger.Error("server stopped", "listener", res.name, "err", res.err)
+			exitCode = 1
 		case <-ctx.Done():
 		}
+		stopRun()
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			logger.Error("graceful shutdown failed", "err", err)
-			return 1
+		for _, s := range servers {
+			if err := s.srv.Shutdown(shutdownCtx); err != nil {
+				logger.Error("graceful shutdown failed", "listener", s.name, "err", err)
+				exitCode = 1
+			}
 		}
-		logger.Info("stopped")
-		return 0
+		if exitCode == 0 {
+			logger.Info("stopped")
+		}
+		return exitCode
 	}
 }
 
@@ -393,4 +471,31 @@ func isLoopback(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func newHTTPServer(handler http.Handler, logger *slog.Logger) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+	}
+}
+
+func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	items := splitList(raw)
+	if len(items) == 0 {
+		return nil, nil
+	}
+	prefixes := make([]netip.Prefix, 0, len(items))
+	for _, item := range items {
+		p, err := netip.ParsePrefix(item)
+		if err != nil {
+			return nil, fmt.Errorf("--trusted-proxies %q is not a CIDR (%w). Use comma-separated CIDRs such as 10.244.0.0/16", item, err)
+		}
+		prefixes = append(prefixes, p.Masked())
+	}
+	return prefixes, nil
 }

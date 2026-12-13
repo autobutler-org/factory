@@ -11,8 +11,11 @@ values for our cluster are in
 In the release namespace (`factory`):
 
 - A Deployment running `factory serve`, one replica, with a ServiceAccount of its own.
-- A Service on port 80 (default type `LoadBalancer`) in front of the server's port 8080. Plain HTTP. The same
-  address serves the web UI at `/`; it asks for `FACTORY_API_TOKEN` once per browser tab.
+- A Service on port 80 (default type `LoadBalancer`) in front of the server's port 8080. With `ingress.enabled=true`
+  (see [Public ingress and TLS](#public-ingress-and-tls)), the chart also creates an Ingress with TLS, an internal
+  ClusterIP Service `factory-internal` on port `internalService.port` (8081) for cluster workers, and a dedicated
+  `metrics` container port (`metrics.port`, 9090) so `/metrics` and worker-protocol routes are never reachable through
+  the Ingress. The same public address serves the web UI at `/`, gated behind sign-in or an API token.
 - An init container `migrate` in each server pod that runs `factory migrate up` before the server starts.
 - With `postgres.enabled=true`, an in-cluster Postgres: a StatefulSet, a headless Service `factory-postgres`, a
   NetworkPolicy, and, with `postgres.persistence.retainStorageClass.create=true`, a cluster-scoped StorageClass
@@ -29,7 +32,7 @@ In the worker namespace (`workers.namespace`, default `factory-workers`):
 - A Role and RoleBinding that let the server's ServiceAccount manage worker Jobs: `batch` `jobs` create, get, list,
   delete; `pods` get, list; `pods/log` get; `pods/exec` create, get.
 - A policy for worker pods (label `app.kubernetes.io/name: factory-worker`): no ingress; egress to cluster DNS, the
-  factory server pods on 8080, and HTTPS. With `networkPolicy.cilium=true` it is a `CiliumNetworkPolicy` that limits
+  factory server pods on 8080 (or `internalService.port` when `ingress.enabled=true`), and HTTPS. With `networkPolicy.cilium=true` it is a `CiliumNetworkPolicy` that limits
   HTTPS to the hosts in `workers.egress.fqdns` (GitHub and the model API by default; our cluster's values add the
   package registries a gate downloads from, such as `pub.dev`, `proxy.golang.org` and `registry.npmjs.org`. A gate
   that needs another host fails at its first download: add the host to that list and upgrade the release). Otherwise it is a plain NetworkPolicy that
@@ -180,6 +183,86 @@ browser only.
 
 This has been tested only against a fake issuer in the test suite, not yet against a real provider.
 
+## Public ingress and TLS
+
+To serve the web UI and API on a public HTTPS address such as `https://factory.cloud.autobutler.org`, keep
+`service.type: ClusterIP`, configure [Sign-in](#sign-in), and enable the chart's Ingress:
+
+```yaml
+service:
+  type: ClusterIP
+
+ingress:
+  enabled: true
+  className: webapprouting.kubernetes.azure.com   # or your cluster's ingress class
+  host: factory.cloud.autobutler.org
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    # Keep admin WebSocket exec sessions (up to 1 hour) from timing out at the proxy.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+  tls:
+    enabled: true
+    secretName: factory-tls   # defaults to <release>-tls
+
+proxy:
+  # Set to the ingress controller's pod or node CIDR so the server trusts its forwarded headers.
+  trustedCidrs:
+    - 10.244.0.0/16
+
+oidc:
+  issuer: https://login.example.com/
+  clientId: factory
+  roles: factory-admins=admin,factory-devs=operator,factory-viewers=viewer
+  publicUrl: https://factory.cloud.autobutler.org
+  clientSecretName: factory-oidc
+```
+
+When `ingress.enabled` is true, the chart isolates public and internal traffic automatically:
+
+- The public listener (`0.0.0.0:8080`, behind the Ingress) serves the web UI, `/auth/*`, `/webhooks/{source}`,
+  `/healthz`, `/readyz` (with generic `"not ready"` errors on failure), and human/CLI `/api/v1/*` routes. Worker-only
+  routes (`POST /api/v1/workers`, heartbeats, step claims/stage/result/release, gate output uploads, and code host
+  token minting) are not mounted there and answer `404`.
+- Cluster workers talk exclusively to the internal ClusterIP Service `factory-internal` (`FACTORY_INTERNAL_ADDR`,
+  default port `8081`), which mounts the full API including worker-protocol routes. Worker NetworkPolicies switch to
+  that port.
+- Prometheus scraping moves to a separate listener (`FACTORY_METRICS_ADDR`, default port `9090`), and the `PodMonitor`
+  scrapes port `metrics`. `/metrics` is no longer served on port `8080`.
+- With `proxy.trustedCidrs` (`FACTORY_TRUSTED_PROXIES`) set to the ingress controller's CIDR and an `https` public URL,
+  the server sends `Strict-Transport-Security`, redirects forwarded HTTP requests (`X-Forwarded-Proto: http`, except
+  `/healthz` and `/readyz`) to HTTPS with `308 Permanent Redirect`, and reads `X-Forwarded-For` right-to-left (skipping
+  trusted proxies) so sign-in rate limiting applies per client IP instead of sharing one bucket for every user.
+
+### TLS choices
+
+- **cert-manager:** install cert-manager with a `ClusterIssuer` (for example Let's Encrypt) and set
+  `ingress.annotations["cert-manager.io/cluster-issuer"]`. cert-manager populates and renews `ingress.tls.secretName`
+  automatically.
+- **AKS App Routing:** set `ingress.className: webapprouting.kubernetes.azure.com` and attach a Key Vault certificate
+  with `kubernetes.azure.com/tls-cert-keyvault-uri`, or create `factory-tls` (`kubernetes.io/tls`) yourself and set
+  `ingress.tls.secretName`.
+
+### Rotating certificates and OIDC secrets
+
+- **TLS certificate:** cert-manager renews certificates before expiry without restarting the server. For a manually
+  managed Secret, replace the `kubernetes.io/tls` Secret in `factory` (`kubectl -n factory create secret tls ...
+  --dry-run=client -o yaml | kubectl apply -f -`); the ingress controller reloads it.
+- **OIDC client secret:** create a new client secret at the identity provider, update `factory/factory-oidc` (key
+  `client-secret`), roll the server (`kubectl -n factory rollout restart deployment/factory`), verify sign-in works,
+  then delete the old secret at the provider. Existing user sessions survive the rotation.
+
+### Taking the UI off the internet
+
+To remove public access immediately without stopping workers or the API inside the cluster:
+
+```sh
+helm upgrade factory deploy/chart -n factory --reuse-values --set ingress.enabled=false
+```
+
+This deletes the `Ingress` resource. The server stays reachable via `kubectl -n factory port-forward service/factory 8080:80`
+while `service.type` is `ClusterIP`.
+
 ## Enqueue a first item
 
 With the server running, port-forward its Service and read the API token from its Secret:
@@ -307,8 +390,7 @@ the repository's config.
 With `networkPolicy.enabled` and `networkPolicy.server.enabled` both true, the chart puts the server pods in default
 deny and allows:
 
-- Ingress on 8080 from worker pods (`app.kubernetes.io/name: factory-worker` in `workers.namespace`), and from each
-  peer in `networkPolicy.server.ingressFrom`.
+- Ingress on 8080 (or `internalService.port` when `ingress.enabled=true`) from worker pods (`app.kubernetes.io/name: factory-worker` in `workers.namespace`), and on 8080 (plus `metrics.port` when metrics run on a separate port) from each peer in `networkPolicy.server.ingressFrom`.
 - Egress to cluster DNS (`k8s-app: kube-dns` in `kube-system`), to the in-cluster Postgres pods on 5432 when
   `postgres.enabled` is true, and to `networkPolicy.server.egress.ports` (443, 5432, 6443) on
   `networkPolicy.server.egress.cidrs` (`0.0.0.0/0`). That covers the Kubernetes API (443 on AKS, 6443 on most
@@ -583,16 +665,16 @@ kubectl -n factory exec factory-postgres-0 -- pg_dump -U factory -d factory --fo
 
 ## Known limitations
 
-- The load balancer serves plain HTTP with no TLS, so the API and its bearer token cross the network unencrypted.
-  This must be resolved before real use.
+- Without `ingress.enabled` (the default), the Service serves plain HTTP with no TLS. Enable `ingress` with TLS
+  and OIDC sign-in ([Public ingress and TLS](#public-ingress-and-tls)) before exposing the server to users.
 - People sign in with OIDC only once a provider is chosen and configured ([Sign-in](#sign-in)), and only over HTTPS;
   until then they and scripts use API tokens an admin creates, or the shared bootstrap token. `factory login` needs
   the same provider and a public client for the device flow. The shared bootstrap token is still in use; removing it
   is a breaking change to schedule once people sign in. Workers hold none of these.
 - Every credential with `work:read`, viewers included, can read every worker's log, which carries the agent transcript: command output and
   file contents the session printed. Logs are not kept after a worker Job is deleted.
-- `/metrics` needs no credential. It carries counts and durations only, no IDs or names, but with the default
-  `service.type: LoadBalancer` anyone who reaches the Service can read it.
+- `/metrics` needs no credential. It carries counts and durations only, no IDs or names; enable `ingress.enabled` or
+  `metrics.separatePort` to move it off the public HTTP port onto its own cluster-internal port (`9090`).
 - No traces are exported: the chart does not set `OTEL_EXPORTER_OTLP_ENDPOINT` until a destination is chosen
   ([observability.md](observability.md#traces)).
 - Dashboards and alert rules are loaded by hand, not by the chart or iac yet
