@@ -30,11 +30,15 @@ items match than --limit, the next page's cursor is printed on stderr.`,
 			source := fs.String("source", "", "only items from this `source`, such as github")
 			repo := fs.String("repo", "", "only items that change this `repository` (owner/name)")
 			claimedBy := fs.String("claimed-by", "", "only items claimed by this worker `ID`")
+			mine := fs.Bool("mine", false, "only items you have claimed locally")
 			limit := fs.Int("limit", 0, "at most this many items; the server's default is 50 and its most 200")
 			cursor := fs.String("cursor", "", "the `cursor` of the page to list, printed by the page before it")
 			return func(ctx context.Context, _ []string, s streams) int {
 				if *state != "" && !slices.Contains(work.States(), *state) {
 					return usageError(s, "work list", fmt.Sprintf("--state %q is not a state; use one of %s", *state, strings.Join(work.States(), ", ")))
+				}
+				if *mine && *claimedBy != "" {
+					return usageError(s, "work list", "use --mine or --claimed-by, not both")
 				}
 				c, code := cf.connect(ctx, s, "work list")
 				if c == nil {
@@ -45,6 +49,9 @@ items match than --limit, the next page's cursor is printed on stderr.`,
 					if v != "" {
 						q.Set(k, v)
 					}
+				}
+				if *mine {
+					q.Set("mine", "true")
 				}
 				if *limit != 0 {
 					q.Set("limit", strconv.Itoa(*limit))

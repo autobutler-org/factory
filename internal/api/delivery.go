@@ -84,6 +84,9 @@ func (h handlers) deploymentCall(ctx context.Context, body []byte, key string) (
 	if in.ExternalID, err = externalID(req.ExternalID, key); err != nil {
 		return 0, nil, outcome{err: err}
 	}
+	if err := h.checkTokenLimits(ctx, in.Source, []string{req.Repo}); err != nil {
+		return 0, nil, outcome{err: err}
+	}
 	if err := h.checkRepos([]string{req.Repo}); err != nil {
 		return 0, nil, outcome{err: err}
 	}
@@ -113,6 +116,9 @@ func (h handlers) failureCall(ctx context.Context, body []byte, key string) (int
 	}
 	var err error
 	if in.ExternalID, err = externalID(req.ExternalID, key); err != nil {
+		return 0, nil, outcome{err: err}
+	}
+	if err := h.checkTokenLimits(ctx, in.Source, []string{req.Repo}); err != nil {
 		return 0, nil, outcome{err: err}
 	}
 	if err := h.checkRepos([]string{req.Repo}); err != nil {

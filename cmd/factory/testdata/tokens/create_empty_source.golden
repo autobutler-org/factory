@@ -1,0 +1,6 @@
+$ factory tokens create deploy-bot --role operator --sources github,
+exit 2
+--- stdout
+--- stderr
+factory tokens create: --sources must not contain an empty entry
+Run 'factory tokens create --help' for usage.

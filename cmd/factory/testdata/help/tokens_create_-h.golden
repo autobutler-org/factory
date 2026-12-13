@@ -16,6 +16,9 @@ Flags:
       when unset
   --output FORMAT
       output format: table or json (default table)
+  --repos REPOSITORIES
+      limit enqueue and delivery writes to these repositories (owner/name),
+      comma-separated; unset allows any repository
   --role ROLE
       the token's role: viewer, operator, admin
   --scopes SCOPES
@@ -24,6 +27,9 @@ Flags:
   --server URL
       the factory server's URL, such as http://127.0.0.1:8080 (default
       $FACTORY_SERVER)
+  --sources SOURCES
+      limit enqueue and delivery writes to these sources, comma-separated;
+      unset allows any source
 
 Environment:
   FACTORY_SERVER       the server's URL when --server is not given

@@ -133,3 +133,171 @@ func TestEachRoleAgainstEachEndpointClass(t *testing.T) {
 		t.Errorf("an unknown /api/v1 route without a credential: %d, want 401", status)
 	}
 }
+
+func TestCheckTokenLimitsUnit(t *testing.T) {
+	h := handlers{cfg: Config{Logger: slog.New(slog.DiscardHandler)}}
+	withPrincipal := func(p auth.Principal) context.Context {
+		return context.WithValue(context.Background(), callerKey{}, authenticated{Principal: p, via: "token"})
+	}
+	tests := []struct {
+		name      string
+		principal auth.Principal
+		source    string
+		repos     []string
+		wantOK    bool
+		wantMsg   []string
+	}{
+		{
+			name:      "unrestricted allows anything",
+			principal: auth.Principal{Name: "token:open"},
+			source:    "",
+			repos:     nil,
+			wantOK:    true,
+		},
+		{
+			name:      "source allowed",
+			principal: auth.Principal{Name: "token:gh", Sources: []string{"github", "jira"}},
+			source:    "github",
+			repos:     []string{"o/a"},
+			wantOK:    true,
+		},
+		{
+			name:      "source refused",
+			principal: auth.Principal{Name: "token:gh", Sources: []string{"github"}},
+			source:    "cron",
+			repos:     []string{"o/a"},
+			wantMsg:   []string{"cron", "token:gh", "github"},
+		},
+		{
+			name:      "empty source refused when token restricts sources",
+			principal: auth.Principal{Name: "token:gh", Sources: []string{"github"}},
+			source:    "",
+			repos:     []string{"o/a"},
+			wantMsg:   []string{"requires a source", "token:gh", "github"},
+		},
+		{
+			name:      "repo allowed case-insensitively",
+			principal: auth.Principal{Name: "token:repo", Repos: []string{"autobutler-org/quark"}},
+			source:    "api",
+			repos:     []string{"Autobutler-Org/Quark"},
+			wantOK:    true,
+		},
+		{
+			name:      "repo refused",
+			principal: auth.Principal{Name: "token:repo", Repos: []string{"autobutler-org/quark"}},
+			source:    "api",
+			repos:     []string{"autobutler-org/quark", "autobutler-org/factory"},
+			wantMsg:   []string{"autobutler-org/factory", "token:repo", "autobutler-org/quark"},
+		},
+		{
+			name:      "empty repos refused when token restricts repos",
+			principal: auth.Principal{Name: "token:repo", Repos: []string{"autobutler-org/quark"}},
+			source:    "api",
+			repos:     nil,
+			wantMsg:   []string{"requires a repository", "token:repo", "autobutler-org/quark"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := h.checkTokenLimits(withPrincipal(tt.principal), tt.source, tt.repos)
+			if tt.wantOK {
+				if err != nil {
+					t.Fatalf("checkTokenLimits = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("checkTokenLimits = nil, want error")
+			}
+			status, code, msg, _ := classify(err)
+			if status != http.StatusForbidden || code != "forbidden" {
+				t.Fatalf("classify = %d %q, want 403 forbidden", status, code)
+			}
+			for _, want := range tt.wantMsg {
+				if !strings.Contains(msg, want) {
+					t.Errorf("message %q does not contain %q", msg, want)
+				}
+			}
+		})
+	}
+}
+
+func TestListWorkMineValidationUnit(t *testing.T) {
+	h := handlers{cfg: Config{Logger: slog.New(slog.DiscardHandler)}}
+	tests := []struct {
+		name  string
+		query string
+	}{
+		{name: "invalid mine value", query: "mine=yes"},
+		{name: "mine with claimed_by", query: "mine=true&claimed_by=00000000-0000-4000-8000-000000000001"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/work?"+tt.query, nil)
+			req = withCaller(req, auth.Principal{Name: "token:alice", Scopes: auth.Viewer.Scopes()}, "token", "")
+			rec := httptest.NewRecorder()
+			h.listWork(rec, req)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("GET /api/v1/work?%s = %d %s, want 422", tt.query, rec.Code, rec.Body.String())
+			}
+			var body struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Error.Code != "invalid_request" {
+				t.Errorf("error body = %s, want invalid_request", rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestTokenLimitEnforcementUnit(t *testing.T) {
+	h := handlers{cfg: Config{Logger: slog.New(slog.DiscardHandler)}}
+	ctx := context.WithValue(context.Background(), callerKey{}, authenticated{
+		Principal: auth.Principal{
+			Name:    "token:scoped",
+			Scopes:  auth.Operator.Scopes(),
+			Sources: []string{"argo", "github"},
+			Repos:   []string{"autobutler-org/quark"},
+		},
+		via: "token",
+	})
+
+	t.Run("enqueueItem refuses wrong source", func(t *testing.T) {
+		o := h.enqueueItem(ctx, []byte(`{"source":"jira","external_id":"FAC-1","title":"x","repos":["autobutler-org/quark"]}`), "")
+		if status, code, _, _ := classify(o.err); status != http.StatusForbidden || code != "forbidden" {
+			t.Errorf("enqueueItem = %v (%d %s), want 403 forbidden", o.err, status, code)
+		}
+	})
+	t.Run("enqueueItem refuses wrong repo", func(t *testing.T) {
+		o := h.enqueueItem(ctx, []byte(`{"source":"github","external_id":"o/f#1","title":"x","repos":["autobutler-org/factory"]}`), "")
+		if status, code, _, _ := classify(o.err); status != http.StatusForbidden || code != "forbidden" {
+			t.Errorf("enqueueItem = %v (%d %s), want 403 forbidden", o.err, status, code)
+		}
+	})
+	t.Run("deploymentCall refuses default api source", func(t *testing.T) {
+		_, _, o := h.deploymentCall(ctx, []byte(`{"repo":"autobutler-org/quark","environment":"production","status":"success","external_id":"d1"}`), "")
+		if status, code, _, _ := classify(o.err); status != http.StatusForbidden || code != "forbidden" {
+			t.Errorf("deploymentCall = %v (%d %s), want 403 forbidden", o.err, status, code)
+		}
+	})
+	t.Run("deploymentCall refuses wrong repo", func(t *testing.T) {
+		_, _, o := h.deploymentCall(ctx, []byte(`{"repo":"autobutler-org/factory","environment":"production","status":"success","source":"argo","external_id":"d2"}`), "")
+		if status, code, _, _ := classify(o.err); status != http.StatusForbidden || code != "forbidden" {
+			t.Errorf("deploymentCall = %v (%d %s), want 403 forbidden", o.err, status, code)
+		}
+	})
+	t.Run("failureCall refuses default api source", func(t *testing.T) {
+		_, _, o := h.failureCall(ctx, []byte(`{"repo":"autobutler-org/quark","external_id":"inc-1"}`), "")
+		if status, code, _, _ := classify(o.err); status != http.StatusForbidden || code != "forbidden" {
+			t.Errorf("failureCall = %v (%d %s), want 403 forbidden", o.err, status, code)
+		}
+	})
+	t.Run("failureCall refuses wrong repo", func(t *testing.T) {
+		_, _, o := h.failureCall(ctx, []byte(`{"repo":"autobutler-org/factory","source":"argo","external_id":"inc-2"}`), "")
+		if status, code, _, _ := classify(o.err); status != http.StatusForbidden || code != "forbidden" {
+			t.Errorf("failureCall = %v (%d %s), want 403 forbidden", o.err, status, code)
+		}
+	})
+}

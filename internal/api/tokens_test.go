@@ -20,6 +20,8 @@ type createdToken struct {
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
 	Scopes    []string   `json:"scopes"`
+	Sources   []string   `json:"sources"`
+	Repos     []string   `json:"repos"`
 	CreatedBy string     `json:"created_by"`
 	ExpiresAt *time.Time `json:"expires_at"`
 	RevokedAt *time.Time `json:"revoked_at"`
@@ -101,6 +103,8 @@ func TestCreateTokenRefusals(t *testing.T) {
 		{"bad name", `{"name":"A B","role":"viewer"}`},
 		{"name taken", `{"name":"taken","role":"viewer"}`},
 		{"expired already", `{"name":"a","role":"viewer","expires_at":"2020-01-01T00:00:00Z"}`},
+		{"empty source", `{"name":"a","role":"operator","sources":[""]}`},
+		{"bad repo", `{"name":"a","role":"operator","repos":["not-owner-slash-name"]}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -216,5 +220,86 @@ func TestAPITokenCannotActAsAWorker(t *testing.T) {
 		if resp := c.as(op, http.MethodPost, path, `{}`, &e); resp.StatusCode != http.StatusForbidden || e.Error.Code != "workload_identity_required" {
 			t.Errorf("POST %s with an operator token: %d %s, want 403 workload_identity_required", path, resp.StatusCode, e.Error.Code)
 		}
+	}
+}
+
+func TestTokenLimitsEnforcement(t *testing.T) {
+	c := newServer(t, nil)
+	tok := c.createToken(`{"name":"scoped","role":"operator","sources":["argo","github"],"repos":["autobutler-org/quark"]}`)
+	if len(tok.Sources) != 2 || tok.Sources[0] != "argo" || tok.Sources[1] != "github" || len(tok.Repos) != 1 || tok.Repos[0] != "autobutler-org/quark" {
+		t.Fatalf("created token limits = sources %v repos %v", tok.Sources, tok.Repos)
+	}
+
+	// Enqueue by value: allowed source and repo (case-insensitive) succeeds.
+	if resp := c.as(tok.Token, http.MethodPost, "/api/v1/work",
+		`{"source":"github","external_id":"o/q#1","title":"ok","repos":["Autobutler-Org/Quark"]}`, nil); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("allowed enqueue: %d, want 201", resp.StatusCode)
+	}
+
+	// Enqueue by value: disallowed source, missing source, disallowed repo, missing repo -> 403 forbidden.
+	for name, body := range map[string]string{
+		"wrong source": `{"source":"jira","external_id":"FAC-1","title":"x","repos":["autobutler-org/quark"]}`,
+		"no source":    `{"title":"x","repos":["autobutler-org/quark"]}`,
+		"wrong repo":   `{"source":"github","external_id":"o/f#1","title":"x","repos":["autobutler-org/factory"]}`,
+		"no repos":     `{"source":"github","external_id":"o/f#2","title":"x"}`,
+	} {
+		t.Run("work/"+name, func(t *testing.T) {
+			var e apiError
+			if resp := c.as(tok.Token, http.MethodPost, "/api/v1/work", body, &e); resp.StatusCode != http.StatusForbidden || e.Error.Code != "forbidden" {
+				t.Errorf("%s: %d %+v, want 403 forbidden", body, resp.StatusCode, e.Error)
+			}
+		})
+	}
+
+	// Batch enqueue: per-item 403 while valid items still succeed.
+	var batch batchAnswer
+	batchBody := `{"items":[
+		{"source":"github","external_id":"o/q#2","title":"good","repos":["autobutler-org/quark"]},
+		{"source":"jira","external_id":"FAC-2","title":"bad source","repos":["autobutler-org/quark"]},
+		{"source":"github","external_id":"o/f#3","title":"bad repo","repos":["autobutler-org/factory"]}
+	]}`
+	if resp := c.as(tok.Token, http.MethodPost, "/api/v1/work:batch", batchBody, &batch); resp.StatusCode != http.StatusOK {
+		t.Fatalf("batch: %d, want 200", resp.StatusCode)
+	}
+	if len(batch.Results) != 3 || batch.Results[0].Status != http.StatusCreated ||
+		batch.Results[1].Status != http.StatusForbidden || batch.Results[1].Error == nil || batch.Results[1].Error.Code != "forbidden" ||
+		batch.Results[2].Status != http.StatusForbidden || batch.Results[2].Error == nil || batch.Results[2].Error.Code != "forbidden" {
+		t.Errorf("batch results = %+v, want [201, 403 forbidden, 403 forbidden]", batch.Results)
+	}
+
+	// Deployments: allowed source and repo succeeds; disallowed source/default source/disallowed repo -> 403.
+	if resp := c.as(tok.Token, http.MethodPost, "/api/v1/deployments",
+		`{"repo":"autobutler-org/quark","environment":"production","status":"success","source":"argo","external_id":"d1"}`, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("allowed deployment: %d, want 200", resp.StatusCode)
+	}
+	for name, body := range map[string]string{
+		"default api source refused": `{"repo":"autobutler-org/quark","environment":"production","status":"success","external_id":"d2"}`,
+		"wrong source":               `{"repo":"autobutler-org/quark","environment":"production","status":"success","source":"jenkins","external_id":"d3"}`,
+		"wrong repo":                 `{"repo":"autobutler-org/factory","environment":"production","status":"success","source":"argo","external_id":"d4"}`,
+	} {
+		t.Run("deployments/"+name, func(t *testing.T) {
+			var e apiError
+			if resp := c.as(tok.Token, http.MethodPost, "/api/v1/deployments", body, &e); resp.StatusCode != http.StatusForbidden || e.Error.Code != "forbidden" {
+				t.Errorf("%s: %d %+v, want 403 forbidden", body, resp.StatusCode, e.Error)
+			}
+		})
+	}
+
+	// Change failures: allowed source and repo succeeds; disallowed source/default source/disallowed repo -> 403.
+	if resp := c.as(tok.Token, http.MethodPost, "/api/v1/change-failures",
+		`{"repo":"autobutler-org/quark","source":"argo","external_id":"inc-1"}`, nil); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("allowed change failure: %d, want 201", resp.StatusCode)
+	}
+	for name, body := range map[string]string{
+		"default api source refused": `{"repo":"autobutler-org/quark","external_id":"inc-2"}`,
+		"wrong source":               `{"repo":"autobutler-org/quark","source":"pager","external_id":"inc-3"}`,
+		"wrong repo":                 `{"repo":"autobutler-org/factory","source":"argo","external_id":"inc-4"}`,
+	} {
+		t.Run("change-failures/"+name, func(t *testing.T) {
+			var e apiError
+			if resp := c.as(tok.Token, http.MethodPost, "/api/v1/change-failures", body, &e); resp.StatusCode != http.StatusForbidden || e.Error.Code != "forbidden" {
+				t.Errorf("%s: %d %+v, want 403 forbidden", body, resp.StatusCode, e.Error)
+			}
+		})
 	}
 }

@@ -10,6 +10,9 @@ RETURNING *;
 -- name: GetWorker :one
 SELECT * FROM workers WHERE id = @id;
 
+-- name: GetLocalWorkerByName :one
+SELECT * FROM workers WHERE name = @name AND kind = 'local';
+
 -- name: ListWorkers :many
 SELECT * FROM workers ORDER BY name;
 

@@ -11,7 +11,7 @@ import (
 )
 
 const aPITokenByHash = `-- name: APITokenByHash :one
-SELECT id, name, scopes, token_hash, created_by, created_at, expires_at, revoked_at FROM api_tokens WHERE token_hash = $1
+SELECT id, name, scopes, token_hash, created_by, created_at, expires_at, revoked_at, sources, repos FROM api_tokens WHERE token_hash = $1
 `
 
 func (q *Queries) APITokenByHash(ctx context.Context, tokenHash []byte) (ApiToken, error) {
@@ -26,19 +26,23 @@ func (q *Queries) APITokenByHash(ctx context.Context, tokenHash []byte) (ApiToke
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.RevokedAt,
+		&i.Sources,
+		&i.Repos,
 	)
 	return i, err
 }
 
 const createAPIToken = `-- name: CreateAPIToken :one
-INSERT INTO api_tokens (name, scopes, token_hash, created_by, expires_at)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, name, scopes, token_hash, created_by, created_at, expires_at, revoked_at
+INSERT INTO api_tokens (name, scopes, sources, repos, token_hash, created_by, expires_at)
+VALUES ($1, $2, $3::text[], $4::text[], $5, $6, $7)
+RETURNING id, name, scopes, token_hash, created_by, created_at, expires_at, revoked_at, sources, repos
 `
 
 type CreateAPITokenParams struct {
 	Name      string     `json:"name"`
 	Scopes    []string   `json:"scopes"`
+	Sources   []string   `json:"sources"`
+	Repos     []string   `json:"repos"`
 	TokenHash []byte     `json:"token_hash"`
 	CreatedBy string     `json:"created_by"`
 	ExpiresAt *time.Time `json:"expires_at"`
@@ -48,6 +52,8 @@ func (q *Queries) CreateAPIToken(ctx context.Context, arg CreateAPITokenParams) 
 	row := q.db.QueryRow(ctx, createAPIToken,
 		arg.Name,
 		arg.Scopes,
+		arg.Sources,
+		arg.Repos,
 		arg.TokenHash,
 		arg.CreatedBy,
 		arg.ExpiresAt,
@@ -62,12 +68,14 @@ func (q *Queries) CreateAPIToken(ctx context.Context, arg CreateAPITokenParams) 
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.RevokedAt,
+		&i.Sources,
+		&i.Repos,
 	)
 	return i, err
 }
 
 const listAPITokens = `-- name: ListAPITokens :many
-SELECT id, name, scopes, token_hash, created_by, created_at, expires_at, revoked_at FROM api_tokens ORDER BY name
+SELECT id, name, scopes, token_hash, created_by, created_at, expires_at, revoked_at, sources, repos FROM api_tokens ORDER BY name
 `
 
 func (q *Queries) ListAPITokens(ctx context.Context) ([]ApiToken, error) {
@@ -88,6 +96,8 @@ func (q *Queries) ListAPITokens(ctx context.Context) ([]ApiToken, error) {
 			&i.CreatedAt,
 			&i.ExpiresAt,
 			&i.RevokedAt,
+			&i.Sources,
+			&i.Repos,
 		); err != nil {
 			return nil, err
 		}
@@ -100,7 +110,7 @@ func (q *Queries) ListAPITokens(ctx context.Context) ([]ApiToken, error) {
 }
 
 const revokeAPIToken = `-- name: RevokeAPIToken :one
-UPDATE api_tokens SET revoked_at = coalesce(revoked_at, now()) WHERE name = $1 RETURNING id, name, scopes, token_hash, created_by, created_at, expires_at, revoked_at
+UPDATE api_tokens SET revoked_at = coalesce(revoked_at, now()) WHERE name = $1 RETURNING id, name, scopes, token_hash, created_by, created_at, expires_at, revoked_at, sources, repos
 `
 
 // Revoking twice keeps the first time.
@@ -116,6 +126,8 @@ func (q *Queries) RevokeAPIToken(ctx context.Context, name string) (ApiToken, er
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.RevokedAt,
+		&i.Sources,
+		&i.Repos,
 	)
 	return i, err
 }

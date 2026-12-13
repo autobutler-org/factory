@@ -11,7 +11,7 @@ _factory() {
   case "$typed" in
     "adapters replay" | "adapters replay "*) COMPREPLY=($(compgen -W "--output --server --source" -- "$cur")) ;;
     "migrate status" | "migrate status "*) COMPREPLY=($(compgen -W "--database-url" -- "$cur")) ;;
-    "tokens create" | "tokens create "*) COMPREPLY=($(compgen -W "--expires-in --output --role --scopes --server" -- "$cur")) ;;
+    "tokens create" | "tokens create "*) COMPREPLY=($(compgen -W "--expires-in --output --repos --role --scopes --server --sources" -- "$cur")) ;;
     "tokens revoke" | "tokens revoke "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
     "work checkout" | "work checkout "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
     "migrate down" | "migrate down "*) COMPREPLY=($(compgen -W "--database-url" -- "$cur")) ;;
@@ -24,7 +24,7 @@ _factory() {
     "work claim" | "work claim "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
     "work steal" | "work steal "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;
     "work exec" | "work exec "*) COMPREPLY=($(compgen -W "--output --sandbox --server" -- "$cur")) ;;
-    "work list" | "work list "*) COMPREPLY=($(compgen -W "--claimed-by --cursor --limit --output --repo --server --source --state" -- "$cur")) ;;
+    "work list" | "work list "*) COMPREPLY=($(compgen -W "--claimed-by --cursor --limit --mine --output --repo --server --source --state" -- "$cur")) ;;
     "work logs" | "work logs "*) COMPREPLY=($(compgen -W "--f --follow --output --server" -- "$cur")) ;;
     "work move" | "work move "*) COMPREPLY=($(compgen -W "--output --reason --server" -- "$cur")) ;;
     "work show" | "work show "*) COMPREPLY=($(compgen -W "--output --server" -- "$cur")) ;;

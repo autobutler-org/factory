@@ -1,0 +1,6 @@
+$ factory work list --mine --claimed-by w1
+exit 2
+--- stdout
+--- stderr
+factory work list: use --mine or --claimed-by, not both
+Run 'factory work list --help' for usage.

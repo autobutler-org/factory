@@ -1,6 +1,7 @@
 // Package auth says who a person or script calling the API is and what it
 // may do: the scopes, one per endpoint class, the roles viewer, operator and
-// admin that bundle them, and the Principal a credential resolves to. It
+// admin that bundle them, and the Principal a credential resolves to
+// (including optional source and repository restrictions on API tokens). It
 // holds no SQL and no HTTP: internal/work stores API tokens and resolves
 // them to a Principal, and internal/api requires a scope per route. Worker
 // credentials are not principals; they reach only the worker protocol
@@ -99,11 +100,48 @@ type Principal struct {
 	// Name is who work_events record as the actor, such as token:deploy-bot.
 	Name   string
 	Scopes []Scope
+	// Sources, when non-empty, limits which item or event sources this
+	// principal may enqueue or record. Empty allows any source.
+	Sources []string
+	// Repos, when non-empty, limits which repositories (owner/name, matched
+	// without regard to case) this principal may enqueue or record against.
+	// Empty allows any repository.
+	Repos []string
 }
 
 // Allows reports whether the principal holds scope s. The zero Principal
 // holds none.
 func (p Principal) Allows(s Scope) bool { return slices.Contains(p.Scopes, s) }
+
+// AllowsSource reports whether the principal may enqueue or record for source.
+// When Sources is empty any source (including empty) is allowed; otherwise
+// source must be non-empty and listed in Sources.
+func (p Principal) AllowsSource(source string) bool {
+	if len(p.Sources) == 0 {
+		return true
+	}
+	return source != "" && slices.Contains(p.Sources, source)
+}
+
+// AllowsRepos reports whether the principal may enqueue or record against
+// every repository in repos. When Repos is empty any list is allowed. When
+// Repos is non-empty, repos must be non-empty and every entry must match an
+// entry in Repos without regard to case; on failure it returns the first
+// disallowed entry (or "" when repos is empty) and false.
+func (p Principal) AllowsRepos(repos []string) (disallowed string, ok bool) {
+	if len(p.Repos) == 0 {
+		return "", true
+	}
+	if len(repos) == 0 {
+		return "", false
+	}
+	for _, repo := range repos {
+		if !slices.ContainsFunc(p.Repos, func(allowed string) bool { return strings.EqualFold(allowed, repo) }) {
+			return repo, false
+		}
+	}
+	return "", true
+}
 
 func list[T ~string](values []T) string {
 	out := make([]string, len(values))

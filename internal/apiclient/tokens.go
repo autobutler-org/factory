@@ -9,11 +9,14 @@ import (
 	"github.com/autobutler-org/factory/internal/work"
 )
 
-// NewToken is the token to create: a role or scopes, and an optional expiry.
+// NewToken is the token to create: a role or scopes, optional source and
+// repository limits, and an optional expiry.
 type NewToken struct {
 	Name      string     `json:"name"`
 	Role      string     `json:"role,omitempty"`
 	Scopes    []string   `json:"scopes,omitempty"`
+	Sources   []string   `json:"sources,omitempty"`
+	Repos     []string   `json:"repos,omitempty"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
