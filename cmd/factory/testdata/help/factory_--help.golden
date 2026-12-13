@@ -29,6 +29,7 @@ Commands:
   work list        List work items, highest priority first, then oldest.
   work logs        Print the log of the sandbox working an item.
   work move        Ask to move a work item to another state.
+  work preview     Show, start, or stop live previews for a work item.
   work release     Give back a work item you claimed.
   work show        Show one work item with its step graph and event timeline.
   work steal       Take an in-progress work item from whoever works it (admin).

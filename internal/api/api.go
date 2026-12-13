@@ -1,6 +1,8 @@
 // Package api is factory's HTTP JSON API: /healthz, /readyz and the versioned
 // routes under /api/v1, including read-only views of a work item's worker
-// sandboxes and their logs through Config.Sandboxes, and of the gate output
+// sandboxes and their logs through Config.Sandboxes, live preview tracking and
+// control (/api/v1/work/{id}/previews and worker-only /api/v1/steps/{id}/preview),
+// and the gate output
 // kept for a step, which the step's worker uploads (PUT, the one body
 // allowed past MaxBodyBytes). POST /webhooks/{source} takes a delivery for one of
 // Config.Adapters, authenticated by its signature rather than the token, and
@@ -168,6 +170,9 @@ type Config struct {
 	// ModelProxyPath is the URL prefix where ModelProxy is mounted. Empty
 	// defaults to modelproxy.DefaultPath (/proxy/anthropic).
 	ModelProxyPath string
+	// PreviewDomain is the base domain for live preview URLs (for example
+	// "preview.factory.example.com"). Empty leaves preview URLs blank.
+	PreviewDomain string
 }
 
 type ctxKey struct{}
@@ -220,6 +225,7 @@ func New(cfg Config) http.Handler {
 	workers.HandleFunc("POST /api/v1/steps/{id}/stage", h.stepStage)
 	workers.HandleFunc("POST /api/v1/steps/{id}/result", h.stepResult)
 	workers.HandleFunc("POST /api/v1/steps/{id}/release", h.stepRelease)
+	workers.HandleFunc("POST /api/v1/steps/{id}/preview", h.reportPreview)
 	workers.HandleFunc("PUT /api/v1/steps/{id}/output", h.putStepOutput)
 	workers.HandleFunc("POST /api/v1/work/{id}/codehost-token", h.codehostToken)
 	workers.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
@@ -291,6 +297,9 @@ func (h handlers) routes() []route {
 		{pattern: "GET /api/v1/work/{id}/graph", scope: read, handler: h.graph},
 		{pattern: "GET /api/v1/work/{id}/sandboxes", scope: read, handler: h.listSandboxes},
 		{pattern: "GET /api/v1/work/{id}/sandboxes/{name}/logs", scope: read, handler: h.sandboxLogs},
+		{pattern: "GET /api/v1/work/{id}/previews", scope: read, handler: h.listPreviews},
+		{pattern: "POST /api/v1/work/{id}/previews/start", scope: write, handler: h.startPreview},
+		{pattern: "POST /api/v1/work/{id}/previews/stop", scope: write, handler: h.stopPreview},
 		{pattern: "POST /api/v1/work/{id}/replan", scope: write, handler: h.replan},
 		{pattern: "GET /api/v1/adapters/deliveries", scope: read, handler: h.listDeliveries},
 		{pattern: "POST /api/v1/adapters/{source}/deliveries/{id}/replay", scope: write, handler: h.replay},
@@ -300,6 +309,7 @@ func (h handlers) routes() []route {
 		{pattern: "POST /api/v1/steps/{id}/stage", scope: write, handler: h.stepStage, workerOnly: true},
 		{pattern: "POST /api/v1/steps/{id}/result", scope: write, handler: h.stepResult, workerOnly: true},
 		{pattern: "POST /api/v1/steps/{id}/release", scope: write, handler: h.stepRelease, workerOnly: true},
+		{pattern: "POST /api/v1/steps/{id}/preview", scope: write, handler: h.reportPreview, workerOnly: true},
 		{pattern: "POST /api/v1/steps/{id}/complete", scope: write, handler: h.completeWait},
 		{pattern: "PUT /api/v1/steps/{id}/output", scope: write, handler: h.putStepOutput, workerOnly: true},
 		{pattern: "GET /api/v1/steps/{id}/output", scope: read, handler: h.stepOutput},

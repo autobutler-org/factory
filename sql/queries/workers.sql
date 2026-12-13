@@ -107,16 +107,22 @@ ORDER BY s.started_at, s.id;
 -- Binds a worker to the pod it runs in, with a new credential and model proxy
 -- token. A pod binds once: the same pod uid again changes nothing and returns
 -- no row.
-INSERT INTO worker_credentials (worker_id, pod_uid, sandbox_key, credential_hash, model_proxy_hash, pod_ip)
-VALUES (@worker_id, @pod_uid, @sandbox_key, @credential_hash, @model_proxy_hash, @pod_ip)
+INSERT INTO worker_credentials (worker_id, pod_uid, sandbox_key, credential_hash, model_proxy_hash, pod_name, pod_ip)
+VALUES (@worker_id, @pod_uid, @sandbox_key, @credential_hash, @model_proxy_hash, @pod_name, @pod_ip)
 ON CONFLICT (worker_id) DO UPDATE
 SET pod_uid = EXCLUDED.pod_uid, sandbox_key = EXCLUDED.sandbox_key,
     credential_hash = EXCLUDED.credential_hash,
     model_proxy_hash = EXCLUDED.model_proxy_hash,
+    pod_name = EXCLUDED.pod_name,
     pod_ip = EXCLUDED.pod_ip,
     created_at = now()
 WHERE worker_credentials.pod_uid <> EXCLUDED.pod_uid
 RETURNING worker_id;
+
+-- name: WorkerCredentialByWorkerID :one
+SELECT worker_id, sandbox_key, pod_name, pod_ip
+FROM worker_credentials
+WHERE worker_id = @worker_id;
 
 -- name: WorkerByCredential :one
 -- The worker a credential belongs to. A worker marked gone has lost it.

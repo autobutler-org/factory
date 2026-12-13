@@ -65,6 +65,10 @@ keys; `inputs_hash` is the SHA-256 of the item's ID, title and repositories, eac
   merges it.
 - Dependencies between items (`work_dependencies`) stay at the item level: an item is not planned until every item
   it is blocked by is finished.
+- When a repository configures `[preview]` in `.factory/config.toml`, the planner emits `<repo>/preview` as a
+  side-branch off `<repo>/open_pr` in its own sandbox key (`<item id>/<repo>/preview`). Nothing depends on `preview`,
+  so it never blocks `review`, `await_checks`, `await_approval`, `merge`, or downstream `after` repositories, and a
+  preview failure fails only the `preview` step without failing the work item.
 
 Planning happens when an item is taken from `ready`: the first unrestricted step claim that finds no planned step
 ready, or the server's launcher when it has room for more sandboxes ([workers.md](workers.md#the-launcher)), takes
@@ -103,11 +107,13 @@ flowchart TD
 `review-2` carries the same condition as `fix-1`, `gate-2` the same as `fix-gate-1`, and `await_checks-2` the same
 as `fix-checks-1`, so a passing gate, a passing review or green checks skip the rest of the rounds. Two independent repositories are two such chains side by side.
 With `after`, the later chain's `workspace` depends on the earlier chain's `merge` (or its last step when merge is
-off). The golden files in `internal/plan/testdata` are the exact graphs for one repository, two independent
-repositories, and two ordered repositories; regenerate them with `make generate/golden` after an intended change.
+off). The golden files in `internal/plan/testdata` are the exact graphs for one repository, one repository with a preview,
+two independent repositories, and two ordered repositories; regenerate them with `make generate/golden` after an
+intended change.
 
 Step keys are `<repo>/<kind>` or `<repo>/<kind>-<round>`, for example `autobutler-org/quark/gate-1` and
-`autobutler-org/quark/review-2`. The sandbox key is `<item id>/<repo>`: one working tree per item and repository.
+`autobutler-org/quark/review-2`. The sandbox key is `<item id>/<repo>`: one working tree per item and repository
+(or `<item id>/<repo>/preview` for a repository's `preview` side-branch).
 
 ### Step kinds
 
@@ -121,6 +127,7 @@ step again, and it must find and reuse what an earlier run left.
 | `gate` | The repository's check command; a failure is the verdict `fail` while a fix round is left, and `failed`, not retryable, on the last round | yes | `round`, `last` | `{"verdict": "pass" or "fail", "failure"}` | it only reads |
 | `secret_scan` | Scan the diff; a finding is `failed`, not retryable | yes | | `{}` | it only reads |
 | `open_pr` | Push and open the pull request, recording it as an output | yes | | `{"url"}` | it finds an existing pull request through the item's outputs |
+| `preview` | Serve a live preview of the pull request in its own sandbox (`<item id>/<repo>/preview`); optional side-branch off `open_pr` that never blocks downstream steps or fails the item | yes | `port`, optional `ready_path`, `ttl`, `image` | `{}` | starting a new preview replaces the previous preview row for its pod |
 | `review` | Agent review | yes | `round`, `last` | `{"verdict": "pass" or "changes", "findings"}` | a review changes nothing |
 | `fix` | Agent session addressing the findings of the step named by `findings` (its result is in the claim's `results`), then the gate, with one more session on the gate's output if it fails. After a failed gate round (`fix-gate-K`) it is a session on the gate's `failure` only, with no gate run: the next round runs it | yes | `round`, `findings` | `{"head", "gate_changed"}` (the files that define the gate a session changed, if any) | it continues on the branch it finds |
 | `await_checks` | Wait for the code host's checks; completed by the server's poller | no | `round`, `last` | `{"verdict": "pass" or "fail", "failed_checks", "head", "required", "checks"}` | it holds nothing |
@@ -142,7 +149,8 @@ gets the default.
 | `require_approval` | `false` | Adds `await_approval` before `merge`. Without it, `await_approval` runs only when a session changed the gate. |
 | `merge` | `true` | Adds `merge`. Off leaves the pull request for a person, and the item completes when the launcher's poll sees it merged. |
 | `after` | `[]` | Repositories of the same item whose chains must finish first. |
-| `image` | none | Recorded as `image` in the chain's `workspace` step params, where the launcher reads it to pick the chain's Job image. The planner does not check it; `internal/work` checks it against the allowlist before planning. |
+| `image` | none | Recorded as `image` in the chain's `workspace` step params (and `preview` step params when preview is enabled), where the launcher reads it to pick the sandbox Job image. The planner does not check it; `internal/work` checks it against the allowlist before planning. |
+| `preview` | none | Emits `<repo>/preview` after `<repo>/open_pr` with `port`, optional `ready_path` and `ttl`, and sandbox key `<item id>/<repo>/preview`. |
 
 A different template (another order of kinds, say a second gate) is a new `plan.Template`; templates are code
 until a second one is needed.

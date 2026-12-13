@@ -32,6 +32,7 @@ type sandboxView struct {
 
 func viewOf(sb sandbox.Sandbox) sandboxView {
 	_, repo, _ := strings.Cut(sb.Key, "/")
+	repo = strings.TrimSuffix(repo, "/preview")
 	return sandboxView{Name: sb.Name, Key: sb.Key, Repo: repo, Image: sb.Image, Phase: sb.Phase, Created: sb.Created}
 }
 

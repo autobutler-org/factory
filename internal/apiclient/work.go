@@ -209,3 +209,47 @@ func (c *Client) SandboxLogs(ctx context.Context, id, name, after string) (Sandb
 	err := c.get(ctx, path, &out)
 	return out, err
 }
+
+// Previews lists an item's live previews, newest first.
+func (c *Client) Previews(ctx context.Context, id string) ([]work.Preview, error) {
+	var out struct {
+		Previews []work.Preview `json:"previews"`
+	}
+	err := c.get(ctx, "/api/v1/work/"+url.PathEscape(id)+"/previews", &out)
+	return out.Previews, err
+}
+
+// StartPreview requests a fresh preview for id (optionally scoped to repo) and
+// returns the reset preview step.
+func (c *Client) StartPreview(ctx context.Context, id, repo string) (db.WorkStep, error) {
+	var in any
+	if repo != "" {
+		in = map[string]string{"repo": repo}
+	}
+	var out struct {
+		Step db.WorkStep `json:"step"`
+	}
+	_, err := c.Call(ctx, http.MethodPost, "/api/v1/work/"+url.PathEscape(id)+"/previews/start", nil, in, &out)
+	return out.Step, err
+}
+
+// StopPreview stops active previews for id (or only repo when repo is set) and
+// returns the previews that were stopped.
+func (c *Client) StopPreview(ctx context.Context, id, repo, reason string) ([]work.Preview, error) {
+	in := map[string]string{}
+	if repo != "" {
+		in["repo"] = repo
+	}
+	if reason != "" {
+		in["reason"] = reason
+	}
+	var body any
+	if len(in) > 0 {
+		body = in
+	}
+	var out struct {
+		Stopped []work.Preview `json:"stopped"`
+	}
+	_, err := c.Call(ctx, http.MethodPost, "/api/v1/work/"+url.PathEscape(id)+"/previews/stop", nil, body, &out)
+	return out.Stopped, err
+}

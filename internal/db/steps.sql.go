@@ -11,6 +11,21 @@ import (
 	"time"
 )
 
+const cancelStep = `-- name: CancelStep :execrows
+UPDATE work_steps
+SET state = 'canceled', claimed_by = NULL, lease_expires_at = NULL, finished_at = now()
+WHERE id = $1 AND state IN ('pending', 'ready', 'running')
+`
+
+// Cancels one unfinished step.
+func (q *Queries) CancelStep(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelStep, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const cancelSteps = `-- name: CancelSteps :execrows
 UPDATE work_steps s
 SET state = 'canceled', claimed_by = NULL, lease_expires_at = NULL, finished_at = now()
@@ -217,6 +232,41 @@ func (q *Queries) GetStepOutput(ctx context.Context, stepID string) (GetStepOutp
 	return i, err
 }
 
+const getWorkStepByKey = `-- name: GetWorkStepByKey :one
+SELECT id, graph_id, position, key, kind, params, sandbox_key, condition, state, attempts, claimed_by, lease_expires_at, stage, stage_reported_at, available_at, result, started_at, finished_at FROM work_steps WHERE graph_id = $1 AND key = $2
+`
+
+type GetWorkStepByKeyParams struct {
+	GraphID string `json:"graph_id"`
+	Key     string `json:"key"`
+}
+
+func (q *Queries) GetWorkStepByKey(ctx context.Context, arg GetWorkStepByKeyParams) (WorkStep, error) {
+	row := q.db.QueryRow(ctx, getWorkStepByKey, arg.GraphID, arg.Key)
+	var i WorkStep
+	err := row.Scan(
+		&i.ID,
+		&i.GraphID,
+		&i.Position,
+		&i.Key,
+		&i.Kind,
+		&i.Params,
+		&i.SandboxKey,
+		&i.Condition,
+		&i.State,
+		&i.Attempts,
+		&i.ClaimedBy,
+		&i.LeaseExpiresAt,
+		&i.Stage,
+		&i.StageReportedAt,
+		&i.AvailableAt,
+		&i.Result,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const incrementStepAttempts = `-- name: IncrementStepAttempts :one
 UPDATE work_steps SET attempts = attempts + 1 WHERE id = $1 RETURNING id, graph_id, position, key, kind, params, sandbox_key, condition, state, attempts, claimed_by, lease_expires_at, stage, stage_reported_at, available_at, result, started_at, finished_at
 `
@@ -357,6 +407,49 @@ func (q *Queries) ListEdges(ctx context.Context, graphID string) ([]WorkStepEdge
 	for rows.Next() {
 		var i WorkStepEdge
 		if err := rows.Scan(&i.StepID, &i.DependsOnID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPreviewSteps = `-- name: ListPreviewSteps :many
+SELECT id, graph_id, position, key, kind, params, sandbox_key, condition, state, attempts, claimed_by, lease_expires_at, stage, stage_reported_at, available_at, result, started_at, finished_at FROM work_steps WHERE graph_id = $1 AND kind = 'preview' ORDER BY position
+`
+
+func (q *Queries) ListPreviewSteps(ctx context.Context, graphID string) ([]WorkStep, error) {
+	rows, err := q.db.Query(ctx, listPreviewSteps, graphID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkStep{}
+	for rows.Next() {
+		var i WorkStep
+		if err := rows.Scan(
+			&i.ID,
+			&i.GraphID,
+			&i.Position,
+			&i.Key,
+			&i.Kind,
+			&i.Params,
+			&i.SandboxKey,
+			&i.Condition,
+			&i.State,
+			&i.Attempts,
+			&i.ClaimedBy,
+			&i.LeaseExpiresAt,
+			&i.Stage,
+			&i.StageReportedAt,
+			&i.AvailableAt,
+			&i.Result,
+			&i.StartedAt,
+			&i.FinishedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -621,6 +714,42 @@ func (q *Queries) PutStepOutput(ctx context.Context, arg PutStepOutputParams) (P
 	return i, err
 }
 
+const resetPreviewStep = `-- name: ResetPreviewStep :one
+UPDATE work_steps
+SET state = 'ready', attempts = 0, claimed_by = NULL, lease_expires_at = NULL,
+    stage = '', stage_reported_at = NULL, available_at = now(), result = 'null',
+    started_at = NULL, finished_at = NULL
+WHERE id = $1 AND kind = 'preview'
+RETURNING id, graph_id, position, key, kind, params, sandbox_key, condition, state, attempts, claimed_by, lease_expires_at, stage, stage_reported_at, available_at, result, started_at, finished_at
+`
+
+// Resets a preview step to ready so the launcher starts a fresh preview sandbox.
+func (q *Queries) ResetPreviewStep(ctx context.Context, id string) (WorkStep, error) {
+	row := q.db.QueryRow(ctx, resetPreviewStep, id)
+	var i WorkStep
+	err := row.Scan(
+		&i.ID,
+		&i.GraphID,
+		&i.Position,
+		&i.Key,
+		&i.Kind,
+		&i.Params,
+		&i.SandboxKey,
+		&i.Condition,
+		&i.State,
+		&i.Attempts,
+		&i.ClaimedBy,
+		&i.LeaseExpiresAt,
+		&i.Stage,
+		&i.StageReportedAt,
+		&i.AvailableAt,
+		&i.Result,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const returnStep = `-- name: ReturnStep :one
 UPDATE work_steps
 SET state = 'ready', claimed_by = NULL, lease_expires_at = NULL,
@@ -710,12 +839,12 @@ func (q *Queries) RunnableSandboxes(ctx context.Context, arg RunnableSandboxesPa
 const sandboxImage = `-- name: SandboxImage :one
 SELECT coalesce(s.params->>'image', '')::text FROM work_steps s
 JOIN work_graphs g ON g.id = s.graph_id AND g.state = 'current'
-WHERE s.sandbox_key = $1 AND s.kind = 'workspace'
+WHERE s.sandbox_key = $1 AND s.kind IN ('workspace', 'preview')
 LIMIT 1
 `
 
 // The image the chain with this sandbox key runs in, as its current graph's
-// workspace step records it; ” for the launcher's default.
+// workspace or preview step records it; ” for the launcher's default.
 func (q *Queries) SandboxImage(ctx context.Context, sandboxKey string) (string, error) {
 	row := q.db.QueryRow(ctx, sandboxImage, sandboxKey)
 	var column_1 string
@@ -857,7 +986,9 @@ const stuckSteps = `-- name: StuckSteps :many
 SELECT s.id FROM work_steps s
 JOIN work_graphs g ON g.id = s.graph_id
 JOIN work_items w ON w.id = g.work_item_id
-WHERE s.state = 'running' AND s.stage_reported_at <= now() - make_interval(secs => $1::float8)
+WHERE s.state = 'running'
+  AND s.stage_reported_at <= now() - make_interval(secs => $1::float8)
+  AND NOT (s.kind = 'preview' AND s.stage = 'preview_ready')
 ORDER BY s.stage_reported_at
 LIMIT $2
 FOR UPDATE OF w SKIP LOCKED

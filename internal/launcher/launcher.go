@@ -196,6 +196,7 @@ func (l *Launcher) pass(ctx context.Context) (Report, error) {
 // the image its repository names may not run here.
 func (l *Launcher) block(ctx context.Context, key string, why error) error {
 	itemID, repo, _ := strings.Cut(key, "/")
+	repo = strings.TrimSuffix(repo, "/preview")
 	reason := fmt.Sprintf("%s: %v", repo, why)
 	if _, err := l.Work.Transition(ctx, itemID, work.Blocked, reason, work.Actor{Kind: work.ActorSystem, ID: "launcher"}); err != nil {
 		return fmt.Errorf("block %s: %w", itemID, err)

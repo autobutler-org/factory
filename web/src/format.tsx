@@ -34,6 +34,13 @@ export function duration(seconds: number): string {
   return `${oneDecimal(seconds / 86400)}d`;
 }
 
+// timeRemaining writes how long until expiresAt (e.g. "3.5h left", "12m left", "expired").
+export function timeRemaining(expiresAt: string, now = Date.now()): string {
+  const seconds = (new Date(expiresAt).getTime() - now) / 1000;
+  if (!Number.isFinite(seconds) || seconds <= 0) return "expired";
+  return `${duration(seconds)} left`;
+}
+
 // label writes a state or event type as words. Headings capitalize it in CSS (.column h2).
 export const label = (state: string) =>
   state === "wont_fix" ? "won't fix" : state.replaceAll("_", " ");
@@ -58,6 +65,7 @@ const ROLES: Record<string, "danger" | "warning" | "success" | "progress"> = {
   running: "progress",
   open: "progress",
   processing: "progress",
+  starting: "progress",
 };
 
 export const stateRole = (state: string) => ROLES[state] ?? "neutral";

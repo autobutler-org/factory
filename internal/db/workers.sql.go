@@ -11,12 +11,13 @@ import (
 )
 
 const bindWorkerCredential = `-- name: BindWorkerCredential :one
-INSERT INTO worker_credentials (worker_id, pod_uid, sandbox_key, credential_hash, model_proxy_hash, pod_ip)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO worker_credentials (worker_id, pod_uid, sandbox_key, credential_hash, model_proxy_hash, pod_name, pod_ip)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (worker_id) DO UPDATE
 SET pod_uid = EXCLUDED.pod_uid, sandbox_key = EXCLUDED.sandbox_key,
     credential_hash = EXCLUDED.credential_hash,
     model_proxy_hash = EXCLUDED.model_proxy_hash,
+    pod_name = EXCLUDED.pod_name,
     pod_ip = EXCLUDED.pod_ip,
     created_at = now()
 WHERE worker_credentials.pod_uid <> EXCLUDED.pod_uid
@@ -29,6 +30,7 @@ type BindWorkerCredentialParams struct {
 	SandboxKey     string `json:"sandbox_key"`
 	CredentialHash []byte `json:"credential_hash"`
 	ModelProxyHash []byte `json:"model_proxy_hash"`
+	PodName        string `json:"pod_name"`
 	PodIp          string `json:"pod_ip"`
 }
 
@@ -42,6 +44,7 @@ func (q *Queries) BindWorkerCredential(ctx context.Context, arg BindWorkerCreden
 		arg.SandboxKey,
 		arg.CredentialHash,
 		arg.ModelProxyHash,
+		arg.PodName,
 		arg.PodIp,
 	)
 	var worker_id string
@@ -645,5 +648,30 @@ func (q *Queries) WorkerByModelProxyToken(ctx context.Context, modelProxyHash []
 	row := q.db.QueryRow(ctx, workerByModelProxyToken, modelProxyHash)
 	var i WorkerByModelProxyTokenRow
 	err := row.Scan(&i.WorkerID, &i.SandboxKey, &i.PodIp)
+	return i, err
+}
+
+const workerCredentialByWorkerID = `-- name: WorkerCredentialByWorkerID :one
+SELECT worker_id, sandbox_key, pod_name, pod_ip
+FROM worker_credentials
+WHERE worker_id = $1
+`
+
+type WorkerCredentialByWorkerIDRow struct {
+	WorkerID   string `json:"worker_id"`
+	SandboxKey string `json:"sandbox_key"`
+	PodName    string `json:"pod_name"`
+	PodIp      string `json:"pod_ip"`
+}
+
+func (q *Queries) WorkerCredentialByWorkerID(ctx context.Context, workerID string) (WorkerCredentialByWorkerIDRow, error) {
+	row := q.db.QueryRow(ctx, workerCredentialByWorkerID, workerID)
+	var i WorkerCredentialByWorkerIDRow
+	err := row.Scan(
+		&i.WorkerID,
+		&i.SandboxKey,
+		&i.PodName,
+		&i.PodIp,
+	)
 	return i, err
 }

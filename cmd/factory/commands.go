@@ -72,6 +72,7 @@ func commands() []command {
 		workListCommand(),
 		workLogsCommand(),
 		workMoveCommand(),
+		workPreviewCommand(),
 		workReleaseCommand(),
 		workShowCommand(),
 		workStealCommand(),

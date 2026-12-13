@@ -27,6 +27,7 @@ const (
 	Gate          = "gate"
 	SecretScan    = "secret_scan"
 	OpenPR        = "open_pr"
+	Preview       = "preview"
 	Review        = "review"
 	Fix           = "fix"
 	AwaitChecks   = "await_checks"
@@ -75,7 +76,7 @@ var ErrInvalidGraph = errors.New("invalid graph")
 
 // Kinds lists every step kind.
 func Kinds() []string {
-	return []string{Workspace, Implement, Gate, SecretScan, OpenPR, Review, Fix, AwaitChecks, AwaitApproval, Merge}
+	return []string{Workspace, Implement, Gate, SecretScan, OpenPR, Preview, Review, Fix, AwaitChecks, AwaitApproval, Merge}
 }
 
 // WaitKinds are the kinds no worker runs: an outside event completes them.
@@ -94,6 +95,14 @@ type Item struct {
 	Repos []string `json:"repos"`
 }
 
+// PreviewConfig is the preview configuration the planner copies onto a
+// repository's preview step.
+type PreviewConfig struct {
+	Port      int    `json:"port"`
+	ReadyPath string `json:"ready_path,omitempty"`
+	TTL       string `json:"ttl,omitempty"`
+}
+
 // RepoConfig is one repository's adjustments to the template. Start from
 // DefaultRepoConfig: the zero value means no review and no merge.
 type RepoConfig struct {
@@ -109,8 +118,11 @@ type RepoConfig struct {
 	After []string `json:"after"`
 	// Image is the dev container image the chain's sandbox runs in, a full
 	// image reference; empty means the launcher's default. The planner
-	// records it on the chain's workspace step and does not check it.
+	// records it on the chain's workspace step (and preview step, when
+	// configured) and does not check it.
 	Image string `json:"image,omitempty"`
+	// Preview enables a side-branch preview step after open_pr when non-nil.
+	Preview *PreviewConfig `json:"preview,omitempty"`
 }
 
 // DefaultRepoConfig is the configuration of a repository that adjusts nothing.
@@ -126,7 +138,7 @@ type Template struct {
 
 // DefaultTemplate is the process that ships with the factory.
 func DefaultTemplate() Template {
-	return Template{Name: "default", Chain: []string{Workspace, Implement, Gate, SecretScan, OpenPR, Review, AwaitChecks, AwaitApproval, Merge}}
+	return Template{Name: "default", Chain: []string{Workspace, Implement, Gate, SecretScan, OpenPR, Preview, Review, AwaitChecks, AwaitApproval, Merge}}
 }
 
 // Step is one node of a graph.
@@ -169,6 +181,14 @@ func Plan(item Item, configs map[string]RepoConfig, t Template) (Graph, error) {
 		if cfg.ReviewRounds < 0 {
 			return Graph{}, fmt.Errorf("%w: %s: review_rounds must not be negative", ErrInvalidGraph, repo)
 		}
+		if cfg.Preview != nil {
+			if cfg.Preview.Port < 1024 || cfg.Preview.Port > 65535 {
+				return Graph{}, fmt.Errorf("%w: %s: preview port must be between 1024 and 65535", ErrInvalidGraph, repo)
+			}
+			if cfg.Preview.ReadyPath != "" && !strings.HasPrefix(cfg.Preview.ReadyPath, "/") {
+				return Graph{}, fmt.Errorf("%w: %s: preview ready_path must start with /", ErrInvalidGraph, repo)
+			}
+		}
 		for _, a := range cfg.After {
 			if a == repo || !slices.Contains(item.Repos, a) {
 				return Graph{}, fmt.Errorf("%w: %s: after names %q, which is not another repository of the item", ErrInvalidGraph, repo, a)
@@ -191,6 +211,21 @@ func Plan(item Item, configs map[string]RepoConfig, t Template) (Graph, error) {
 		cfg := resolved[repo]
 		for _, kind := range t.Chain {
 			switch {
+			case kind == Preview:
+				if cfg.Preview == nil {
+					continue
+				}
+				params := map[string]any{"repo": repo, "port": cfg.Preview.Port}
+				if cfg.Preview.ReadyPath != "" {
+					params["ready_path"] = cfg.Preview.ReadyPath
+				}
+				if cfg.Preview.TTL != "" {
+					params["ttl"] = cfg.Preview.TTL
+				}
+				if cfg.Image != "" {
+					params["image"] = cfg.Image
+				}
+				c.addSideBranch(Preview, Preview, c.item+"/"+c.repo+"/preview", params)
 			case kind == Review && cfg.ReviewRounds > 0:
 				c.rounds(Review, cfg.ReviewRounds, "fix", VerdictChanges)
 			case kind == Gate:
@@ -253,6 +288,18 @@ func (c *chain) add(kind, name string, params map[string]any, condition string) 
 	}
 	c.g.Steps = append(c.g.Steps, Step{Key: key, Kind: kind, Params: params, SandboxKey: sandbox, Condition: condition, DependsOn: deps})
 	c.prev = key
+	return key
+}
+
+// addSideBranch appends a step depending on c.prev without advancing c.prev,
+// so nothing later in the chain or in another repository depends on it.
+func (c *chain) addSideBranch(kind, name, sandbox string, params map[string]any) string {
+	key := c.repo + "/" + name
+	deps := []string{}
+	if c.prev != "" {
+		deps = append(deps, c.prev)
+	}
+	c.g.Steps = append(c.g.Steps, Step{Key: key, Kind: kind, Params: params, SandboxKey: sandbox, DependsOn: deps})
 	return key
 }
 
