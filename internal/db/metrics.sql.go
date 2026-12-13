@@ -42,6 +42,38 @@ func (q *Queries) CountItemsBySourceAndState(ctx context.Context) ([]CountItemsB
 	return items, nil
 }
 
+const countPreviewsByState = `-- name: CountPreviewsByState :many
+SELECT state, count(*) AS previews
+FROM work_previews
+WHERE state IN ('starting', 'ready')
+GROUP BY state
+`
+
+type CountPreviewsByStateRow struct {
+	State    string `json:"state"`
+	Previews int64  `json:"previews"`
+}
+
+func (q *Queries) CountPreviewsByState(ctx context.Context) ([]CountPreviewsByStateRow, error) {
+	rows, err := q.db.Query(ctx, countPreviewsByState)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountPreviewsByStateRow{}
+	for rows.Next() {
+		var i CountPreviewsByStateRow
+		if err := rows.Scan(&i.State, &i.Previews); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countWorkersByKindAndState = `-- name: CountWorkersByKindAndState :many
 SELECT kind, state, count(*) AS workers FROM workers GROUP BY kind, state
 `
@@ -80,6 +112,7 @@ SELECT e.id, e.type, e.actor_kind,
        coalesce(e.payload ->> 'outcome', '')::text AS outcome,
        coalesce(e.payload ->> 'kind', '')::text AS kind,
        coalesce(e.payload ->> 'status', '')::text AS status,
+       coalesce(e.payload ->> 'reason', '')::text AS reason,
        coalesce(extract(epoch FROM e.at - entered.at), 0)::float8 AS in_state_seconds,
        coalesce(prev.payload ->> 'stage', '')::text AS prev_stage,
        coalesce(extract(epoch FROM e.at - prev.at), 0)::float8 AS stage_seconds,
@@ -96,6 +129,8 @@ LEFT JOIN LATERAL (
     WHERE p.work_item_id = e.work_item_id AND p.id < e.id AND CASE
         WHEN e.type = 'output_recorded' THEN
             p.type = 'output_recorded' AND p.payload ->> 'output_id' = e.payload ->> 'output_id'
+        WHEN e.type = 'preview_ready' THEN
+            p.type = 'preview_started' AND p.payload ->> 'preview_id' = e.payload ->> 'preview_id'
         WHEN e.type IN ('step_stage_reported', 'step_result_reported', 'step_released', 'step_lease_expired', 'step_stuck') THEN
             p.type IN ('step_claimed', 'step_stage_reported') AND p.payload ->> 'step_id' = e.payload ->> 'step_id'
         WHEN e.type IN ('stage_reported', 'result_reported', 'released', 'lease_expired', 'stuck') THEN
@@ -125,6 +160,7 @@ type EventsForMetricsRow struct {
 	Outcome        string  `json:"outcome"`
 	Kind           string  `json:"kind"`
 	Status         string  `json:"status"`
+	Reason         string  `json:"reason"`
 	InStateSeconds float64 `json:"in_state_seconds"`
 	PrevStage      string  `json:"prev_stage"`
 	StageSeconds   float64 `json:"stage_seconds"`
@@ -136,8 +172,10 @@ type EventsForMetricsRow struct {
 //
 //	in_state_seconds: for a state change, how long the item was in from_state.
 //	prev_stage, stage_seconds: for an event that follows a stage report on the
-//	  same claim (a step's, or the item's own), that stage and how long it ran.
+//	  same claim (a step's, or the item's own), that stage and how long it ran;
+//	  for preview_ready, seconds since its matching preview_started event.
 //	prev_status: for output_recorded, the status the same output had last.
+//	reason: for preview_stopped and preview_failed, the recorded reason.
 func (q *Queries) EventsForMetrics(ctx context.Context, arg EventsForMetricsParams) ([]EventsForMetricsRow, error) {
 	rows, err := q.db.Query(ctx, eventsForMetrics, arg.AfterID, arg.SettleSeconds, arg.MaxRows)
 	if err != nil {
@@ -157,6 +195,7 @@ func (q *Queries) EventsForMetrics(ctx context.Context, arg EventsForMetricsPara
 			&i.Outcome,
 			&i.Kind,
 			&i.Status,
+			&i.Reason,
 			&i.InStateSeconds,
 			&i.PrevStage,
 			&i.StageSeconds,

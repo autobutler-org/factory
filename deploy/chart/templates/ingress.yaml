@@ -1,5 +1,9 @@
 {{- if .Values.ingress.enabled }}
 {{- $host := required "ingress.host is required when ingress.enabled is true" .Values.ingress.host }}
+{{- $previewDomain := "" }}
+{{- if .Values.previews.enabled }}
+{{- $previewDomain = required "previews.domain is required when previews.enabled is true" .Values.previews.domain }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -14,11 +18,18 @@ spec:
   {{- with .Values.ingress.className }}
   ingressClassName: {{ . | quote }}
   {{- end }}
-  {{- if .Values.ingress.tls.enabled }}
+  {{- if or .Values.ingress.tls.enabled (and .Values.previews.enabled .Values.previews.tls.enabled) }}
   tls:
+    {{- if .Values.ingress.tls.enabled }}
     - hosts:
         - {{ $host | quote }}
       secretName: {{ .Values.ingress.tls.secretName | default (printf "%s-tls" (include "factory.fullname" .)) | quote }}
+    {{- end }}
+    {{- if and .Values.previews.enabled .Values.previews.tls.enabled }}
+    - hosts:
+        - {{ printf "*.%s" $previewDomain | quote }}
+      secretName: {{ .Values.previews.tls.secretName | default (printf "%s-preview-tls" (include "factory.fullname" .)) | quote }}
+    {{- end }}
   {{- end }}
   rules:
     - host: {{ $host | quote }}
@@ -31,4 +42,16 @@ spec:
                 name: {{ include "factory.fullname" . }}
                 port:
                   name: http
+    {{- if .Values.previews.enabled }}
+    - host: {{ printf "*.%s" $previewDomain | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "factory.fullname" . }}
+                port:
+                  name: http
+    {{- end }}
 {{- end }}

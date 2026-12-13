@@ -12,13 +12,21 @@ GROUP BY 1, 2;
 -- name: CountWorkersByKindAndState :many
 SELECT kind, state, count(*) AS workers FROM workers GROUP BY kind, state;
 
+-- name: CountPreviewsByState :many
+SELECT state, count(*) AS previews
+FROM work_previews
+WHERE state IN ('starting', 'ready')
+GROUP BY state;
+
 -- name: EventsForMetrics :many
 -- Events after a cursor that are at least settle_seconds old, oldest first,
 -- each with what its metrics need from earlier events of the same item:
 --   in_state_seconds: for a state change, how long the item was in from_state.
 --   prev_stage, stage_seconds: for an event that follows a stage report on the
---     same claim (a step's, or the item's own), that stage and how long it ran.
+--     same claim (a step's, or the item's own), that stage and how long it ran;
+--     for preview_ready, seconds since its matching preview_started event.
 --   prev_status: for output_recorded, the status the same output had last.
+--   reason: for preview_stopped and preview_failed, the recorded reason.
 SELECT e.id, e.type, e.actor_kind,
        coalesce(e.from_state, '')::text AS from_state,
        coalesce(e.to_state, '')::text AS to_state,
@@ -26,6 +34,7 @@ SELECT e.id, e.type, e.actor_kind,
        coalesce(e.payload ->> 'outcome', '')::text AS outcome,
        coalesce(e.payload ->> 'kind', '')::text AS kind,
        coalesce(e.payload ->> 'status', '')::text AS status,
+       coalesce(e.payload ->> 'reason', '')::text AS reason,
        coalesce(extract(epoch FROM e.at - entered.at), 0)::float8 AS in_state_seconds,
        coalesce(prev.payload ->> 'stage', '')::text AS prev_stage,
        coalesce(extract(epoch FROM e.at - prev.at), 0)::float8 AS stage_seconds,
@@ -42,6 +51,8 @@ LEFT JOIN LATERAL (
     WHERE p.work_item_id = e.work_item_id AND p.id < e.id AND CASE
         WHEN e.type = 'output_recorded' THEN
             p.type = 'output_recorded' AND p.payload ->> 'output_id' = e.payload ->> 'output_id'
+        WHEN e.type = 'preview_ready' THEN
+            p.type = 'preview_started' AND p.payload ->> 'preview_id' = e.payload ->> 'preview_id'
         WHEN e.type IN ('step_stage_reported', 'step_result_reported', 'step_released', 'step_lease_expired', 'step_stuck') THEN
             p.type IN ('step_claimed', 'step_stage_reported') AND p.payload ->> 'step_id' = e.payload ->> 'step_id'
         WHEN e.type IN ('stage_reported', 'result_reported', 'released', 'lease_expired', 'stuck') THEN

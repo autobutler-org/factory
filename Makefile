@@ -416,6 +416,26 @@ check/chart: ## Lint the Helm chart and render it with the default, our cluster'
 	printf '%s\n' "$$proxy_render" | grep -q "name: factory-model-api-key"
 	! printf '%s\n' "$$proxy_render" | grep -q "FACTORY_LAUNCHER_MODEL_KEY_SECRET"
 	! printf '%s\n' "$$proxy_render" | grep -q "api.anthropic.com"
+	preview_cilium="$$(helm template factory deploy/chart --namespace factory \
+		--set ingress.enabled=true --set ingress.host=factory.example.com \
+		--set previews.enabled=true --set previews.domain=previews.example.dev \
+		--set networkPolicy.cilium=true --set networkPolicy.server.enabled=true)"
+	for want in 'host: "\*.previews.example.dev"' 'factory-preview-tls' 'name: FACTORY_PREVIEW_DOMAIN' 'value: "previews.example.dev"' 'name: FACTORY_PREVIEW_DEFAULT_TTL' 'name: FACTORY_PREVIEW_MAX_TTL' 'name: FACTORY_LAUNCHER_MAX_PREVIEWS' 'name: FACTORY_LAUNCHER_MAX_PREVIEWS_PER_REPO' 'name: FACTORY_PREVIEW_MAX_REQUEST_BYTES' 'name: FACTORY_PREVIEW_IDLE_TIMEOUT' 'name: factory-preview' 'factory.autobutler.org/preview: "true"' 'endPort: 65535'; do
+		if ! printf '%s\n' "$$preview_cilium" | grep -q "$$want"; then
+			echo "previews.enabled=true (cilium) render missing: $$want"
+			exit 1
+		fi
+	done
+	preview_netpol="$$(helm template factory deploy/chart --namespace factory \
+		--set ingress.enabled=true --set ingress.host=factory.example.com \
+		--set previews.enabled=true --set previews.domain=previews.example.dev \
+		--set networkPolicy.cilium=false --set networkPolicy.server.enabled=true)"
+	for want in 'host: "\*.previews.example.dev"' 'name: factory-preview' 'factory.autobutler.org/preview: "true"' 'endPort: 65535'; do
+		if ! printf '%s\n' "$$preview_netpol" | grep -q "$$want"; then
+			echo "previews.enabled=true (NetworkPolicy) render missing: $$want"
+			exit 1
+		fi
+	done
 
 .PHONY: check/observability
 check/observability: ## Check the dashboards and alert rules in deploy/observability against docs/observability.md

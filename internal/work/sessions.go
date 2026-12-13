@@ -95,19 +95,27 @@ func (s *Service) CreateSession(ctx context.Context, in NewSession, ttl time.Dur
 // they signed in. An unknown or ended session is ErrNotFound; one past its
 // expiry, ErrSessionExpired.
 func (s *Service) SessionPrincipal(ctx context.Context, id string) (auth.Principal, error) {
+	p, _, err := s.SessionInfo(ctx, id)
+	return p, err
+}
+
+// SessionInfo returns the principal and OIDC subject a session ID belongs to.
+// An unknown or ended session is ErrNotFound; one past its expiry,
+// ErrSessionExpired.
+func (s *Service) SessionInfo(ctx context.Context, id string) (auth.Principal, string, error) {
 	hash := sha256.Sum256([]byte(id))
 	row, err := db.New(s.pool).SessionByHash(ctx, hash[:])
 	if err != nil {
-		return auth.Principal{}, notFound(err, "session")
+		return auth.Principal{}, "", notFound(err, "session")
 	}
 	if !time.Now().Before(row.ExpiresAt) {
-		return auth.Principal{}, ErrSessionExpired
+		return auth.Principal{}, "", ErrSessionExpired
 	}
 	scopes := make([]auth.Scope, len(row.Scopes))
 	for i, sc := range row.Scopes {
 		scopes[i] = auth.Scope(sc)
 	}
-	return auth.Principal{Name: row.Name, Scopes: scopes}, nil
+	return auth.Principal{Name: row.Name, Scopes: scopes}, row.Subject, nil
 }
 
 // EndSession signs a session out. Ending an unknown one is not an error.

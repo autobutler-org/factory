@@ -88,3 +88,16 @@ groups:
           description: >-
             {{ $labels.source }} has sent nothing for a day. Check the webhook in the tracker and the
             source's secret.
+
+  - name: factory-previews
+    rules:
+      - alert: FactoryPreviewStuckStarting
+        expr: max without (instance, pod) (factory_previews{state="starting"}) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: A live preview has stayed in starting for more than 10 minutes.
+          description: >-
+            {{ $value }} live preview(s) have remained in starting for over 10 minutes. Check the preview
+            sandbox logs and the repository's preview command.

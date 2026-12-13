@@ -138,6 +138,22 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
   --oidc-roles GROUP=ROLE
       comma-separated group=role pairs mapping a group in the ID token's
       groups claim to viewer, operator or admin, such as factory-admins=admin
+  --preview-default-ttl DURATION
+      default live preview lifetime when a repository's .factory/config.toml
+      sets none (default 8h0m0s)
+  --preview-domain DOMAIN
+      base DNS domain for live preview URLs and the authenticated preview
+      proxy (for example previews.example.dev); empty disables preview
+      proxying
+  --preview-idle-timeout TIMEOUT
+      idle connection timeout for upstream live preview proxy connections
+      (default 5m0s)
+  --preview-max-request-bytes BYTES
+      maximum request body size in bytes forwarded to a live preview server
+      (default 10485760)
+  --preview-max-ttl DURATION
+      maximum live preview lifetime; caps any repository's configured TTL
+      (default 24h0m0s)
   --public-url URL
       the URL people reach the factory at, such as
       https://factory.example.com; the OIDC redirect URI is it plus

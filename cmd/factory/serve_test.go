@@ -75,6 +75,12 @@ func TestServeRefusesBeforeListening(t *testing.T) {
 		{name: "bad public url without oidc", args: []string{"--public-url", "factory.example.com"}, wantCode: 2, wantStderr: "--public-url"},
 		{name: "valid public url without oidc passes validation", args: []string{"--public-url", "https://factory.example.com"}, wantCode: 1, wantStderr: db.ErrNoDatabaseURL.Error()},
 		{name: "bad model proxy upstream", args: []string{"--model-proxy-upstream", "api.anthropic.com"}, wantCode: 2, wantStderr: "--model-proxy-upstream"},
+		{name: "bad preview domain with scheme", args: []string{"--preview-domain", "https://previews.example.dev"}, wantCode: 2, wantStderr: "--preview-domain"},
+		{name: "bad preview default ttl", args: []string{"--preview-default-ttl", "0s"}, wantCode: 2, wantStderr: "--preview-default-ttl"},
+		{name: "preview max ttl below default", args: []string{"--preview-default-ttl", "10h", "--preview-max-ttl", "8h"}, wantCode: 2, wantStderr: "--preview-max-ttl"},
+		{name: "bad preview max request bytes", args: []string{"--preview-max-request-bytes", "0"}, wantCode: 2, wantStderr: "--preview-max-request-bytes"},
+		{name: "bad preview idle timeout", args: []string{"--preview-idle-timeout", "0s"}, wantCode: 2, wantStderr: "--preview-idle-timeout"},
+		{name: "valid preview flags pass validation", args: []string{"--preview-domain", "previews.example.dev", "--preview-default-ttl", "4h", "--preview-max-ttl", "12h"}, wantCode: 1, wantStderr: db.ErrNoDatabaseURL.Error()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

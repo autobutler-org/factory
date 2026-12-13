@@ -185,6 +185,30 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- if .Values.previews.enabled }}
+            - name: FACTORY_PREVIEW_DOMAIN
+              value: {{ required "previews.domain is required when previews.enabled is true" .Values.previews.domain | quote }}
+            {{- with .Values.previews.defaultTtl }}
+            - name: FACTORY_PREVIEW_DEFAULT_TTL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.previews.maxTtl }}
+            - name: FACTORY_PREVIEW_MAX_TTL
+              value: {{ . | quote }}
+            {{- end }}
+            - name: FACTORY_LAUNCHER_MAX_PREVIEWS
+              value: {{ .Values.previews.maxConcurrent | quote }}
+            - name: FACTORY_LAUNCHER_MAX_PREVIEWS_PER_REPO
+              value: {{ .Values.previews.maxPerRepo | quote }}
+            {{- with .Values.previews.maxRequestBytes }}
+            - name: FACTORY_PREVIEW_MAX_REQUEST_BYTES
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.previews.idleTimeout }}
+            - name: FACTORY_PREVIEW_IDLE_TIMEOUT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.lease.lease }}
             - name: FACTORY_LEASE
               value: {{ . | quote }}

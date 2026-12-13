@@ -40,11 +40,17 @@ missing, has other labels, or when the server exports a `factory_` metric this t
 | `factory_workers` | gauge | `kind`, `state` | Registered workers, read from the database at each scrape, zero included. |
 | `factory_worker_stage_duration_seconds` | histogram | `stage`, `outcome` | From a worker's stage report to its next one on the same claim, or to the end of the attempt. |
 | `factory_work_outputs_total` | counter | `kind`, `status` | Pull requests and commits recorded, and each change of a pull request's status. |
+| `factory_previews` | gauge | `state` | Active live previews by state (`starting`, `ready`), read from the database at each scrape, zero included. |
+| `factory_preview_started_total` | counter | | Live previews started. |
+| `factory_preview_ended_total` | counter | `reason` | Live previews that stopped or failed, by reason. |
+| `factory_preview_time_to_ready_seconds` | histogram | | How long a live preview took from `starting` to `ready`. |
+| `factory_preview_proxy_requests_total` | counter | `status_class` | HTTP requests proxied to live previews, by HTTP status class. |
 
 Label values:
 
 - `state`, `from`, `to`: the work states (`design`, `ready`, `in_progress`, `in_review`, `blocked`, `failed`,
-  `completed`, `wont_fix`). For `factory_workers`, `state` is `active`, `draining` or `gone`.
+  `completed`, `wont_fix`). For `factory_workers`, `state` is `active`, `draining` or `gone`. For `factory_previews`,
+  `state` is `starting` or `ready`.
 - `source`: the item's source, such as `github`; `factory` for work that exists only in the factory (enqueued
   through the API with no source).
 - `actor_kind`: `adapter`, `worker`, `user` or `system`.
@@ -55,6 +61,9 @@ Label values:
 - `stage`: what the worker reported: `worktree_ready`, `session_running`, `session_finished`, `gate_passed`,
   `pr_opened`, `review`. Stage names mark something that just happened, so `session_running` measures the session.
 - `kind`, `status`: `pull_request` (`open`, `merged`, `closed`) or `commit` (`merged`).
+- `reason`: why a live preview ended (`ttl_expired`, `restarted`, `new_commit`, `pr_merged`, `pr_closed`,
+  `state_changed`, `user_stopped`, `stopped`, `failed`).
+- `status_class`: HTTP status class returned by a proxied preview server (`1xx`, `2xx`, `3xx`, `4xx`, `5xx`).
 
 No label carries a work item ID, a person, a worker or a repository name. Those belong in traces, logs and the
 database.

@@ -37,9 +37,11 @@
 // EndExec, records the session; the API runs it.
 // PutStepOutput and StepOutput keep and read
 // the output of a step's gate run, capped at MaxStepOutputBytes and kept for
-// StepOutputRetention. ReportPreview, Previews, StartPreview and StopPreview
-// track live previews of in-review work (#29) without letting preview failures
-// fail the work item. With WithTracer, each attempt at an item is one
+// StepOutputRetention. ReportPreview, Previews, StartPreview, StopPreview,
+// PreviewTargetByPod, CreatePreviewAuthCode, TakePreviewAuthCode,
+// CreatePreviewSession, PreviewSession, and RecordPreviewFirstOpen track live
+// previews of in-review work and their host-scoped preview sessions (#29)
+// without letting preview failures fail the work item. With WithTracer, each attempt at an item is one
 // trace: its context is stored on the planned or claimed event and handed
 // to workers in step claims (trace.go, docs/observability.md). For the input
 // adapters (#7) it stores each webhook delivery in inbound_events, which
@@ -200,6 +202,9 @@ type Service struct {
 	configs *Configs
 	// tracer records each attempt's server spans (trace.go).
 	tracer trace.Tracer
+	// defaultPreviewTTL, when positive, is used when a preview report and its
+	// step params specify no TTL.
+	defaultPreviewTTL time.Duration
 	// maxPreviewTTL, when positive, caps preview TTLs reported by workers.
 	maxPreviewTTL time.Duration
 }

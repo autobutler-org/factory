@@ -110,6 +110,14 @@ func (in PreviewReportInput) validate() error {
 	return nil
 }
 
+// WithDefaultPreviewTTL returns a copy of s that uses d when a preview report
+// and its step params omit a TTL.
+func (s *Service) WithDefaultPreviewTTL(d time.Duration) *Service {
+	out := *s
+	out.defaultPreviewTTL = d
+	return &out
+}
+
 // WithMaxPreviewTTL returns a copy of s that caps preview TTLs at d.
 func (s *Service) WithMaxPreviewTTL(d time.Duration) *Service {
 	out := *s
@@ -194,7 +202,7 @@ func (s *Service) ReportPreview(ctx context.Context, stepID, workerID string, in
 			}
 		}
 		if ttl == 0 {
-			ttl = DefaultPreviewTTL
+			ttl = cmp.Or(s.defaultPreviewTTL, DefaultPreviewTTL)
 		}
 		if s.maxPreviewTTL > 0 && ttl > s.maxPreviewTTL {
 			ttl = s.maxPreviewTTL
@@ -395,6 +403,9 @@ func stopItemPreviews(ctx context.Context, q *db.Queries, itemID, reason string,
 
 func recordStoppedPreviews(ctx context.Context, q *db.Queries, itemID string, stopped []db.WorkPreview, reason string, actor Actor, cancelStep bool) error {
 	for _, p := range stopped {
+		if err := q.DeletePreviewSessionsByPod(ctx, p.PodName); err != nil {
+			return fmt.Errorf("delete preview sessions for %s: %w", p.PodName, err)
+		}
 		if cancelStep {
 			if _, err := q.CancelStep(ctx, p.StepID); err != nil {
 				return fmt.Errorf("cancel preview step %s: %w", p.StepID, err)
@@ -459,6 +470,9 @@ func failPreviewStep(ctx context.Context, q *db.Queries, item db.WorkItem, step 
 		return step, nil
 	}
 	for _, p := range failed {
+		if err := q.DeletePreviewSessionsByPod(ctx, p.PodName); err != nil {
+			return db.WorkStep{}, fmt.Errorf("delete preview sessions for %s: %w", p.PodName, err)
+		}
 		if _, err := writeEvent(ctx, q, item.ID, actor, EventPreviewFailed, "", "", map[string]any{
 			"preview_id": p.ID,
 			"step_id":    step.ID,

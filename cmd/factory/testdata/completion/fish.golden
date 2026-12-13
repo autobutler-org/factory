@@ -162,6 +162,11 @@ complete -c factory -n "__factory_at 'serve'" -l oidc-cli-client-id
 complete -c factory -n "__factory_at 'serve'" -l oidc-client-id
 complete -c factory -n "__factory_at 'serve'" -l oidc-issuer
 complete -c factory -n "__factory_at 'serve'" -l oidc-roles
+complete -c factory -n "__factory_at 'serve'" -l preview-default-ttl
+complete -c factory -n "__factory_at 'serve'" -l preview-domain
+complete -c factory -n "__factory_at 'serve'" -l preview-idle-timeout
+complete -c factory -n "__factory_at 'serve'" -l preview-max-request-bytes
+complete -c factory -n "__factory_at 'serve'" -l preview-max-ttl
 complete -c factory -n "__factory_at 'serve'" -l public-url
 complete -c factory -n "__factory_at 'serve'" -l retry-delay
 complete -c factory -n "__factory_at 'serve'" -l stuck-after

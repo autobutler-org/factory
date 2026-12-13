@@ -56,9 +56,10 @@ const (
 // Telemetry is the server's meter provider, the handler that serves it, and
 // the tracing its HTTP spans go to.
 type Telemetry struct {
-	provider *sdkmetric.MeterProvider
-	scrape   http.Handler
-	tracing  Tracing
+	provider             *sdkmetric.MeterProvider
+	scrape               http.Handler
+	tracing              Tracing
+	previewProxyRequests metric.Int64Counter
 }
 
 // New returns a meter provider whose metrics are served by Handler at
@@ -77,11 +78,30 @@ func New(version string, tracing Tracing) (*Telemetry, error) {
 	if err != nil {
 		return nil, err
 	}
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(exporter), sdkmetric.WithResource(res))
+	previewProxyRequests, err := provider.Meter(meterName).Int64Counter(
+		"factory.preview.proxy.requests",
+		metric.WithUnit("{request}"),
+		metric.WithDescription("HTTP requests proxied to live previews, by status class."),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create preview proxy counter: %w", err)
+	}
 	return &Telemetry{
-		provider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(exporter), sdkmetric.WithResource(res)),
-		scrape:   promhttp.HandlerFor(registry, promhttp.HandlerOpts{}),
-		tracing:  tracing,
+		provider:             provider,
+		scrape:               promhttp.HandlerFor(registry, promhttp.HandlerOpts{}),
+		tracing:              tracing,
+		previewProxyRequests: previewProxyRequests,
 	}, nil
+}
+
+// RecordPreviewProxyRequest counts one HTTP request proxied to a live preview
+// pod, tagged by its status class ("1xx", "2xx", "3xx", "4xx", "5xx").
+func (t *Telemetry) RecordPreviewProxyRequest(ctx context.Context, statusClass string) {
+	if t == nil || t.previewProxyRequests == nil {
+		return
+	}
+	t.previewProxyRequests.Add(ctx, 1, metric.WithAttributes(attribute.String("status_class", statusClass)))
 }
 
 // MetricsHandler serves the Prometheus metrics registry with no credential
@@ -116,15 +136,18 @@ func (t *Telemetry) Shutdown(ctx context.Context) error {
 
 // Work is the work metrics of the catalog, read from pool.
 type Work struct {
-	pool             *pgxpool.Pool
-	transitions      metric.Int64Counter
-	timeInState      metric.Float64Histogram
-	claimWait        metric.Float64Histogram
-	attempts         metric.Int64Counter
-	leaseExpirations metric.Int64Counter
-	stuckRevocations metric.Int64Counter
-	stageDuration    metric.Float64Histogram
-	outputs          metric.Int64Counter
+	pool               *pgxpool.Pool
+	transitions        metric.Int64Counter
+	timeInState        metric.Float64Histogram
+	claimWait          metric.Float64Histogram
+	attempts           metric.Int64Counter
+	leaseExpirations   metric.Int64Counter
+	stuckRevocations   metric.Int64Counter
+	stageDuration      metric.Float64Histogram
+	outputs            metric.Int64Counter
+	previewStarted     metric.Int64Counter
+	previewEnded       metric.Int64Counter
+	previewTimeToReady metric.Float64Histogram
 }
 
 // Work creates the work instruments and registers the gauges, which query
@@ -160,8 +183,12 @@ func (t *Telemetry) Work(pool *pgxpool.Pool) (*Work, error) {
 	w.stuckRevocations = counter("factory.stuck.revocations", "{claim}", "Claims revoked for going without a stage report.")
 	w.stageDuration = histogram("factory.worker.stage_duration", "From a worker's stage report to its next one, or to the end of the attempt.")
 	w.outputs = counter("factory.work.outputs", "{output}", "Pull requests and commits recorded, and changes of their status.")
+	w.previewStarted = counter("factory.preview.started", "{preview}", "Live previews started.")
+	w.previewEnded = counter("factory.preview.ended", "{preview}", "Live previews that stopped or failed, by reason.")
+	w.previewTimeToReady = histogram("factory.preview.time_to_ready", "How long a live preview took from starting to ready.")
 	items := gauge("factory.work.items", "{item}", "Work items by state and source.")
 	workers := gauge("factory.workers", "{worker}", "Registered workers by kind and state.")
+	previews := gauge("factory.previews", "{preview}", "Active live previews by state.")
 	oldest, err := m.Float64ObservableGauge("factory.work.oldest_age", metric.WithUnit("s"),
 		metric.WithDescription("How long the item longest in a state has been in it; 0 when the state is empty."))
 	errs = append(errs, err)
@@ -178,8 +205,8 @@ func (t *Telemetry) Work(pool *pgxpool.Pool) (*Work, error) {
 		o.ObserveInt64(connections, int64(stat.IdleConns()), metric.WithAttributes(pooled, attribute.String("db.client.connection.state", "idle")))
 		o.ObserveInt64(connections, int64(stat.AcquiredConns()), metric.WithAttributes(pooled, attribute.String("db.client.connection.state", "used")))
 		o.ObserveInt64(maxConnections, int64(stat.MaxConns()), metric.WithAttributes(pooled))
-		return w.observeGauges(ctx, o, items, workers, oldest)
-	}, items, workers, oldest, connections, maxConnections)
+		return w.observeGauges(ctx, o, items, workers, previews, oldest)
+	}, items, workers, previews, oldest, connections, maxConnections)
 	if err != nil {
 		return nil, fmt.Errorf("register the work gauges: %w", err)
 	}
@@ -187,9 +214,9 @@ func (t *Telemetry) Work(pool *pgxpool.Pool) (*Work, error) {
 }
 
 // observeGauges reports every state for every source seen, the oldest item's
-// age in every state, and every worker kind and state, zero included, so a
-// series never vanishes when it empties.
-func (w *Work) observeGauges(ctx context.Context, o metric.Observer, items, workers metric.Int64ObservableGauge, oldest metric.Float64ObservableGauge) error {
+// age in every state, every worker kind and state, and active previews by
+// state, zero included, so a series never vanishes when it empties.
+func (w *Work) observeGauges(ctx context.Context, o metric.Observer, items, workers, previews metric.Int64ObservableGauge, oldest metric.Float64ObservableGauge) error {
 	q := db.New(w.pool)
 	itemRows, err := q.CountItemsBySourceAndState(ctx)
 	if err != nil {
@@ -230,6 +257,17 @@ func (w *Work) observeGauges(ctx context.Context, o metric.Observer, items, work
 		for _, state := range []string{work.WorkerActive, work.WorkerDraining, work.WorkerGone} {
 			o.ObserveInt64(workers, counts[key{kind, state}], metric.WithAttributes(attribute.String("kind", kind), attribute.String("state", state)))
 		}
+	}
+	previewRows, err := q.CountPreviewsByState(ctx)
+	if err != nil {
+		return fmt.Errorf("count previews: %w", err)
+	}
+	previewCounts := map[string]int64{}
+	for _, r := range previewRows {
+		previewCounts[r.State] = r.Previews
+	}
+	for _, state := range []string{work.PreviewStarting, work.PreviewReady} {
+		o.ObserveInt64(previews, previewCounts[state], metric.WithAttributes(attribute.String("state", state)))
 	}
 	return nil
 }
@@ -323,6 +361,23 @@ func (w *Work) record(ctx context.Context, e db.EventsForMetricsRow) {
 		if e.Status != e.PrevStatus {
 			w.outputs.Add(ctx, 1, metric.WithAttributes(attribute.String("kind", e.Kind), attribute.String("status", e.Status)))
 		}
+	case work.EventPreviewStarted:
+		w.previewStarted.Add(ctx, 1)
+	case work.EventPreviewReady:
+		w.previewTimeToReady.Record(ctx, e.StageSeconds)
+	case work.EventPreviewStopped:
+		w.previewEnded.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", normalizePreviewStopReason(e.Reason))))
+	case work.EventPreviewFailed:
+		w.previewEnded.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", "failed")))
+	}
+}
+
+func normalizePreviewStopReason(r string) string {
+	switch r {
+	case "ttl_expired", "restarted", "new_commit", "pr_merged", "pr_closed", "state_changed", "user_stopped", "stopped":
+		return r
+	default:
+		return "stopped"
 	}
 }
 

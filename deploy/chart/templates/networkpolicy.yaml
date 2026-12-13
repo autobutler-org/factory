@@ -51,6 +51,34 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
+{{- if .Values.previews.enabled }}
+---
+# Preview worker pods only: allow TCP ingress on non-privileged ports (1024-65535)
+# exclusively from this release's factory server pods so the preview proxy can reach them.
+# Non-preview build and agent pods remain default-deny ingress.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: factory-preview
+  namespace: {{ .Values.workers.namespace }}
+  labels:
+    {{- include "factory.workerLabels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: factory-worker
+      factory.autobutler.org/preview: "true"
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Release.Namespace }}
+            {{- include "factory.selectorLabels" . | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: "1024"
+              endPort: 65535
+              protocol: TCP
+{{- end }}
 {{- else }}
 # Worker pods: no ingress; egress to DNS, this release's server pods, and any non-private address on 443.
 # Plain NetworkPolicy cannot match hostnames; networkPolicy.cilium narrows 443 to the listed hosts.
@@ -101,5 +129,37 @@ spec:
       ports:
         - port: 443
           protocol: TCP
+{{- if .Values.previews.enabled }}
+---
+# Preview worker pods only: allow TCP ingress on non-privileged ports (1024-65535)
+# exclusively from this release's factory server pods so the preview proxy can reach them.
+# Non-preview build and agent pods remain default-deny ingress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: factory-preview
+  namespace: {{ .Values.workers.namespace }}
+  labels:
+    {{- include "factory.workerLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: factory-worker
+      factory.autobutler.org/preview: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "factory.selectorLabels" . | nindent 14 }}
+      ports:
+        - port: 1024
+          endPort: 65535
+          protocol: TCP
+{{- end }}
 {{- end }}
 {{- end }}

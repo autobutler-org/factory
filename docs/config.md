@@ -63,6 +63,11 @@ wins over the environment.
 | `--launcher-model-key-secret` | `FACTORY_LAUNCHER_MODEL_KEY_SECRET` | `factory-model-api-key` | Secret in the worker namespace whose key `api-key` workers get as `ANTHROPIC_API_KEY`. Ignored when `ANTHROPIC_API_KEY` is set on the server (setting it explicitly alongside `ANTHROPIC_API_KEY` is a usage error). |
 | none | `ANTHROPIC_API_KEY` | unset | When set, the server proxies Anthropic model API calls at `/proxy/anthropic/` using per-sandbox tokens (`fmp_...`), sets `FACTORY_MODEL_PROXY=true` on worker Jobs, and omits `--launcher-model-key-secret` from worker pods. Environment only. |
 | `--model-proxy-upstream` | `FACTORY_MODEL_PROXY_UPSTREAM` | `https://api.anthropic.com` | Upstream Anthropic API base URL for `/proxy/anthropic/` when `ANTHROPIC_API_KEY` is set. |
+| `--preview-domain` | `FACTORY_PREVIEW_DOMAIN` | unset | Base DNS domain for live preview URLs (`<pod>.<domain>`) and the authenticated preview reverse proxy ([previews.md](previews.md)). Unset leaves preview proxying off. |
+| `--preview-default-ttl` | `FACTORY_PREVIEW_DEFAULT_TTL` | `8h` | Default live preview lifetime when a repository's `.factory/config.toml` sets no `preview.ttl`. |
+| `--preview-max-ttl` | `FACTORY_PREVIEW_MAX_TTL` | `24h` | Maximum live preview lifetime; caps any repository's configured `preview.ttl`. |
+| `--preview-max-request-bytes` | `FACTORY_PREVIEW_MAX_REQUEST_BYTES` | `10485760` (10 MiB) | Maximum request body size in bytes forwarded to a live preview server. |
+| `--preview-idle-timeout` | `FACTORY_PREVIEW_IDLE_TIMEOUT` | `5m` | Idle connection timeout for upstream live preview proxy connections. |
 | `--launcher-runtime-class` | `FACTORY_LAUNCHER_RUNTIME_CLASS` | unset | RuntimeClass of worker pods, such as `gvisor`. |
 
 Authentication is on when `FACTORY_API_TOKEN` or `--oidc-issuer` is set. With it on, `--addr` defaults to `:8080`,
@@ -105,8 +110,8 @@ Durations use Go's syntax: `90s`, `5m`, `3h`. The lease settings are explained i
 `factory serve` refuses to start against a database that is behind its migrations and says to run
 `factory migrate up`.
 
-Fixed limits: request bodies are capped at 1 MiB (a worker's gate output upload at 5 MiB, a model proxy request at 32 MiB), headers must arrive within 10 seconds, a request must be read
-within 30 seconds and answered within 60 (cleared per request on `/proxy/anthropic/` for streaming responses), and shutdown waits up to 10 seconds for requests in flight.
+Fixed limits: request bodies are capped at 1 MiB (a worker's gate output upload at 5 MiB, a live preview request at `--preview-max-request-bytes`, default 10 MiB, and a model proxy request at 32 MiB), headers must arrive within 10 seconds, a request must be read
+within 30 seconds and answered within 60 (cleared per request on `/proxy/anthropic/` and on proxied live preview requests for streaming and WebSocket connections), and shutdown waits up to 10 seconds for requests in flight.
 
 ## `factory migrate`
 
