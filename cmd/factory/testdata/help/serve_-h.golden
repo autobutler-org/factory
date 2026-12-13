@@ -117,6 +117,9 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
   --metrics-addr ADDRESS
       separate listen address for GET /metrics; when set, /metrics is not
       served on --addr
+  --model-proxy-upstream URL
+      Anthropic API base URL for the model proxy (used when ANTHROPIC_API_KEY
+      is set) (default https://api.anthropic.com)
   --oidc-cli-client-id ID
       the public OIDC client ID 'factory login' signs in with by the device
       flow; CLI sign-in is off when unset
@@ -165,4 +168,8 @@ Environment:
                        the Jira webhook's secret. When set, POST
                        /webhooks/jira takes deliveries for the projects in
                        --jira-projects.
+  ANTHROPIC_API_KEY    when set, the server proxies Anthropic model API calls
+                       at /proxy/anthropic/ for worker sandboxes using
+                       per-sandbox tokens, and worker pods do not mount the
+                       real key. Environment only.
 --- stderr

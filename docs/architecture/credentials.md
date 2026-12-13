@@ -15,7 +15,8 @@ defaults ([operations.md](../operations.md#secrets)). The design of the worker r
 | App JWT | The server's memory | 9 minutes | Signed per mint | Minting installation tokens, reading the App's bot identity. |
 | Installation token (`ghs_...`) for one repository | The worker's memory and the environment of each git command that talks to the remote; the server for its own reads and merges | One hour | The worker asks again 5 minutes before expiry (`codehost.RefreshingToken`) | git fetch and push, the code host API ([codehost.md](codehost.md#tokens)). Minted only for a worker credential whose live claim covers the repository. |
 | Issues-only installation token for one repository | The server's memory, for one request | One hour | Minted per enqueue by reference | Reading one issue for `POST /api/v1/work` with `ref` (`codehost.TokenMinter.MintIssueReader`, `issues: read` alone). Never given to a worker. |
-| Model API key, `ANTHROPIC_API_KEY` | Secret `factory-workers/factory-model-api-key`; the worker's environment; the agent session's environment | Until rotated | Updating the Secret; Jobs started after that get the new key | The agent session's calls to the model API. Not given to the gate or git. The session can read it by design. |
+| Model API key, `ANTHROPIC_API_KEY` | With the model proxy enabled (#81): the server (Secret `factory/factory-model-api-key`, never leaves the server). Without it: Secret `factory-workers/factory-model-api-key`, the worker's environment, and the agent session's environment | Until rotated | With the proxy: updating `factory/factory-model-api-key` and restarting the server. Without it: updating `factory-workers/factory-model-api-key`; Jobs started after that get the new key | Calling the Anthropic API. With the proxy, the server injects it on upstream requests and workers never see it. Without the proxy, sessions can read it by design. |
+| Model proxy token (`fmp_...`) | The worker process's memory and the environment of agent sessions (`implement`, `review`, `fix`); the server keeps its SHA-256 and pod IP in `worker_credentials` | While the worker is alive and holds a live lease on an `implement`, `review`, or `fix` step; revoked when the step finishes, its lease expires, a new pod registers, or the worker is marked `gone` | Not rotated; every pod gets a new one at registration | Authenticating agent sessions to the server's `/proxy/anthropic/` endpoint (`X-Api-Key` or `Authorization: Bearer`). Refused on every `/api/v1` route, during `gate` and other non-session steps, and after the session step ends. |
 | Database URL | Secret `factory/factory-database`; the server and its migrate init container | Until rotated | Updating the Secret and the database role, then restarting the server | Postgres. |
 | In-cluster Postgres password | Secret `factory/factory-postgres` (only with `postgres.enabled`) | Until rotated | [operations.md](../operations.md#in-cluster-postgres) | The in-cluster Postgres. |
 | The server's Kubernetes ServiceAccount token | The kubelet, in the server pod (mounted only with the launcher on) | One hour; the kubelet replaces it | The kubelet | Creating and deleting worker Jobs, reading their pods and logs, exec, and TokenReviews (`system:auth-delegator`). |
@@ -30,15 +31,21 @@ defaults ([operations.md](../operations.md#secrets)). The design of the worker r
 
 ## What a worker sandbox holds
 
-A worker pod holds the projected ServiceAccount token file, the model API key in the worker's environment, and,
-after registering, its worker credential in the worker's memory. It has no Kubernetes API token
-(`automountServiceAccountToken: false`, and the projected token's audience is not the API server's) and no shared
-API token. Code host tokens exist only in the worker's memory and in the git commands it runs.
+A worker pod holds the projected ServiceAccount token file, and, after registering, its worker credential (`fwc_...`)
+in the worker's memory. With the model proxy enabled (`ANTHROPIC_API_KEY` set on the server), the pod never mounts the
+real model API key: the server issues a per-sandbox model proxy token (`fmp_...`) at registration, kept in the worker's
+memory and passed to agent sessions as `ANTHROPIC_API_KEY` alongside `ANTHROPIC_BASE_URL`. Without the proxy, the pod
+mounts the real model API key in the worker's environment. The pod has no Kubernetes API token
+(`automountServiceAccountToken: false`, and the projected token's audience is not the API server's) and no shared API
+token. Code host tokens exist only in the worker's memory and in the git commands it runs.
 
-An agent session and the gate run in the same container, as the same user, as children of the worker. They can
-read the token file (spent) and, the session, the model key. The worker credential and code host tokens are out of
-their reach: the worker is non-dumpable, and git gets a token only after every other process is killed and the
-clone is reset. The details and what remains are in [worker.md](worker.md#the-session-boundary).
+An agent session and the gate run in the same container, as the same user, as children of the worker. They can read the
+token file (spent), and an agent session receives the model credential (`fmp_...` with the proxy, or the real key
+without it). The worker credential and code host tokens are out of their reach: the worker is non-dumpable, and git gets
+a token only after every other process is killed and the clone is reset. The details and what remains are in
+[worker.md](worker.md#the-session-boundary).
 
-The model key is the one credential a session holds by design. It does not expire and works from anywhere, so a
-session that sends it out gives it away until it is rotated. A per-sandbox or proxied key is #81.
+With the model proxy enabled, a leaked `fmp_...` token works only against the factory server's `/proxy/anthropic/`
+endpoint while that worker holds a live lease on an `implement`, `review`, or `fix` step. As soon as the step finishes
+(including before `gate` runs) or the lease expires, the token stops working, and it is always refused on `/api/v1`.
+Without the proxy, the real model key does not expire and works from anywhere until rotated.

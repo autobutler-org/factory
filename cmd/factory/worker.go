@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -50,6 +51,7 @@ func workerSetup(fs *flag.FlagSet) runner {
 	githubAPI := fs.String("github-api-url", codehost.DefaultGitHubAPI, "GitHub REST API base `URL`")
 	contained := fs.Bool("contained", false, "the worker has a container of its own (a sandbox Job): refuse to start unless sessions cannot read it, "+
 		"and kill every other process before git gets a code host token. Never on a shared machine")
+	modelProxy := fs.Bool("model-proxy", false, "route Anthropic sessions through the factory server's model API proxy using the per-sandbox token issued at registration")
 	return func(ctx context.Context, _ []string, s streams) int {
 		stderr := s.err
 		if *workDir == "" {
@@ -84,6 +86,10 @@ func workerSetup(fs *flag.FlagSet) runner {
 		var problems []string
 		for _, h := range chosen {
 			if err := h.Check(checkCtx); err != nil {
+				if *modelProxy && h.Name() == "claude-code" && errors.Is(err, harness.ErrNotLoggedIn) {
+					ready = append(ready, h)
+					continue
+				}
 				problems = append(problems, fmt.Sprintf("%s: %v", h.Name(), err))
 				continue
 			}
@@ -114,9 +120,10 @@ func workerSetup(fs *flag.FlagSet) runner {
 			Host: func(repo string, tokens func(context.Context) (string, error)) codehost.Host {
 				return codehost.GitHub{API: *githubAPI, Repo: repo, Tokens: tokens}
 			},
-			Output:    stderr,
-			Log:       logger,
-			Contained: *contained,
+			Output:     stderr,
+			Log:        logger,
+			Contained:  *contained,
+			ModelProxy: *modelProxy,
 		})
 		if err != nil {
 			logger.Error("worker stopped", "err", err)

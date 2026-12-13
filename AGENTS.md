@@ -21,6 +21,7 @@ internal/signin/    OIDC sign-in for people: the code flow with PKCE, ID token v
 internal/lease/     lease protocol rules (policy, claimant check, retry or give up); no SQL
 internal/plan/      the pure planner: work item to step graph, and which step may run next; no SQL
 internal/dora/      the pure delivery metrics (#23): DORA's four, lead time segments and rework over rows; no SQL
+internal/modelproxy/ the in-server Anthropic model API proxy (#81): authenticates per-sandbox fmp_... tokens, injects the real key, streams SSE unbuffered; no SQL
 internal/api/       the HTTP API handlers and middleware (docs/api.md); no SQL, no state rules
 internal/adapters/  the input adapter framework (#7): the Adapter interface, the Change vocabulary, Apply (through internal/work) and the webhook rate limit; no SQL, no source's payloads
 internal/adapters/github/ the GitHub adapter: X-Hub-Signature-256, and issues, dependency, pull request and review events to Changes; recorded payloads in testdata/

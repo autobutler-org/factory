@@ -79,8 +79,11 @@ type JobsConfig struct {
 	Resources corev1.ResourceRequirements
 	// ModelKeySecret names a Secret in Namespace whose key "api-key" is the
 	// model API key, given to the worker as ANTHROPIC_API_KEY. Empty gives
-	// the worker none.
+	// the worker none. Ignored when ModelProxy is true.
 	ModelKeySecret string
+	// ModelProxy tells worker pods to use the server's model API proxy
+	// (FACTORY_MODEL_PROXY=true) instead of mounting ModelKeySecret.
+	ModelProxy bool
 }
 
 // Jobs is a Runtime that runs each sandbox as a Kubernetes Job with one pod,
@@ -181,7 +184,11 @@ func (j *Jobs) job(name, key, image string) *batchv1.Job {
 		// kill what they leave before any push (#48).
 		{Name: "FACTORY_CONTAINED", Value: "true"},
 	}
-	env = append(env, secretEnv("ANTHROPIC_API_KEY", j.cfg.ModelKeySecret, modelKeySecretKey)...)
+	if j.cfg.ModelProxy {
+		env = append(env, corev1.EnvVar{Name: "FACTORY_MODEL_PROXY", Value: "true"})
+	} else {
+		env = append(env, secretEnv("ANTHROPIC_API_KEY", j.cfg.ModelKeySecret, modelKeySecretKey)...)
+	}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name, Namespace: j.cfg.Namespace, Labels: workerLabels(),

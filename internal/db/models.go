@@ -205,4 +205,6 @@ type WorkerCredential struct {
 	SandboxKey     string    `json:"sandbox_key"`
 	CredentialHash []byte    `json:"credential_hash"`
 	CreatedAt      time.Time `json:"created_at"`
+	ModelProxyHash []byte    `json:"model_proxy_hash"`
+	PodIp          string    `json:"pod_ip"`
 }

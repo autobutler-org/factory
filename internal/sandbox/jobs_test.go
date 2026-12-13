@@ -193,6 +193,37 @@ func TestJobsEnsureCreatesWorkerJob(t *testing.T) {
 	}
 }
 
+func TestJobsEnsureModelProxyOmitsSecretAndSetsEnv(t *testing.T) {
+	t.Parallel()
+	client := fake.NewClientset()
+	cfg := testConfig
+	cfg.ModelProxy = true
+	j, err := NewJobs(client, &rest.Config{Host: "https://kube.example:6443"}, cfg)
+	if err != nil {
+		t.Fatalf("NewJobs: %v", err)
+	}
+	if _, err := j.Ensure(t.Context(), "worker-p1", "item-1/o/r", ""); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	job, err := client.BatchV1().Jobs("factory-workers").Get(t.Context(), "worker-p1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	env := map[string]string{}
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+		if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil {
+			env[e.Name] = "secret:" + e.ValueFrom.SecretKeyRef.Name
+		}
+	}
+	if env["FACTORY_MODEL_PROXY"] != "true" {
+		t.Errorf("FACTORY_MODEL_PROXY = %q, want true", env["FACTORY_MODEL_PROXY"])
+	}
+	if v, ok := env["ANTHROPIC_API_KEY"]; ok {
+		t.Errorf("ANTHROPIC_API_KEY = %q, want it omitted when ModelProxy is true", v)
+	}
+}
+
 // TestJobsEnsureRunsTheChainsImage runs a sandbox in the image it is given
 // instead of the configured one; everything else stays the same.
 func TestJobsEnsureRunsTheChainsImage(t *testing.T) {

@@ -11,11 +11,14 @@ import (
 )
 
 const bindWorkerCredential = `-- name: BindWorkerCredential :one
-INSERT INTO worker_credentials (worker_id, pod_uid, sandbox_key, credential_hash)
-VALUES ($1, $2, $3, $4)
+INSERT INTO worker_credentials (worker_id, pod_uid, sandbox_key, credential_hash, model_proxy_hash, pod_ip)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (worker_id) DO UPDATE
 SET pod_uid = EXCLUDED.pod_uid, sandbox_key = EXCLUDED.sandbox_key,
-    credential_hash = EXCLUDED.credential_hash, created_at = now()
+    credential_hash = EXCLUDED.credential_hash,
+    model_proxy_hash = EXCLUDED.model_proxy_hash,
+    pod_ip = EXCLUDED.pod_ip,
+    created_at = now()
 WHERE worker_credentials.pod_uid <> EXCLUDED.pod_uid
 RETURNING worker_id
 `
@@ -25,16 +28,21 @@ type BindWorkerCredentialParams struct {
 	PodUid         string `json:"pod_uid"`
 	SandboxKey     string `json:"sandbox_key"`
 	CredentialHash []byte `json:"credential_hash"`
+	ModelProxyHash []byte `json:"model_proxy_hash"`
+	PodIp          string `json:"pod_ip"`
 }
 
-// Binds a worker to the pod it runs in, with a new credential. A pod binds
-// once: the same pod uid again changes nothing and returns no row.
+// Binds a worker to the pod it runs in, with a new credential and model proxy
+// token. A pod binds once: the same pod uid again changes nothing and returns
+// no row.
 func (q *Queries) BindWorkerCredential(ctx context.Context, arg BindWorkerCredentialParams) (string, error) {
 	row := q.db.QueryRow(ctx, bindWorkerCredential,
 		arg.WorkerID,
 		arg.PodUid,
 		arg.SandboxKey,
 		arg.CredentialHash,
+		arg.ModelProxyHash,
+		arg.PodIp,
 	)
 	var worker_id string
 	err := row.Scan(&worker_id)
@@ -607,5 +615,35 @@ func (q *Queries) WorkerByCredential(ctx context.Context, credentialHash []byte)
 	row := q.db.QueryRow(ctx, workerByCredential, credentialHash)
 	var i WorkerByCredentialRow
 	err := row.Scan(&i.WorkerID, &i.SandboxKey)
+	return i, err
+}
+
+const workerByModelProxyToken = `-- name: WorkerByModelProxyToken :one
+SELECT c.worker_id, c.sandbox_key, c.pod_ip
+FROM worker_credentials c
+JOIN workers w ON w.id = c.worker_id
+WHERE c.model_proxy_hash = $1
+  AND w.state <> 'gone'
+  AND EXISTS (
+      SELECT 1 FROM work_steps s
+      WHERE s.claimed_by = c.worker_id
+        AND s.state = 'running'
+        AND s.lease_expires_at > now()
+        AND s.kind IN ('implement', 'review', 'fix')
+  )
+`
+
+type WorkerByModelProxyTokenRow struct {
+	WorkerID   string `json:"worker_id"`
+	SandboxKey string `json:"sandbox_key"`
+	PodIp      string `json:"pod_ip"`
+}
+
+// The worker a model proxy token belongs to, while it is alive and holds a
+// live lease on an agent session step (implement, review, fix).
+func (q *Queries) WorkerByModelProxyToken(ctx context.Context, modelProxyHash []byte) (WorkerByModelProxyTokenRow, error) {
+	row := q.db.QueryRow(ctx, workerByModelProxyToken, modelProxyHash)
+	var i WorkerByModelProxyTokenRow
+	err := row.Scan(&i.WorkerID, &i.SandboxKey, &i.PodIp)
 	return i, err
 }

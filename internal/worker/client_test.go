@@ -48,7 +48,7 @@ func reply(status int, body string) func(http.ResponseWriter) {
 
 func TestClientProtocol(t *testing.T) {
 	rec, c := newRecorder(t, map[string]func(http.ResponseWriter){
-		"POST /api/v1/workers":               reply(200, `{"id":"w1","name":"n"}`),
+		"POST /api/v1/workers":               reply(200, `{"id":"w1","name":"n","credential":"fwc_c","model_proxy_token":"fmp_p","model_proxy_path":"/proxy/anthropic"}`),
 		"POST /api/v1/workers/w1/heartbeat":  reply(200, `{"held":["s1"],"lease_seconds":30}`),
 		"POST /api/v1/workers/w1/claim":      reply(200, `{"step":{"id":"s1","key":"o/r/gate","kind":"gate","params":{"repo":"o/r"},"sandbox_key":"i/o/r","attempts":1},"item":{"id":"i","source":null,"external_url":null,"title":"t","repos":["o/r"]},"results":{"o/r/workspace":{"branch":"b"}},"outputs":[{"id":3,"repo":"o/r","kind":"pull_request","url":"u","status":"open"}]}`),
 		"POST /api/v1/steps/s1/stage":        reply(200, `{}`),
@@ -58,9 +58,9 @@ func TestClientProtocol(t *testing.T) {
 		"POST /api/v1/workers/empty/claim":   reply(204, ``),
 	})
 	ctx := t.Context()
-	id, _, err := c.Register(ctx, "n", "v1", []string{"claude-code"})
-	if err != nil || id != "w1" {
-		t.Fatalf("Register = %q, %v", id, err)
+	reg, err := c.Register(ctx, "n", "v1", []string{"claude-code"})
+	if err != nil || reg.ID != "w1" || reg.Credential != "fwc_c" || reg.ModelProxyToken != "fmp_p" || reg.ModelProxyPath != "/proxy/anthropic" {
+		t.Fatalf("Register = %+v, %v", reg, err)
 	}
 	if got := rec.bodies["POST /api/v1/workers"]; !strings.Contains(got, `"kind":"cluster"`) || !strings.Contains(got, `"harnesses":["claude-code"]`) {
 		t.Errorf("register body = %s", got)
@@ -129,7 +129,7 @@ func TestClientErrors(t *testing.T) {
 		t.Errorf("CodehostToken = %v, want the server's code", err)
 	}
 	unreachable := &Client{URL: "http://127.0.0.1:1"}
-	if _, _, err := unreachable.Register(ctx, "n", "v", nil); err == nil || !strings.Contains(err.Error(), "reachable") {
+	if _, err := unreachable.Register(ctx, "n", "v", nil); err == nil || !strings.Contains(err.Error(), "reachable") {
 		t.Errorf("Register on a dead server = %v, want advice to check the server", err)
 	}
 }

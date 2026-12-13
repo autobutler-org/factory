@@ -30,3 +30,15 @@ func TestGateEnvKeepsTheBaseAndPointsHomeAtScratch(t *testing.T) {
 		t.Errorf("gateEnv changed its input: %q", environ)
 	}
 }
+
+func TestWithEnvReplacesAndAppendsWithoutMutatingInput(t *testing.T) {
+	in := []string{"PATH=/bin", "ANTHROPIC_API_KEY=old-key", "HOME=/home/a"}
+	got := withEnv(in, "ANTHROPIC_BASE_URL=http://factory:8080/proxy/anthropic", "ANTHROPIC_API_KEY=fmp_new")
+	want := []string{"PATH=/bin", "HOME=/home/a", "ANTHROPIC_BASE_URL=http://factory:8080/proxy/anthropic", "ANTHROPIC_API_KEY=fmp_new"}
+	if !slices.Equal(got, want) {
+		t.Errorf("withEnv = %q, want %q", got, want)
+	}
+	if in[1] != "ANTHROPIC_API_KEY=old-key" {
+		t.Errorf("withEnv mutated its input: %q", in)
+	}
+}

@@ -40,12 +40,16 @@
 // credential bound to its worker and sandbox key. That credential reaches
 // only the worker protocol routes, only for its own worker and chain, and
 // neither the shared token, an API token nor a session may act as a worker.
-// Config.ExcludeWorkerRoutes leaves worker-only routes unmounted and hides
-// readiness error details on a public listener. Config.TrustedProxies names
-// reverse proxies whose X-Forwarded-For and X-Forwarded-Proto headers are
-// honored for sign-in rate limiting, HSTS and HTTP-to-HTTPS redirects when
-// Config.PublicURL uses https. The package does not listen or manage the
-// server's lifetime; cmd/factory does.
+// Config.ExcludeWorkerRoutes leaves worker-only routes (including the model
+// proxy) unmounted and hides readiness error details on a public listener.
+// Config.TrustedProxies names reverse proxies whose X-Forwarded-For and
+// X-Forwarded-Proto headers are honored for sign-in rate limiting, HSTS and
+// HTTP-to-HTTPS redirects when Config.PublicURL uses https. With
+// Config.ModelProxy set (#81), the handler is mounted at Config.ModelProxyPath
+// (default /proxy/anthropic/) outside /api/v1 (unless ExcludeWorkerRoutes is
+// true), and pod registration returns the pod's per-sandbox model proxy token
+// (fmp_...), which is refused on every /api/v1 route. The package does not
+// listen or manage the server's lifetime; cmd/factory does.
 package api
 
 import (
@@ -73,13 +77,15 @@ import (
 	"github.com/autobutler-org/factory/internal/codehost"
 	"github.com/autobutler-org/factory/internal/doctor"
 	"github.com/autobutler-org/factory/internal/lease"
+	"github.com/autobutler-org/factory/internal/modelproxy"
 	"github.com/autobutler-org/factory/internal/sandbox"
 	"github.com/autobutler-org/factory/internal/signin"
 	"github.com/autobutler-org/factory/internal/work"
 )
 
-// MaxBodyBytes caps every request body but a step output upload, which
-// work.MaxStepOutputBytes caps.
+// MaxBodyBytes caps every request body except a step output upload
+// (work.MaxStepOutputBytes) and a model proxy request
+// (modelproxy.MaxBodyBytes).
 const MaxBodyBytes = 1 << 20
 
 // Config is what the API needs.
@@ -150,9 +156,18 @@ type Config struct {
 	// host.
 	PublicURL *url.URL
 	// ExcludeWorkerRoutes, when true, leaves worker-only protocol routes
-	// unmounted (404), refuses worker credentials and pod registration on
-	// this listener, and returns a generic message on /readyz errors.
+	// and the model proxy route unmounted (404), refuses worker credentials
+	// and pod registration on this listener, and returns a generic message
+	// on /readyz errors.
 	ExcludeWorkerRoutes bool
+	// ModelProxy, when set, is mounted at ModelProxyPath (default
+	// /proxy/anthropic/) outside /api/v1 authentication (unless
+	// ExcludeWorkerRoutes is true), and pod registration includes the
+	// worker's per-sandbox model proxy token.
+	ModelProxy http.Handler
+	// ModelProxyPath is the URL prefix where ModelProxy is mounted. Empty
+	// defaults to modelproxy.DefaultPath (/proxy/anthropic).
+	ModelProxyPath string
 }
 
 type ctxKey struct{}
@@ -174,6 +189,9 @@ func New(cfg Config) http.Handler {
 	})
 	mux.HandleFunc("GET /readyz", h.readyz)
 	mux.HandleFunc("POST /webhooks/{source}", h.webhook)
+	if cfg.ModelProxy != nil && !cfg.ExcludeWorkerRoutes {
+		mux.Handle(h.modelProxyPath()+"/", cfg.ModelProxy)
+	}
 	if cfg.UI != nil {
 		mux.Handle("/", cfg.UI)
 	} else {
@@ -224,6 +242,10 @@ type handlers struct {
 	adapters       map[string]adapters.Adapter
 	webhookLimiter *adapters.Limiter
 	limiter        *signin.Limiter
+}
+
+func (h handlers) modelProxyPath() string {
+	return strings.TrimSuffix(cmp.Or(h.cfg.ModelProxyPath, modelproxy.DefaultPath), "/")
 }
 
 // route is one /api/v1 route and the scope, its endpoint class, a person or
@@ -316,8 +338,11 @@ func (h handlers) observe(next http.Handler) http.Handler {
 			}
 		}
 		limit := int64(MaxBodyBytes)
-		if !h.cfg.ExcludeWorkerRoutes && isStepOutputUpload(r) {
+		switch {
+		case !h.cfg.ExcludeWorkerRoutes && isStepOutputUpload(r):
 			limit = work.MaxStepOutputBytes
+		case !h.cfg.ExcludeWorkerRoutes && h.cfg.ModelProxy != nil && strings.HasPrefix(r.URL.Path, h.modelProxyPath()+"/"):
+			limit = modelproxy.MaxBodyBytes
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(rec, r)
@@ -412,6 +437,8 @@ func (h handlers) authenticate(people, workers http.Handler) http.Handler {
 		got := sha256.Sum256([]byte(presented))
 		shared := h.cfg.Token != "" && hasBearer && subtle.ConstantTimeCompare(got[:], want[:]) == 1
 		switch {
+		case hasBearer && strings.HasPrefix(presented, work.ModelProxyPrefix):
+			h.unauthorized(w, r, `, error="invalid_token"`, "a model proxy token is valid only on the model proxy route, not /api/v1")
 		case identity && hasBearer && strings.HasPrefix(presented, work.CredentialPrefix):
 			p, err := h.cfg.Work.WorkerByCredential(r.Context(), presented)
 			if errors.Is(err, work.ErrNotFound) {

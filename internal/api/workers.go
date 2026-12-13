@@ -55,17 +55,24 @@ func (h handlers) registerPod(w http.ResponseWriter, r *http.Request, token stri
 		h.fail(w, r, err)
 		return
 	}
-	worker, credential, err := h.cfg.Work.RegisterPod(r.Context(), work.WorkerInput{Capabilities: req.Capabilities, Version: req.Version},
-		work.Pod{Sandbox: id.Sandbox, Key: id.Key, UID: id.PodUID})
+	reg, err := h.cfg.Work.RegisterPod(r.Context(), work.WorkerInput{Capabilities: req.Capabilities, Version: req.Version},
+		work.Pod{Sandbox: id.Sandbox, Key: id.Key, UID: id.PodUID, IP: id.PodIP})
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	h.cfg.Logger.InfoContext(r.Context(), "worker pod registered", "worker_id", worker.ID, "sandbox", id.Sandbox, "pod", id.Pod, "sandbox_key", id.Key)
-	writeJSON(w, http.StatusOK, struct {
+	h.cfg.Logger.InfoContext(r.Context(), "worker pod registered", "worker_id", reg.Worker.ID, "sandbox", id.Sandbox, "pod", id.Pod, "sandbox_key", id.Key)
+	reply := struct {
 		db.Worker
-		Credential string `json:"credential"`
-	}{worker, credential})
+		Credential      string `json:"credential"`
+		ModelProxyToken string `json:"model_proxy_token,omitempty"`
+		ModelProxyPath  string `json:"model_proxy_path,omitempty"`
+	}{Worker: reg.Worker, Credential: reg.Credential}
+	if h.cfg.ModelProxy != nil {
+		reply.ModelProxyToken = reg.ModelProxyToken
+		reply.ModelProxyPath = h.modelProxyPath()
+	}
+	writeJSON(w, http.StatusOK, reply)
 }
 
 func (h handlers) listWorkers(w http.ResponseWriter, r *http.Request) {

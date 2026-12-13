@@ -104,13 +104,17 @@ WHERE s.state = 'running' AND s.claimed_by IS NOT NULL
 ORDER BY s.started_at, s.id;
 
 -- name: BindWorkerCredential :one
--- Binds a worker to the pod it runs in, with a new credential. A pod binds
--- once: the same pod uid again changes nothing and returns no row.
-INSERT INTO worker_credentials (worker_id, pod_uid, sandbox_key, credential_hash)
-VALUES (@worker_id, @pod_uid, @sandbox_key, @credential_hash)
+-- Binds a worker to the pod it runs in, with a new credential and model proxy
+-- token. A pod binds once: the same pod uid again changes nothing and returns
+-- no row.
+INSERT INTO worker_credentials (worker_id, pod_uid, sandbox_key, credential_hash, model_proxy_hash, pod_ip)
+VALUES (@worker_id, @pod_uid, @sandbox_key, @credential_hash, @model_proxy_hash, @pod_ip)
 ON CONFLICT (worker_id) DO UPDATE
 SET pod_uid = EXCLUDED.pod_uid, sandbox_key = EXCLUDED.sandbox_key,
-    credential_hash = EXCLUDED.credential_hash, created_at = now()
+    credential_hash = EXCLUDED.credential_hash,
+    model_proxy_hash = EXCLUDED.model_proxy_hash,
+    pod_ip = EXCLUDED.pod_ip,
+    created_at = now()
 WHERE worker_credentials.pod_uid <> EXCLUDED.pod_uid
 RETURNING worker_id;
 
@@ -120,3 +124,19 @@ SELECT c.worker_id, c.sandbox_key
 FROM worker_credentials c
 JOIN workers w ON w.id = c.worker_id
 WHERE c.credential_hash = @credential_hash AND w.state <> 'gone';
+
+-- name: WorkerByModelProxyToken :one
+-- The worker a model proxy token belongs to, while it is alive and holds a
+-- live lease on an agent session step (implement, review, fix).
+SELECT c.worker_id, c.sandbox_key, c.pod_ip
+FROM worker_credentials c
+JOIN workers w ON w.id = c.worker_id
+WHERE c.model_proxy_hash = @model_proxy_hash
+  AND w.state <> 'gone'
+  AND EXISTS (
+      SELECT 1 FROM work_steps s
+      WHERE s.claimed_by = c.worker_id
+        AND s.state = 'running'
+        AND s.lease_expires_at > now()
+        AND s.kind IN ('implement', 'review', 'fix')
+  );

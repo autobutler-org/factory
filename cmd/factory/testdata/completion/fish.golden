@@ -101,6 +101,7 @@ complete -c factory -n "__factory_at 'worker'" -l contained
 complete -c factory -n "__factory_at 'worker'" -l git-url
 complete -c factory -n "__factory_at 'worker'" -l github-api-url
 complete -c factory -n "__factory_at 'worker'" -l harnesses
+complete -c factory -n "__factory_at 'worker'" -l model-proxy
 complete -c factory -n "__factory_at 'worker'" -l sandbox
 complete -c factory -n "__factory_at 'worker'" -l sandbox-key
 complete -c factory -n "__factory_at 'worker'" -l token-file
@@ -146,6 +147,7 @@ complete -c factory -n "__factory_at 'serve'" -l launcher-tolerations
 complete -c factory -n "__factory_at 'serve'" -l lease
 complete -c factory -n "__factory_at 'serve'" -l max-attempts
 complete -c factory -n "__factory_at 'serve'" -l metrics-addr
+complete -c factory -n "__factory_at 'serve'" -l model-proxy-upstream
 complete -c factory -n "__factory_at 'serve'" -l oidc-cli-client-id
 complete -c factory -n "__factory_at 'serve'" -l oidc-client-id
 complete -c factory -n "__factory_at 'serve'" -l oidc-issuer

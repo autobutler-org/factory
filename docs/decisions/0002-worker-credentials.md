@@ -132,8 +132,10 @@ than it looks on the cluster's runtime (filed as a follow-up).
   the repository code the gate runs (the gate command comes from the base branch, but `make check` runs the branch's
   Makefile). The gate is a check on an honest session, not a boundary. The pull request's CI, branch protection and
   a person's review are.
-- **The model key.** The session has it by design and can exfiltrate it to any host the egress policy allows (the
-  model API and GitHub). The gate is not given it, but a malicious session can leave it in the worktree for the gate.
+- **The model key.** Without the model proxy, the session has the real key by design and can exfiltrate it to any host
+  the egress policy allows (the model API and GitHub), or leave it in the worktree for the gate. With the in-server
+  model proxy (#81, implemented), the session only holds a per-sandbox `fmp_...` token that stops working as soon as
+  the `implement`, `review`, or `fix` step ends (before `gate` runs) and is refused on `/api/v1`.
 - **It rests on kernel behavior.** Non-dumpable protection is Linux semantics; gVisor implements its own. The worker
   tests it at startup with a real child process and refuses to start sessions when the read succeeds, so a runtime
   that differs fails closed rather than silently.
@@ -167,8 +169,8 @@ one implement and open_pr, after it in none.
 
 - [#82](https://github.com/autobutler-org/factory/issues/82): run sessions and the gate in a second container
   (option (a)) if the cluster's runtime does not honor non-dumpable, or to stop depending on the sweep.
-- [#81](https://github.com/autobutler-org/factory/issues/81): a per-sandbox or proxied model key, so a session's copy
-  is short-lived or useless outside its pod.
+- [#81](https://github.com/autobutler-org/factory/issues/81) (implemented): in-server Anthropic model API proxy
+  (`/proxy/anthropic/`) with per-sandbox tokens (`fmp_...`) bound to live `implement`, `review`, and `fix` step leases.
 
 ## Rollout
 

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/autobutler-org/factory/internal/db"
 	"github.com/autobutler-org/factory/internal/doctor"
 	"github.com/autobutler-org/factory/internal/lease"
+	"github.com/autobutler-org/factory/internal/modelproxy"
 	"github.com/autobutler-org/factory/internal/sandbox"
 	"github.com/autobutler-org/factory/internal/server"
 	"github.com/autobutler-org/factory/internal/signin"
@@ -28,6 +30,7 @@ import (
 const (
 	shutdownTimeout = 10 * time.Second
 	apiTokenEnv     = "FACTORY_API_TOKEN"
+	modelAPIKeyEnv  = "ANTHROPIC_API_KEY"
 )
 
 func serveCommand() command {
@@ -60,7 +63,11 @@ in-cluster config.`,
   FACTORY_JIRA_WEBHOOK_SECRET
                        the Jira webhook's secret. When set, POST
                        /webhooks/jira takes deliveries for the projects in
-                       --jira-projects.`,
+                       --jira-projects.
+  ANTHROPIC_API_KEY    when set, the server proxies Anthropic model API calls
+                       at /proxy/anthropic/ for worker sandboxes using
+                       per-sandbox tokens, and worker pods do not mount the
+                       real key. Environment only.`,
 		fromEnv: true,
 		setup:   serveSetup,
 	}
@@ -84,6 +91,7 @@ func serveSetup(fs *flag.FlagSet) runner {
 	webhookOrgs := fs.String("github-webhook-orgs", "", "comma-separated repository `owners` the factory takes work for: the only owners whose GitHub webhooks POST /webhooks/github takes (required with "+
 		webhookSecretEnv+"), and whose repositories enqueued work may name. Unset, enqueued work may name any repository")
 	labelPrefix := fs.String("github-label-prefix", "factory:", "`prefix` of the GitHub issue labels that name a state: design, ready and blocked")
+	modelProxyUpstream := fs.String("model-proxy-upstream", modelproxy.DefaultUpstream, "Anthropic API base `URL` for the model proxy (used when "+modelAPIKeyEnv+" is set)")
 	jira := addJiraFlags(fs)
 	launch := addLauncherFlags(fs)
 	signIn := addSignInFlags(fs)
@@ -147,6 +155,29 @@ func serveSetup(fs *flag.FlagSet) runner {
 		if err != nil {
 			fmt.Fprintf(stderr, "factory serve: %v\nRun 'factory serve --help' for usage.\n", err)
 			return 2
+		}
+		proxyUpstreamURL, err := parseUpstreamURL(*modelProxyUpstream)
+		if err != nil {
+			fmt.Fprintf(stderr, "factory serve: --model-proxy-upstream %v\nRun 'factory serve --help' for usage.\n", err)
+			return 2
+		}
+		modelAPIKey := os.Getenv(modelAPIKeyEnv)
+		if modelAPIKey != "" && *launch.enabled {
+			modelKeySecretSet := false
+			fs.Visit(func(f *flag.Flag) {
+				if f.Name == "launcher-model-key-secret" {
+					modelKeySecretSet = true
+				}
+			})
+			if modelKeySecretSet && *launch.modelKeySecret != "" {
+				fmt.Fprintf(stderr, "factory serve: --launcher-model-key-secret cannot be set with %s: "+
+					"when %s is set on the server, worker pods use the model proxy instead of mounting the real key. "+
+					"Unset --launcher-model-key-secret (or FACTORY_LAUNCHER_MODEL_KEY_SECRET), or unset %s.\n",
+					modelAPIKeyEnv, modelAPIKeyEnv, modelAPIKeyEnv)
+				return 2
+			}
+			jobsConfig.ModelProxy = true
+			jobsConfig.ModelKeySecret = ""
 		}
 		app, commitIdentity, err := githubApp(*appID, *appKeyFile, *githubAPI)
 		if err != nil {
@@ -224,6 +255,26 @@ func serveSetup(fs *flag.FlagSet) runner {
 			apiConfig.Sandboxes = jobs
 			// The launcher's workers authenticate as their pods (#15).
 			apiConfig.IdentifyWorker = jobs.Identify
+		}
+		if modelAPIKey != "" {
+			proxyHandler, err := modelproxy.New(modelproxy.Config{
+				Upstream: proxyUpstreamURL,
+				APIKey:   modelAPIKey,
+				Logger:   logger,
+				Authenticate: func(ctx context.Context, tok string) (modelproxy.Principal, error) {
+					p, err := svc.WorkerByModelProxyToken(ctx, tok)
+					if err != nil {
+						return modelproxy.Principal{}, err
+					}
+					return modelproxy.Principal{WorkerID: p.WorkerID, SandboxKey: p.SandboxKey, PodIP: p.PodIP}, nil
+				},
+			})
+			if err != nil {
+				fmt.Fprintf(stderr, "factory serve: %v\n", err)
+				return 1
+			}
+			apiConfig.ModelProxy = proxyHandler
+			logger.Info("model proxy on", "upstream", proxyUpstreamURL.String())
 		}
 		tel, err := telemetry.New(version, tracing)
 		if err != nil {
@@ -498,4 +549,12 @@ func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
 		prefixes = append(prefixes, p.Masked())
 	}
 	return prefixes, nil
+}
+
+func parseUpstreamURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("%q must be an http:// or https:// URL, for example %s", raw, modelproxy.DefaultUpstream)
+	}
+	return u, nil
 }

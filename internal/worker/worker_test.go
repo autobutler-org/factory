@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -243,5 +245,54 @@ func TestRunContinuesTheClaimsTrace(t *testing.T) {
 	}
 	if tp := s.traceparents["POST /api/v1/workers/w1/claim"]; tp != "" {
 		t.Errorf("the claim was sent with traceparent %q, want none", tp)
+	}
+}
+
+func TestRunModelProxyFailsFastWhenServerReturnsNoToken(t *testing.T) {
+	s := &fakeServer{leaseSec: "300"}
+	cfg := runConfig(t, serve(t, s.handler("")), nil)
+	cfg.ModelProxy = true
+	err := Run(t.Context(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "ANTHROPIC_API_KEY") || !strings.Contains(err.Error(), "--model-proxy") {
+		t.Fatalf("Run = %v, want actionable error naming ANTHROPIC_API_KEY and --model-proxy", err)
+	}
+}
+
+func TestSessionReceivesModelProxyEnvAndGateDoesNot(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "stale-process-key")
+	t.Setenv("ANTHROPIC_BASE_URL", "https://stale.example")
+
+	h := &harness.Fake{HarnessName: "claude-code"}
+	e := &executor{
+		cfg:             Config{Harnesses: []harness.Harness{h}, IdleLimit: time.Minute, Log: testLogger(t)},
+		exhausted:       map[string]bool{},
+		modelProxyURL:   "http://factory:8080/proxy/anthropic",
+		modelProxyToken: "fmp_sandboxtoken",
+	}
+	if err := e.session(t.Context(), t.TempDir(), "do the work", time.Minute); err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	if len(h.Requests) != 1 {
+		t.Fatalf("harness requests = %d, want 1", len(h.Requests))
+	}
+	env := h.Requests[0].Env
+	if !slices.Contains(env, "ANTHROPIC_BASE_URL=http://factory:8080/proxy/anthropic") {
+		t.Errorf("session env missing proxy ANTHROPIC_BASE_URL: %q", env)
+	}
+	if !slices.Contains(env, "ANTHROPIC_API_KEY=fmp_sandboxtoken") {
+		t.Errorf("session env missing proxy ANTHROPIC_API_KEY: %q", env)
+	}
+	if slices.Contains(env, "ANTHROPIC_API_KEY=stale-process-key") || slices.Contains(env, "ANTHROPIC_BASE_URL=https://stale.example") {
+		t.Errorf("session env kept stale values: %q", env)
+	}
+	// Process environment must remain untouched; gateEnv must carry neither.
+	if os.Getenv("ANTHROPIC_API_KEY") != "stale-process-key" {
+		t.Errorf("session mutated process environment")
+	}
+	gate := gateEnv(os.Environ(), t.TempDir())
+	for _, entry := range gate {
+		if strings.HasPrefix(entry, "ANTHROPIC_") {
+			t.Errorf("gateEnv leaked %q", entry)
+		}
 	}
 }

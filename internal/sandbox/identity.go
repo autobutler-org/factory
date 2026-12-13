@@ -33,6 +33,8 @@ type Identity struct {
 	Key string
 	// Pod and PodUID are the pod the token is bound to.
 	Pod, PodUID string
+	// PodIP is the pod's cluster IP, as reported by its status.
+	PodIP string
 }
 
 // Identify verifies a worker pod's projected ServiceAccount token with a
@@ -97,7 +99,7 @@ func (j *Jobs) Identify(ctx context.Context, token string) (Identity, error) {
 	if job.Labels[labelManagedBy] != managedByValue || job.Labels[labelName] != nameValue || key == "" {
 		return Identity{}, fmt.Errorf("%w: Job %s is not a factory worker's: the launcher did not create it", ErrUnauthenticated, jobName)
 	}
-	return Identity{Sandbox: job.Name, Key: key, Pod: pod.Name, PodUID: podUID}, nil
+	return Identity{Sandbox: job.Name, Key: key, Pod: pod.Name, PodUID: podUID, PodIP: pod.Status.PodIP}, nil
 }
 
 func first(v authnv1.ExtraValue) string {

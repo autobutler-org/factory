@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,5 +66,51 @@ func TestBearerReadsTheFileOnEveryRequest(t *testing.T) {
 	t.Setenv("FACTORY_API_TOKEN", "from-env")
 	if got, _ := bearer("")(); got != "from-env" {
 		t.Errorf("env token = %q", got)
+	}
+}
+
+func TestWorkerModelProxyAllowsLoggedOutClaude(t *testing.T) {
+	dir := t.TempDir()
+	claudeBin := filepath.Join(dir, "claude")
+	script := "#!/bin/sh\necho '{\"loggedIn\":false}'\nexit 1\n"
+	if err := os.WriteFile(claudeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+
+	// Without --model-proxy, logged-out claude fails the harness check.
+	var stderr bytes.Buffer
+	if got := run(t.Context(), []string{"worker", "--url", "http://127.0.0.1:1", "--harnesses", "claude-code"}, &bytes.Buffer{}, &stderr); got != 1 {
+		t.Fatalf("without --model-proxy: exit code = %d, want 1", got)
+	}
+	if !strings.Contains(stderr.String(), "no agent harness can run") {
+		t.Errorf("without --model-proxy: stderr = %q, want harness check failure", stderr.String())
+	}
+
+	// With --model-proxy, logged-out claude passes the harness check and moves on to registration.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"nope"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	stderr.Reset()
+	if got := run(t.Context(), []string{"worker", "--url", srv.URL, "--harnesses", "claude-code", "--model-proxy"}, &bytes.Buffer{}, &stderr); got != 1 {
+		t.Fatalf("with --model-proxy: exit code = %d, want 1", got)
+	}
+	if strings.Contains(stderr.String(), "no agent harness can run") {
+		t.Errorf("with --model-proxy: stderr = %q, did not expect harness check failure", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "register") {
+		t.Errorf("with --model-proxy: stderr = %q, want it to reach registration", stderr.String())
+	}
+
+	// With --model-proxy and no claude binary installed, harness check still fails.
+	t.Setenv("PATH", t.TempDir())
+	stderr.Reset()
+	if got := run(t.Context(), []string{"worker", "--url", "http://127.0.0.1:1", "--harnesses", "claude-code", "--model-proxy"}, &bytes.Buffer{}, &stderr); got != 1 {
+		t.Fatalf("missing claude with --model-proxy: exit code = %d, want 1", got)
+	}
+	if !strings.Contains(stderr.String(), "no agent harness can run") {
+		t.Errorf("missing claude with --model-proxy: stderr = %q, want harness check failure", stderr.String())
 	}
 }

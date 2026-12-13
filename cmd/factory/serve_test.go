@@ -25,6 +25,7 @@ func TestServeRefusesBeforeListening(t *testing.T) {
 	t.Setenv(webhookSecretEnv, "")
 	t.Setenv(jiraWebhookSecretEnv, "")
 	t.Setenv(oidcSecretEnv, "")
+	t.Setenv(modelAPIKeyEnv, "")
 	oidc := []string{"--oidc-issuer", "https://id.example", "--oidc-client-id", "factory", "--oidc-roles", "admins=admin", "--public-url", "https://factory.example"}
 	tests := []struct {
 		name       string
@@ -71,6 +72,7 @@ func TestServeRefusesBeforeListening(t *testing.T) {
 		{name: "valid internal addr passes validation", args: []string{"--internal-addr", "127.0.0.1:8081"}, wantCode: 1, wantStderr: db.ErrNoDatabaseURL.Error()},
 		{name: "bad public url without oidc", args: []string{"--public-url", "factory.example.com"}, wantCode: 2, wantStderr: "--public-url"},
 		{name: "valid public url without oidc passes validation", args: []string{"--public-url", "https://factory.example.com"}, wantCode: 1, wantStderr: db.ErrNoDatabaseURL.Error()},
+		{name: "bad model proxy upstream", args: []string{"--model-proxy-upstream", "api.anthropic.com"}, wantCode: 2, wantStderr: "--model-proxy-upstream"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -257,5 +259,27 @@ func TestServeRefusesAnUnreachableIssuer(t *testing.T) {
 	}, &stdout, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "--oidc-issuer") || strings.Contains(stderr.String(), "s3cret") {
 		t.Errorf("exit %d, stderr %q; want 1, naming --oidc-issuer and never the secret", code, stderr.String())
+	}
+}
+
+func TestServeRefusesLauncherModelKeySecretWithModelProxy(t *testing.T) {
+	t.Setenv("FACTORY_API_TOKEN", "")
+	t.Setenv(db.DatabaseURLEnv, "")
+	t.Setenv(modelAPIKeyEnv, "sk-ant-super-secret")
+	base := []string{"serve", "--launcher", "--launcher-image", "w:1", "--launcher-server-url", "http://f:8080"}
+
+	// Explicitly setting --launcher-model-key-secret alongside ANTHROPIC_API_KEY is a usage error.
+	var stdout, stderr bytes.Buffer
+	code := run(t.Context(), append(slices.Clone(base), "--launcher-model-key-secret", "factory-model-api-key"), &stdout, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "--launcher-model-key-secret") || strings.Contains(stderr.String(), "sk-ant-super-secret") {
+		t.Errorf("explicit flag: exit %d, stderr %q; want 2 naming --launcher-model-key-secret and never the key", code, stderr.String())
+	}
+
+	// Leaving --launcher-model-key-secret at its default passes validation (and fails later outside a cluster).
+	stdout.Reset()
+	stderr.Reset()
+	code = run(t.Context(), base, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "--launcher=false") {
+		t.Errorf("default flag: exit %d, stderr %q; want 1 (in-cluster config)", code, stderr.String())
 	}
 }
