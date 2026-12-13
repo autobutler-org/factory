@@ -10,7 +10,7 @@
 
 # Go: keep in step with the go line of go.mod and Dockerfile.worker.
 # renovate: datasource=golang-version depName=go
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 ARG WORKER_IMAGE=factory-worker:dev
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS build
