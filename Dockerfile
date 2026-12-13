@@ -12,7 +12,7 @@ COPY web ./
 # Writes /src/internal/server/public, which the Go build embeds.
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5 AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
