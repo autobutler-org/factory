@@ -131,6 +131,99 @@ func TestClientEnvHarnessAndGateIsolation(t *testing.T) {
 	}
 }
 
+func TestEnvPreviewIsolationAndProcessGroupCancel(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "server-anthropic-key")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "server-claude-token")
+	t.Setenv("XAI_API_KEY", "server-xai-key")
+	t.Setenv("FACTORY_API_TOKEN", "should-never-leak")
+	t.Setenv("PORT", "9999")
+	t.Setenv("HOST", "127.0.0.1")
+
+	client, _ := startTestServer(t)
+
+	for _, tc := range []struct {
+		name   string
+		runner Runner
+	}{
+		{name: "remote", runner: client},
+		{name: "local", runner: Local{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := tc.runner.Run(t.Context(), Spec{
+				Argv: []string{"sh", "-c", `
+					printf "port=%s host=%s key=%s claude=%s xai=%s tok=%s extra=%s" \
+						"$PORT" "$HOST" "$ANTHROPIC_API_KEY" "$CLAUDE_CODE_OAUTH_TOKEN" "$XAI_API_KEY" "$FACTORY_API_TOKEN" "$OTHER_SECRET"
+					mkdir -p "$HOME/cache" && touch "$HOME/cache/f" && chmod -R a-w "$HOME/cache"
+				`},
+				Dir:     t.TempDir(),
+				EnvMode: EnvPreview,
+				ExtraEnv: []string{
+					"PORT=3000",
+					"HOST=0.0.0.0",
+					"ANTHROPIC_API_KEY=must-not-pass",
+					"FACTORY_API_TOKEN=must-not-pass",
+					"OTHER_SECRET=blocked",
+				},
+				Stdout: &out,
+			})
+			if err != nil {
+				t.Fatalf("EnvPreview Run: %v", err)
+			}
+			if want := "port=3000 host=0.0.0.0 key= claude= xai= tok= extra="; out.String() != want {
+				t.Errorf("EnvPreview output = %q, want %q", out.String(), want)
+			}
+		})
+	}
+
+	// Verify context cancellation kills the entire preview process group.
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- client.Run(ctx, Spec{
+			Argv:     []string{"sh", "-c", "sleep 300 &\necho $! > child.tmp\nmv child.tmp child.pid\nwait\n"},
+			Dir:      dir,
+			EnvMode:  EnvPreview,
+			ExtraEnv: []string{"PORT=3000", "HOST=0.0.0.0"},
+		})
+	}()
+
+	var pid int
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if b, err := os.ReadFile(filepath.Join(dir, "child.pid")); err == nil {
+			if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+				pid = n
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("child.pid was never written")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("EnvPreview Run after cancel = %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("EnvPreview Run did not return after cancel")
+	}
+
+	goneDeadline := time.Now().Add(5 * time.Second)
+	for !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		if time.Now().After(goneDeadline) {
+			t.Fatalf("preview grandchild pid %d survived cancellation", pid)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 func TestClientNotFoundAndExitCode(t *testing.T) {
 	client, _ := startTestServer(t)
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -611,4 +612,62 @@ func TestJobsExecErrors(t *testing.T) {
 			t.Error("Exec with no command succeeded, want an error")
 		}
 	})
+}
+
+func TestJobsEnsurePreviewLabelsAndName(t *testing.T) {
+	t.Parallel()
+	dnsLabel := regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+
+	keys := []string{
+		"b2e9c0de-0000-4000-8000-000000000001/autobutler-org/factory/preview",
+		"b2e9c0de-0000-4000-8000-000000000001/autobutler-org/very-long-repository-name-that-would-exceed-dns-limits/preview",
+		"item_1/Org.Name/Repo_Name/preview",
+	}
+	for _, key := range keys {
+		name := PreviewJobName(key)
+		if len(name) > 50 {
+			t.Errorf("PreviewJobName(%q) = %q (len %d), want <= 50", key, name, len(name))
+		}
+		if !dnsLabel.MatchString(name) {
+			t.Errorf("PreviewJobName(%q) = %q, not a valid DNS label", key, name)
+		}
+		if !strings.HasPrefix(name, "fw-") || !strings.Contains(name, "-preview-") {
+			t.Errorf("PreviewJobName(%q) = %q, want fw-...-preview-... shape", key, name)
+		}
+		if name2 := PreviewJobName(key); name2 == name {
+			t.Errorf("PreviewJobName(%q) returned duplicate %q", key, name)
+		}
+	}
+
+	j, client := newTestJobs(t)
+	prevKey := "b2e9c0de-0000-4000-8000-000000000001/o/web/preview"
+	prevName := PreviewJobName(prevKey)
+	if _, err := j.Ensure(t.Context(), prevName, prevKey, ""); err != nil {
+		t.Fatalf("Ensure preview: %v", err)
+	}
+	prevJob, err := client.BatchV1().Jobs("factory-workers").Get(t.Context(), prevName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get preview job: %v", err)
+	}
+	if prevJob.Labels[LabelPreview] != "true" {
+		t.Errorf("preview job labels = %v, want %s=true", prevJob.Labels, LabelPreview)
+	}
+	if prevJob.Spec.Template.Labels[LabelPreview] != "true" {
+		t.Errorf("preview pod template labels = %v, want %s=true", prevJob.Spec.Template.Labels, LabelPreview)
+	}
+
+	// Normal Jobs must not carry LabelPreview.
+	if _, err := j.Ensure(t.Context(), "worker-norm", "b2e9c0de-0000-4000-8000-000000000001/o/web", ""); err != nil {
+		t.Fatalf("Ensure normal: %v", err)
+	}
+	normJob, err := client.BatchV1().Jobs("factory-workers").Get(t.Context(), "worker-norm", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get normal job: %v", err)
+	}
+	if _, ok := normJob.Labels[LabelPreview]; ok {
+		t.Errorf("normal job unexpectedly carries %s: %v", LabelPreview, normJob.Labels)
+	}
+	if _, ok := normJob.Spec.Template.Labels[LabelPreview]; ok {
+		t.Errorf("normal pod template unexpectedly carries %s: %v", LabelPreview, normJob.Spec.Template.Labels)
+	}
 }

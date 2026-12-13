@@ -103,14 +103,30 @@ func TestContract(t *testing.T) {
 		list(t, "pulls"+q, got, want)
 	}
 
-	if code, _ := call(t, s, http.MethodPost, "/issues/1/comments", `{"body":"hi"}`); code != http.StatusCreated {
+	code, got = call(t, s, http.MethodPost, "/issues/1/comments", `{"body":"hi"}`)
+	if code != http.StatusCreated {
 		t.Errorf("POST comment = %d, want 201", code)
 	}
+	commentID := int64(hasKeys(t, "comment", got, "id", "body")["id"].(float64))
 	if code, _ := call(t, s, http.MethodPost, "/issues/9/comments", `{"body":"hi"}`); code != http.StatusNotFound {
 		t.Errorf("POST comment on a missing pull = %d, want 404", code)
 	}
-	if _, comments := s.Snapshot(); len(comments[1]) != 1 || comments[1][0] != "hi" {
-		t.Errorf("comments = %v, want hi on pull 1", comments)
+	code, got = call(t, s, http.MethodGet, "/issues/1/comments", "")
+	if code != http.StatusOK || len(list(t, "comments", got, 1)) != 1 {
+		t.Errorf("GET comments = %d %v, want 200 with 1 item", code, got)
+	}
+	if code, _ := call(t, s, http.MethodGet, "/issues/9/comments", ""); code != http.StatusNotFound {
+		t.Errorf("GET comments on missing pull = %d, want 404", code)
+	}
+	code, got = call(t, s, http.MethodPatch, "/issues/comments/"+strconv.FormatInt(commentID, 10), `{"body":"updated"}`)
+	if code != http.StatusOK || hasKeys(t, "updated comment", got, "id", "body")["body"] != "updated" {
+		t.Errorf("PATCH comment = %d %v, want 200 updated", code, got)
+	}
+	if code, _ := call(t, s, http.MethodPatch, "/issues/comments/999", `{"body":"nope"}`); code != http.StatusNotFound {
+		t.Errorf("PATCH missing comment = %d, want 404", code)
+	}
+	if _, comments := s.Snapshot(); len(comments[1]) != 1 || comments[1][0] != "updated" {
+		t.Errorf("comments = %v, want updated on pull 1", comments)
 	}
 
 	if code, got := call(t, s, http.MethodPatch, "/pulls/1", `{"base":"release"}`); code != http.StatusOK || hasKeys(t, "pull", got, "base")["base"].(map[string]any)["ref"] != "release" {

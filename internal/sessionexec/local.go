@@ -75,8 +75,15 @@ func (Local) Run(ctx context.Context, spec Spec) error {
 func resolveEnv(spec Spec) (env []string, cleanup func(), err error) {
 	if spec.Env != nil {
 		env = spec.Env
-		if spec.EnvMode == EnvHarness && len(spec.ExtraEnv) > 0 {
-			env = WithEnv(env, spec.ExtraEnv...)
+		switch spec.EnvMode {
+		case EnvHarness:
+			if len(spec.ExtraEnv) > 0 {
+				env = WithEnv(env, spec.ExtraEnv...)
+			}
+		case EnvPreview:
+			if allowed := filterPreviewExtra(spec.ExtraEnv); len(allowed) > 0 {
+				env = WithEnv(env, allowed...)
+			}
 		}
 		return env, nil, nil
 	}
@@ -95,6 +102,12 @@ func resolveEnv(spec Spec) (env []string, cleanup func(), err error) {
 			return nil, nil, fmt.Errorf("create gate scratch directory: %w", err)
 		}
 		return GateEnv(os.Environ(), scratch), func() { _ = RemoveTree(scratch) }, nil
+	case EnvPreview:
+		scratch, err := os.MkdirTemp("", "factory-preview-")
+		if err != nil {
+			return nil, nil, fmt.Errorf("create preview scratch directory: %w", err)
+		}
+		return PreviewEnv(os.Environ(), scratch, spec.ExtraEnv), func() { _ = RemoveTree(scratch) }, nil
 	default:
 		return nil, nil, fmt.Errorf("sessionexec: unknown env mode %q", spec.EnvMode)
 	}

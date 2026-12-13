@@ -13,15 +13,20 @@
 //     system/poller;
 //  1. runs the server-side steps (merge) through the step protocol, as the
 //     server's own worker, with the code host (when a GitHub App is set);
-//  2. plans ready items while there is room under the sandbox cap, since a
+//  2. expires active previews whose TTL has elapsed (work.Service.ExpirePreviews);
+//  3. plans ready items while there is room under the normal sandbox cap, since a
 //     sandbox's worker claims only its own chain and never plans an item;
-//  3. starts one sandbox for every chain (sandbox key) with a runnable step
-//     and no live sandbox, up to the cap (sandbox.Reconcile), in the image
-//     the chain's repository names when AllowedImages allows it, or the
-//     runtime's default; a chain whose image is not allowed blocks its item;
-//  4. destroys a live sandbox only when its chain has no step left to run,
-//     under the item's lock (work.Service.EndIdleSandbox), and one that has
-//     stayed pending past PendingTimeout, whose worker never started.
+//  4. starts one sandbox for every normal chain with a runnable step and no live
+//     sandbox up to MaxSandboxes, and one preview sandbox for every runnable
+//     preview chain up to MaxPreviews and MaxPreviewsPerRepo (so previews never
+//     starve build or review workers), in the image the chain's repository names
+//     when AllowedImages allows it, or the runtime's default; a chain whose image
+//     is not allowed blocks its item;
+//  5. destroys obsolete preview sandboxes immediately (stopped, expired, failed,
+//     or restarted), destroys idle normal sandboxes only when their chain has no
+//     step left to run (work.Service.EndIdleSandbox), and destroys sandboxes that
+//     stayed pending past PendingTimeout;
+//  6. syncs in-place pull request comments for live and recently ended previews.
 //
 // A pass holds a Postgres advisory lock, so with several server replicas
 // one pass runs at a time. It does not claim sandbox steps, pick which step a
@@ -35,6 +40,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/autobutler-org/factory/internal/codehost"
@@ -55,8 +61,15 @@ type Launcher struct {
 	Pool *pgxpool.Pool
 	// Runtime starts and destroys sandboxes.
 	Runtime sandbox.Runtime
-	// MaxSandboxes caps the live sandboxes.
+	// MaxSandboxes caps the live build/review worker sandboxes.
 	MaxSandboxes int
+	// MaxPreviews caps the live preview sandboxes across all repositories.
+	// Preview sandboxes are accounted separately from MaxSandboxes so previews
+	// never starve build/review workers. Zero disables preview sandboxes.
+	MaxPreviews int
+	// MaxPreviewsPerRepo caps the live preview sandboxes for any single
+	// repository. Zero applies no per-repository cap.
+	MaxPreviewsPerRepo int
 	// Capabilities are what the launched workers can run: an item whose
 	// requirements are not all here is neither planned nor given a sandbox.
 	Capabilities []string
@@ -84,9 +97,14 @@ type Launcher struct {
 	ChecksGrace time.Duration
 	// Logger receives one line per pass that changed something.
 	Logger *slog.Logger
+	// Now returns the current time for preview TTL checks. Nil uses time.Now.
+	Now func() time.Time
 
 	// lastPoll is when this process last polled. Each replica keeps its own.
 	lastPoll time.Time
+
+	commentMu      sync.Mutex
+	syncedComments map[string]string
 }
 
 // Report counts what one pass did.
@@ -95,15 +113,24 @@ type Report struct {
 	// nothing.
 	Locked bool
 	// Polled counts the changes the code host poll made.
-	Polled      int
-	ServerSteps int
-	Planned     int
-	Started     []string
-	Stopped     []string
+	Polled          int
+	ServerSteps     int
+	PreviewsExpired int
+	CommentsSynced  int
+	Planned         int
+	Started         []string
+	Stopped         []string
 }
 
 func (r Report) changed() bool {
-	return r.Polled+r.ServerSteps+r.Planned+len(r.Started)+len(r.Stopped) > 0
+	return r.Polled+r.ServerSteps+r.PreviewsExpired+r.CommentsSynced+r.Planned+len(r.Started)+len(r.Stopped) > 0
+}
+
+func (l *Launcher) now() time.Time {
+	if l.Now != nil {
+		return l.Now()
+	}
+	return time.Now().UTC()
 }
 
 // Pass runs one pass, unless another replica is running one.
@@ -137,6 +164,12 @@ func (l *Launcher) pass(ctx context.Context) (Report, error) {
 			return r, err
 		}
 	}
+	expired, err := l.Work.ExpirePreviews(ctx, l.now())
+	if err != nil {
+		return r, err
+	}
+	r.PreviewsExpired = len(expired)
+
 	sandboxes, err := l.Runtime.List(ctx)
 	if err != nil {
 		return r, err
@@ -145,11 +178,18 @@ func (l *Launcher) pass(ctx context.Context) (Report, error) {
 	if err != nil {
 		return r, err
 	}
+	normalSandboxes, previewSandboxes := partitionSandboxes(sandboxes)
+	previewSandboxes, err = l.cleanupPreviewSandboxes(ctx, previewSandboxes, &r)
+	if err != nil {
+		return r, err
+	}
+
 	runnable, err := l.Work.RunnableSandboxes(ctx, l.Capabilities)
 	if err != nil {
 		return r, err
 	}
-	p := sandbox.Reconcile(sandboxes, runnable, l.MaxSandboxes)
+	normalRunnable, previewRunnable := partitionKeys(runnable)
+	p := sandbox.Reconcile(normalSandboxes, normalRunnable, l.MaxSandboxes)
 	if p.Free > 0 {
 		if r.Planned, err = l.Work.StartReady(ctx, l.Capabilities, p.Free); err != nil {
 			return r, err
@@ -158,27 +198,14 @@ func (l *Launcher) pass(ctx context.Context) (Report, error) {
 			if runnable, err = l.Work.RunnableSandboxes(ctx, l.Capabilities); err != nil {
 				return r, err
 			}
-			p = sandbox.Reconcile(sandboxes, runnable, l.MaxSandboxes)
+			normalRunnable, previewRunnable = partitionKeys(runnable)
+			p = sandbox.Reconcile(normalSandboxes, normalRunnable, l.MaxSandboxes)
 		}
 	}
 	for _, key := range p.Start {
-		image, err := l.Work.SandboxImage(ctx, key)
-		if err != nil {
+		if err := l.startSandbox(ctx, key, &r); err != nil {
 			return r, err
 		}
-		if image != "" {
-			if err := sandbox.AllowImage(image, l.AllowedImages); err != nil {
-				if err := l.block(ctx, key, err); err != nil {
-					return r, err
-				}
-				continue
-			}
-		}
-		sb, err := l.Runtime.Ensure(ctx, sandboxName(), key, image)
-		if err != nil {
-			return r, fmt.Errorf("start a sandbox for %s: %w", key, err)
-		}
-		r.Started = append(r.Started, sb.Name)
 	}
 	for _, sb := range p.Stop {
 		ended, err := l.Work.EndIdleSandbox(ctx, sb.Key, func(ctx context.Context) error { return l.Runtime.Destroy(ctx, sb.Name) })
@@ -189,7 +216,41 @@ func (l *Launcher) pass(ctx context.Context) (Report, error) {
 			r.Stopped = append(r.Stopped, sb.Name)
 		}
 	}
+	for _, key := range reconcilePreviews(previewSandboxes, previewRunnable, l.MaxPreviews, l.MaxPreviewsPerRepo) {
+		if err := l.startSandbox(ctx, key, &r); err != nil {
+			return r, err
+		}
+	}
+	if l.Host != nil {
+		synced, err := l.syncPreviewComments(ctx)
+		r.CommentsSynced = synced
+		if err != nil {
+			return r, err
+		}
+	}
 	return r, nil
+}
+
+func (l *Launcher) startSandbox(ctx context.Context, key string, r *Report) error {
+	image, err := l.Work.SandboxImage(ctx, key)
+	if err != nil {
+		return err
+	}
+	if image != "" {
+		if err := sandbox.AllowImage(image, l.AllowedImages); err != nil {
+			return l.block(ctx, key, err)
+		}
+	}
+	name := sandboxName()
+	if sandbox.IsPreviewKey(key) {
+		name = sandbox.PreviewJobName(key)
+	}
+	sb, err := l.Runtime.Ensure(ctx, name, key, image)
+	if err != nil {
+		return fmt.Errorf("start a sandbox for %s: %w", key, err)
+	}
+	r.Started = append(r.Started, sb.Name)
+	return nil
 }
 
 // block moves the item of the chain with the given sandbox key to blocked, because
@@ -253,7 +314,7 @@ func (l *Launcher) Run(ctx context.Context, interval time.Duration) {
 		case err != nil && ctx.Err() == nil:
 			l.Logger.Error("launcher pass failed", "err", err)
 		case r.changed():
-			l.Logger.Info("launcher pass", "polled", r.Polled, "server_steps", r.ServerSteps, "planned", r.Planned, "started", r.Started, "stopped", r.Stopped)
+			l.Logger.Info("launcher pass", "polled", r.Polled, "server_steps", r.ServerSteps, "previews_expired", r.PreviewsExpired, "comments_synced", r.CommentsSynced, "planned", r.Planned, "started", r.Started, "stopped", r.Stopped)
 		}
 	}
 }

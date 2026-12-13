@@ -20,11 +20,15 @@ package codehost
 import (
 	"context"
 	"errors"
+	"strings"
 )
 
 // ErrFileNotFound is returned by ReadFile for a path the branch does not
 // have. Any other ReadFile error means the code host could not be read.
 var ErrFileNotFound = errors.New("file not found")
+
+// ErrCommentNotFound is returned by UpdateComment when no comment has the given ID.
+var ErrCommentNotFound = errors.New("comment not found")
 
 // Host is one repository on a code host, seen with one worker's token.
 type Host interface {
@@ -38,6 +42,13 @@ type Host interface {
 	OpenPull(ctx context.Context, title, body, head, base string) (Pull, error)
 	// Comment posts a comment on pull request number.
 	Comment(ctx context.Context, number int, body string) error
+	// ListComments lists comments on pull request number.
+	ListComments(ctx context.Context, number int) ([]IssueComment, error)
+	// CreateComment posts a comment on pull request number and returns its ID.
+	CreateComment(ctx context.Context, number int, body string) (int64, error)
+	// UpdateComment replaces the body of comment commentID. Returns
+	// ErrCommentNotFound if the comment does not exist.
+	UpdateComment(ctx context.Context, commentID int64, body string) error
 	// CheckRuns lists the latest check run for each name on sha.
 	CheckRuns(ctx context.Context, sha string) ([]CheckRun, error)
 	// JobLog reads the end of the log of the Actions job behind check run id.
@@ -107,4 +118,42 @@ type Protection struct {
 	// RequiredApprovals is how many approving reviews a pull request needs
 	// before it can merge. Zero requires none.
 	RequiredApprovals int
+}
+
+// IssueComment is one comment on a pull request or issue.
+type IssueComment struct {
+	ID   int64  `json:"id"`
+	Body string `json:"body"`
+}
+
+// UpsertComment updates an existing comment in place or creates a new one on
+// pull request number, returning the comment's ID. When commentID > 0, it tries
+// UpdateComment first (falling back to search/create on ErrCommentNotFound).
+// Otherwise, when marker != "", it searches ListComments for a comment whose
+// body contains marker and updates it. Otherwise it calls CreateComment.
+func UpsertComment(ctx context.Context, h Host, number int, commentID int64, marker, body string) (int64, error) {
+	if commentID > 0 {
+		err := h.UpdateComment(ctx, commentID, body)
+		if err == nil {
+			return commentID, nil
+		}
+		if !errors.Is(err, ErrCommentNotFound) {
+			return 0, err
+		}
+	}
+	if marker != "" {
+		comments, err := h.ListComments(ctx, number)
+		if err != nil {
+			return 0, err
+		}
+		for _, c := range comments {
+			if strings.Contains(c.Body, marker) {
+				if err := h.UpdateComment(ctx, c.ID, body); err != nil {
+					return 0, err
+				}
+				return c.ID, nil
+			}
+		}
+	}
+	return h.CreateComment(ctx, number, body)
 }

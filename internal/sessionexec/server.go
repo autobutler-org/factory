@@ -159,7 +159,7 @@ func (s *Server) handleExec(ctx context.Context, conn net.Conn, dec *json.Decode
 		if len(req.ExtraEnv) > 0 {
 			env = WithEnv(env, req.ExtraEnv...)
 		}
-	case EnvGate:
+	case EnvGate, EnvPreview:
 		scratch := s.scratchPath()
 		if err := RemoveTree(scratch); err != nil {
 			_ = w.send(event{Type: eventExit, Code: -1, Error: fmt.Sprintf("clear gate scratch directory: %v", err)})
@@ -170,7 +170,11 @@ func (s *Server) handleExec(ctx context.Context, conn net.Conn, dec *json.Decode
 			return
 		}
 		defer func() { _ = RemoveTree(scratch) }()
-		env = GateEnv(os.Environ(), scratch)
+		if req.EnvMode == EnvPreview {
+			env = PreviewEnv(os.Environ(), scratch, req.ExtraEnv)
+		} else {
+			env = GateEnv(os.Environ(), scratch)
+		}
 	default:
 		_ = w.send(event{Type: eventExit, Code: -1, Error: fmt.Sprintf("invalid env_mode %q", req.EnvMode)})
 		return

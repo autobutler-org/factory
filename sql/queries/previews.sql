@@ -31,9 +31,58 @@ SELECT * FROM work_previews WHERE state IN ('starting', 'ready') ORDER BY create
 
 -- name: ListExpiredPreviews :many
 SELECT * FROM work_previews
-WHERE state IN ('starting', 'ready') AND expires_at <= now()
+WHERE state IN ('starting', 'ready') AND expires_at <= @now
 ORDER BY expires_at
 LIMIT @max_rows;
+
+-- name: ListActivePreviewsForItemRepo :many
+SELECT * FROM work_previews
+WHERE work_item_id = @work_item_id AND lower(repo) = lower(@repo) AND state IN ('starting', 'ready')
+ORDER BY created_at DESC, id;
+
+-- name: PreviewSandboxEnded :one
+SELECT (
+    coalesce(bool_or(state IN ('stopped', 'failed')), false)
+    AND NOT coalesce(bool_or(state IN ('starting', 'ready')), false)
+)::boolean
+FROM work_previews
+WHERE work_item_id = @work_item_id
+  AND (pod_name = @sandbox_name::text OR left(pod_name, length(@sandbox_name::text) + 1) = @sandbox_name::text || '-');
+
+-- name: ListPreviewsForCommentSync :many
+WITH latest_previews AS (
+    SELECT DISTINCT ON (work_item_id, lower(repo))
+        id, work_item_id, repo, branch, commit_sha, port, url, state, stop_reason,
+        pr_comment_id, expires_at, stopped_at
+    FROM work_previews
+    ORDER BY work_item_id, lower(repo), created_at DESC, id DESC
+),
+latest_pulls AS (
+    SELECT DISTINCT ON (work_item_id, lower(repo))
+        work_item_id, repo, url, status
+    FROM work_outputs
+    WHERE kind = 'pull_request'
+    ORDER BY work_item_id, lower(repo), id DESC
+),
+prior_comments AS (
+    SELECT work_item_id, lower(repo) AS repo_lower, max(pr_comment_id)::bigint AS max_comment_id
+    FROM work_previews
+    WHERE pr_comment_id > 0
+    GROUP BY work_item_id, lower(repo)
+)
+SELECT p.id, p.work_item_id, p.repo, p.branch, p.commit_sha, p.port, p.url,
+       p.state, p.stop_reason, p.expires_at,
+       p.pr_comment_id AS own_comment_id,
+       coalesce(nullif(p.pr_comment_id, 0), pc.max_comment_id, 0)::bigint AS effective_comment_id,
+       o.url AS pr_url, o.status AS pr_status
+FROM latest_previews p
+JOIN latest_pulls o ON o.work_item_id = p.work_item_id AND lower(o.repo) = lower(p.repo)
+LEFT JOIN prior_comments pc ON pc.work_item_id = p.work_item_id AND pc.repo_lower = lower(p.repo)
+WHERE o.status = 'open'
+   OR (coalesce(nullif(p.pr_comment_id, 0), pc.max_comment_id, 0) > 0
+       AND p.stopped_at IS NOT NULL
+       AND p.stopped_at >= now() - interval '1 hour')
+ORDER BY p.work_item_id, p.repo;
 
 -- name: StopPreview :one
 UPDATE work_previews

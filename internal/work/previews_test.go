@@ -335,3 +335,98 @@ func TestPreviewStopsOnStateTransition(t *testing.T) {
 		t.Errorf("previews after transition = %+v, %v; want stopped with state_changed", previews, err)
 	}
 }
+
+func TestPreviewExpireRestartAndCommentID(t *testing.T) {
+	ctx := context.Background()
+	svc := newPreviewService(t, map[string]string{
+		"o/web": "gate = \"make check\"\n\n[preview]\ncommand = \"make preview\"\nport = 3000\nttl = \"1h\"\n",
+	})
+	res, err := svc.Upsert(ctx, work.NewItem{Title: "Preview helpers", Repos: []string{"o/web"}}, work.Actor{Kind: work.ActorUser, ID: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemID := res.Item.ID
+	cl, workerID := advanceToPreview(t, svc, itemID, "o/web")
+
+	p, err := svc.ReportPreview(ctx, cl.Step.ID, workerID, work.PreviewReportInput{
+		Port:      3000,
+		Branch:    "feat/x",
+		CommitSHA: "sha-1",
+		State:     work.PreviewReady,
+		TTL:       time.Hour,
+	}, "preview.factory.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	active, err := svc.ActivePreviews(ctx)
+	if err != nil || len(active) != 1 || active[0].ID != p.ID {
+		t.Fatalf("ActivePreviews = %+v, %v", active, err)
+	}
+	if err := svc.SetPreviewCommentID(ctx, p.ID, 42); err != nil {
+		t.Fatalf("SetPreviewCommentID: %v", err)
+	}
+
+	// Same commit SHA does not restart.
+	if restarted, err := svc.RestartPreviewForCommit(ctx, itemID, "o/web", "sha-1", work.Actor{Kind: work.ActorSystem, ID: "poller"}); err != nil || restarted {
+		t.Fatalf("RestartPreviewForCommit same SHA = %v, %v; want false", restarted, err)
+	}
+	// New commit SHA stops the preview with new_commit and resets the step to ready.
+	if restarted, err := svc.RestartPreviewForCommit(ctx, itemID, "o/web", "sha-2", work.Actor{Kind: work.ActorSystem, ID: "poller"}); err != nil || !restarted {
+		t.Fatalf("RestartPreviewForCommit new SHA = %v, %v; want true", restarted, err)
+	}
+	if st := step(t, svc, itemID, "o/web/preview").State; st != plan.Ready {
+		t.Errorf("preview step after commit restart = %s, want ready", st)
+	}
+	// Old sandbox is now obsolete even though the preview step is ready for a new pod.
+	destroyed := false
+	ended, err := svc.EndObsoletePreviewSandbox(ctx, itemID+"/o/web/preview", "worker-prev1", func(context.Context) error {
+		destroyed = true
+		return nil
+	})
+	if err != nil || !ended || !destroyed {
+		t.Errorf("EndObsoletePreviewSandbox(old) = %v, destroyed=%v, err=%v; want true", ended, destroyed, err)
+	}
+
+	// Claim fresh preview and expire it past TTL.
+	reg2, err := svc.RegisterPod(ctx, work.WorkerInput{
+		Capabilities: work.Capabilities{Harnesses: []string{"claude-code"}},
+	}, work.Pod{
+		Sandbox: "worker-prev2",
+		Key:     itemID + "/o/web/preview",
+		Name:    "worker-prev2-pod",
+		UID:     "uid-prev-2",
+		IP:      "10.244.1.100",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl2, ok := claimStep(t, svc, reg2.Worker.ID, itemID+"/o/web/preview")
+	if !ok {
+		t.Fatal("failed to claim reset preview step")
+	}
+	if _, err := svc.ReportPreview(ctx, cl2.Step.ID, reg2.Worker.ID, work.PreviewReportInput{
+		Port:      3000,
+		Branch:    "feat/x",
+		CommitSHA: "sha-2",
+		State:     work.PreviewReady,
+		TTL:       time.Hour,
+	}, "preview.factory.test"); err != nil {
+		t.Fatal(err)
+	}
+	// Fresh sandbox is NOT obsolete.
+	if ended, err := svc.EndObsoletePreviewSandbox(ctx, itemID+"/o/web/preview", "worker-prev2", func(context.Context) error {
+		t.Error("active preview sandbox must not be destroyed")
+		return nil
+	}); err != nil || ended {
+		t.Errorf("EndObsoletePreviewSandbox(active) = %v, %v; want false", ended, err)
+	}
+
+	expired, err := svc.ExpirePreviews(ctx, time.Now().UTC().Add(2*time.Hour))
+	if err != nil || len(expired) != 1 || expired[0].StopReason != "ttl_expired" {
+		t.Fatalf("ExpirePreviews = %+v, %v; want 1 ttl_expired", expired, err)
+	}
+	if st := step(t, svc, itemID, "o/web/preview").State; st != plan.Canceled {
+		t.Errorf("preview step after expiry = %s, want canceled", st)
+	}
+}

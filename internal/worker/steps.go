@@ -27,6 +27,8 @@ const (
 	stageGatePassed      = "gate_passed"
 	stagePROpened        = "pr_opened"
 	stageReview          = "review"
+	stagePreviewStarting = "preview_starting"
+	stagePreviewReady    = "preview_ready"
 )
 
 // stepRun is one claimed step and what it was handed.

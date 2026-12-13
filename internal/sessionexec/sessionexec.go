@@ -1,9 +1,10 @@
-// Package sessionexec runs agent sessions and repository gate commands, either
-// locally as child processes or in a separate session container over a Unix
-// domain socket. It builds scrubbed session and gate environments, streams
-// stdout and stderr, enforces process-group teardown on exit or cancellation,
-// and normalizes group permissions on the shared workspace so the worker uid
-// can read and remove files written by the session uid.
+// Package sessionexec runs agent sessions, repository gate commands, and live
+// preview servers, either locally as child processes or in a separate session
+// container over a Unix domain socket. It builds scrubbed session, gate, and
+// preview environments, streams stdout and stderr, enforces process-group
+// teardown on exit or cancellation, and normalizes group permissions on the
+// shared workspace so the worker uid can read and remove files written by the
+// session uid.
 //
 // The package does not know about HTTP, CLI flags, or SQL.
 package sessionexec
@@ -23,6 +24,10 @@ const (
 	// with HOME and TMPDIR pointed at a fresh scratch directory. Spec.ExtraEnv
 	// is never applied.
 	EnvGate = "gate"
+	// EnvPreview selects the preview server environment: the scrubbed gate
+	// environment plus only the allowlisted preview variables (PORT and HOST)
+	// from Spec.ExtraEnv.
+	EnvPreview = "preview"
 
 	// DefaultSocketPath is where the session container listens inside a worker pod.
 	DefaultSocketPath = "/run/factory-session/exec.sock"
@@ -41,11 +46,12 @@ type Spec struct {
 	// Env, when non-nil, is the full environment for Local runs. Remote runs
 	// always build the environment on the server from EnvMode.
 	Env []string
-	// EnvMode selects EnvHarness or EnvGate when Env is nil (and always on
-	// remote runs).
+	// EnvMode selects EnvHarness, EnvGate, or EnvPreview when Env is nil (and
+	// always on remote runs).
 	EnvMode string
-	// ExtraEnv layers KEY=VALUE overrides on top of EnvHarness only; it is
-	// ignored for EnvGate.
+	// ExtraEnv layers KEY=VALUE overrides on top of EnvHarness, or only
+	// allowlisted preview keys (PORT, HOST) on top of EnvPreview; it is ignored
+	// for EnvGate.
 	ExtraEnv []string
 	// Stdin is delivered as the command's standard input when non-empty.
 	Stdin []byte

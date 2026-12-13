@@ -471,3 +471,191 @@ func failPreviewStep(ctx context.Context, q *db.Queries, item db.WorkItem, step 
 	}
 	return step, nil
 }
+
+const maxExpiredPreviews = 100
+
+// ExpirePreviews stops active previews whose expires_at is at or before now
+// with stop reason "ttl_expired", cancels their preview steps, and records
+// preview_stopped events.
+func (s *Service) ExpirePreviews(ctx context.Context, now time.Time) ([]Preview, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	expired, err := db.New(s.pool).ListExpiredPreviews(ctx, db.ListExpiredPreviewsParams{
+		Now:     now,
+		MaxRows: maxExpiredPreviews,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list expired previews: %w", err)
+	}
+	out := make([]Preview, 0, len(expired))
+	for _, row := range expired {
+		err := s.inTx(ctx, func(q *db.Queries) error {
+			if _, err := q.GetItemForUpdate(ctx, row.WorkItemID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				return fmt.Errorf("lock %s: %w", row.WorkItemID, err)
+			}
+			stopped, err := q.StopPreview(ctx, db.StopPreviewParams{ID: row.ID, StopReason: "ttl_expired"})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("expire preview %s: %w", row.ID, err)
+			}
+			if err := recordStoppedPreviews(ctx, q, stopped.WorkItemID, []db.WorkPreview{stopped}, "ttl_expired", launcher, true); err != nil {
+				return err
+			}
+			out = append(out, previewFromDB(stopped))
+			return nil
+		})
+		if err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+// ActivePreviews returns all currently starting or ready previews across all items.
+func (s *Service) ActivePreviews(ctx context.Context) ([]Preview, error) {
+	rows, err := db.New(s.pool).ListActivePreviews(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list active previews: %w", err)
+	}
+	out := make([]Preview, len(rows))
+	for i, r := range rows {
+		out[i] = previewFromDB(r)
+	}
+	return out, nil
+}
+
+// SetPreviewCommentID stores the pull request comment ID synced for previewID.
+func (s *Service) SetPreviewCommentID(ctx context.Context, previewID string, commentID int64) error {
+	if err := db.New(s.pool).SetPreviewCommentID(ctx, db.SetPreviewCommentIDParams{
+		ID:          previewID,
+		PrCommentID: commentID,
+	}); err != nil {
+		return fmt.Errorf("set preview comment id: %w", err)
+	}
+	return nil
+}
+
+// PreviewsForCommentSync returns the latest preview per (work_item_id, repo)
+// whose pull request comment should be synced.
+func (s *Service) PreviewsForCommentSync(ctx context.Context) ([]db.ListPreviewsForCommentSyncRow, error) {
+	rows, err := db.New(s.pool).ListPreviewsForCommentSync(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list previews for comment sync: %w", err)
+	}
+	return rows, nil
+}
+
+// RestartPreviewForCommit stops any active preview for (itemID, repo) whose
+// recorded commit SHA differs from newSHA (reason "new_commit") and resets the
+// repository's preview step to ready so the launcher starts a fresh preview.
+func (s *Service) RestartPreviewForCommit(ctx context.Context, itemID, repo, newSHA string, actor Actor) (bool, error) {
+	newSHA = strings.TrimSpace(newSHA)
+	if newSHA == "" {
+		return false, nil
+	}
+	restarted := false
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		item, err := q.GetItemForUpdate(ctx, itemID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("lock %s: %w", itemID, err)
+		}
+		if !active(item.State) {
+			return nil
+		}
+		activePreviews, err := q.ListActivePreviewsForItemRepo(ctx, db.ListActivePreviewsForItemRepoParams{
+			WorkItemID: item.ID,
+			Repo:       repo,
+		})
+		if err != nil {
+			return fmt.Errorf("list active previews for %s: %w", repo, err)
+		}
+		stale := false
+		for _, p := range activePreviews {
+			if p.CommitSha != "" && p.CommitSha != newSHA {
+				stale = true
+				break
+			}
+		}
+		if !stale {
+			return nil
+		}
+		if _, err := stopRepoPreviews(ctx, q, item.ID, repo, "new_commit", actor, false); err != nil {
+			return err
+		}
+		graph, err := q.CurrentGraph(ctx, item.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			restarted = true
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read current graph: %w", err)
+		}
+		steps, err := q.ListPreviewSteps(ctx, graph.ID)
+		if err != nil {
+			return fmt.Errorf("list preview steps: %w", err)
+		}
+		for _, st := range steps {
+			if strings.EqualFold(parsePreviewStepParams(st.Params).Repo, repo) {
+				if _, err := q.ResetPreviewStep(ctx, st.ID); err != nil {
+					return fmt.Errorf("reset preview step: %w", err)
+				}
+				break
+			}
+		}
+		restarted = true
+		return nil
+	})
+	return restarted, err
+}
+
+// EndObsoletePreviewSandbox calls end to destroy a live preview sandbox if its
+// preview step has no pending/ready/running step left, OR if this specific
+// sandbox already recorded a stopped/failed preview row (for example after a
+// restart or new commit). It holds the item's row lock while end runs.
+func (s *Service) EndObsoletePreviewSandbox(ctx context.Context, key, sandboxName string, end func(context.Context) error) (bool, error) {
+	itemID, _, _ := strings.Cut(key, "/")
+	ended := false
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		hasItem := false
+		if uuidPattern.MatchString(itemID) {
+			if _, err := q.GetItemForUpdate(ctx, itemID); err == nil {
+				hasItem = true
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("lock %s: %w", itemID, err)
+			}
+		}
+		n, err := q.UnfinishedSandboxSteps(ctx, key)
+		if err != nil {
+			return fmt.Errorf("count unfinished steps of %s: %w", key, err)
+		}
+		obsolete := n == 0
+		if !obsolete && hasItem && sandboxName != "" {
+			prevEnded, err := q.PreviewSandboxEnded(ctx, db.PreviewSandboxEndedParams{
+				WorkItemID:  itemID,
+				SandboxName: sandboxName,
+			})
+			if err != nil {
+				return fmt.Errorf("check ended preview sandbox %s: %w", sandboxName, err)
+			}
+			obsolete = prevEnded
+		}
+		if !obsolete {
+			return nil
+		}
+		if err := end(ctx); err != nil {
+			return err
+		}
+		ended = true
+		return nil
+	})
+	return ended, err
+}

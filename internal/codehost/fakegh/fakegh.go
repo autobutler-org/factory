@@ -83,12 +83,13 @@ type Server struct {
 	mu sync.Mutex
 	// tokens maps each accepted token to when it expires. A zero time
 	// never expires.
-	tokens   map[string]time.Time
-	pulls    []Pull
-	comments map[int][]string // by pull request number
-	calls    []string
-	checks   []CheckRun
-	logs     map[int64]string // by job ID
+	tokens        map[string]time.Time
+	pulls         []Pull
+	comments      map[int][]storedComment // by pull request number
+	nextCommentID int64
+	calls         []string
+	checks        []CheckRun
+	logs          map[int64]string // by job ID
 	// merges is how many merge calls landed, and mergeMethod is the last one.
 	merges      int
 	mergeMethod string
@@ -120,12 +121,17 @@ func New(t testing.TB, repo, token string) *Server {
 	return s
 }
 
+type storedComment struct {
+	ID   int64
+	Body string
+}
+
 // Handler returns a fake for repo ("owner/name") that is not started and
 // accepts no token until Accept or a minted one. fail is called for each
 // call the fake does not expect. cmd/fakegh serves it.
 func Handler(repo string, fail func(format string, args ...any)) *Server {
 	owner, _, _ := strings.Cut(repo, "/")
-	return &Server{fail: fail, owner: owner, repo: repo, tokens: map[string]time.Time{}, comments: map[int][]string{}}
+	return &Server{fail: fail, owner: owner, repo: repo, tokens: map[string]time.Time{}, comments: map[int][]storedComment{}}
 }
 
 // Accepts reports whether token is accepted and not expired.
@@ -249,8 +255,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"number": i.Number, "title": i.Title, "body": i.Body, "state": "open",
 			"html_url": "https://github.com/" + s.repo + "/issues/" + parts[1], "repository_url": "https://api.github.com/repos/" + s.repo,
 		})
+	case r.Method == http.MethodGet && len(parts) == 3 && parts[0] == "issues" && parts[2] == "comments":
+		s.listComments(w, r, parts[1])
 	case r.Method == http.MethodPost && len(parts) == 3 && parts[0] == "issues" && parts[2] == "comments":
 		s.comment(w, r, parts[1])
+	case r.Method == http.MethodPatch && len(parts) == 3 && parts[0] == "issues" && parts[1] == "comments":
+		s.editComment(w, r, parts[2])
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/branches/") && strings.HasSuffix(path, "/protection"):
 		branch := strings.TrimSuffix(strings.TrimPrefix(path, "/branches/"), "/protection")
 		n, ok := s.approvals[branch]
@@ -426,6 +436,21 @@ func (s *Server) editPull(w http.ResponseWriter, r *http.Request, number string)
 	writeJSON(w, http.StatusOK, p.reply())
 }
 
+func (s *Server) listComments(w http.ResponseWriter, r *http.Request, number string) {
+	const docs = "https://docs.github.com/rest/issues/comments#list-issue-comments"
+	p := s.pull(number)
+	if p == nil {
+		writeError(w, http.StatusNotFound, "Not Found", docs)
+		return
+	}
+	items := page(r, s.comments[p.Number])
+	out := make([]map[string]any, len(items))
+	for i, c := range items {
+		out[i] = map[string]any{"id": c.ID, "body": c.Body, "user": map[string]string{"type": "Bot"}}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) comment(w http.ResponseWriter, r *http.Request, number string) {
 	const docs = "https://docs.github.com/rest/issues/comments#create-an-issue-comment"
 	p := s.pull(number)
@@ -440,8 +465,36 @@ func (s *Server) comment(w http.ResponseWriter, r *http.Request, number string) 
 		writeError(w, http.StatusUnprocessableEntity, "Validation Failed", docs)
 		return
 	}
-	s.comments[p.Number] = append(s.comments[p.Number], c.Body)
-	writeJSON(w, http.StatusCreated, map[string]any{"id": len(s.comments[p.Number]), "body": c.Body, "user": map[string]string{"type": "Bot"}})
+	s.nextCommentID++
+	id := s.nextCommentID
+	s.comments[p.Number] = append(s.comments[p.Number], storedComment{ID: id, Body: c.Body})
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "body": c.Body, "user": map[string]string{"type": "Bot"}})
+}
+
+func (s *Server) editComment(w http.ResponseWriter, r *http.Request, commentID string) {
+	const docs = "https://docs.github.com/rest/issues/comments#update-an-issue-comment"
+	id, err := strconv.ParseInt(commentID, 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "Not Found", docs)
+		return
+	}
+	var c struct {
+		Body string `json:"body"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&c); err != nil || c.Body == "" {
+		writeError(w, http.StatusUnprocessableEntity, "Validation Failed", docs)
+		return
+	}
+	for num, list := range s.comments {
+		for i := range list {
+			if list[i].ID == id {
+				s.comments[num][i].Body = c.Body
+				writeJSON(w, http.StatusOK, map[string]any{"id": id, "body": c.Body, "user": map[string]string{"type": "Bot"}})
+				return
+			}
+		}
+	}
+	writeError(w, http.StatusNotFound, "Not Found", docs)
 }
 
 func (s *Server) merge(w http.ResponseWriter, r *http.Request, number string) {
@@ -583,7 +636,11 @@ func (s *Server) Snapshot() ([]Pull, map[int][]string) {
 	defer s.mu.Unlock()
 	comments := map[int][]string{}
 	for k, cs := range s.comments {
-		comments[k] = slices.Clone(cs)
+		bodies := make([]string, len(cs))
+		for i, c := range cs {
+			bodies[i] = c.Body
+		}
+		comments[k] = bodies
 	}
 	return slices.Clone(s.pulls), comments
 }

@@ -140,7 +140,47 @@ func (g GitHub) OpenPull(ctx context.Context, title, body, head, base string) (P
 // Comment uses GitHub's issue comments endpoint, which serves the
 // conversation of a pull request under the pull request's number.
 func (g GitHub) Comment(ctx context.Context, number int, body string) error {
-	return g.do(ctx, http.MethodPost, fmt.Sprintf("/issues/%d/comments", number), map[string]string{"body": body}, nil)
+	_, err := g.CreateComment(ctx, number, body)
+	return err
+}
+
+// ListComments lists all comments on pull request number, following pages.
+func (g GitHub) ListComments(ctx context.Context, number int) ([]IssueComment, error) {
+	var all []IssueComment
+	for page := 1; ; page++ {
+		if page > 20 {
+			return nil, fmt.Errorf("too many comment pages for pull request %d", number)
+		}
+		q := url.Values{}
+		q.Set("per_page", strconv.Itoa(pageSize))
+		q.Set("page", strconv.Itoa(page))
+		var comments []IssueComment
+		endpoint := fmt.Sprintf("/issues/%d/comments?%s", number, q.Encode())
+		if err := g.do(ctx, http.MethodGet, endpoint, nil, &comments); err != nil {
+			return nil, err
+		}
+		all = append(all, comments...)
+		if len(comments) < pageSize {
+			return all, nil
+		}
+	}
+}
+
+// CreateComment posts a comment on pull request number and returns its ID.
+func (g GitHub) CreateComment(ctx context.Context, number int, body string) (int64, error) {
+	var created IssueComment
+	err := g.do(ctx, http.MethodPost, fmt.Sprintf("/issues/%d/comments", number), map[string]string{"body": body}, &created)
+	return created.ID, err
+}
+
+// UpdateComment replaces the body of issue comment commentID.
+func (g GitHub) UpdateComment(ctx context.Context, commentID int64, body string) error {
+	err := g.do(ctx, http.MethodPatch, fmt.Sprintf("/issues/comments/%d", commentID), map[string]string{"body": body}, nil)
+	var status *statusError
+	if errors.As(err, &status) && status.code == http.StatusNotFound {
+		return fmt.Errorf("comment %d: %w", commentID, ErrCommentNotFound)
+	}
+	return err
 }
 
 // CheckRuns follows pages until a short page comes back.
