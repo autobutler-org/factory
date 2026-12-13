@@ -86,6 +86,9 @@ const (
 	// Revert reports that a revert of the pull request Pull merged:
 	// ExternalURL is the revert, At when it merged.
 	Revert = "revert"
+	// Ignore does nothing and records Reason on the delivery, so an adapter
+	// can explain why it left an event alone (such as an unknown status).
+	Ignore = "ignore"
 )
 
 // Change is one thing a delivery asks of the factory. A Change names its
@@ -104,7 +107,7 @@ type Change struct {
 	Repos       []string
 	State       string
 
-	// Transition: the state to move to, and why.
+	// Transition and Ignore: the state to move to, and why.
 	To     string
 	Reason string
 

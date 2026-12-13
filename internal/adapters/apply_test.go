@@ -62,6 +62,8 @@ func TestApply(t *testing.T) {
 		{"a staging deployment", []adapters.Change{{Kind: adapters.Deployment, Deploy: staging}}, work.InboundIgnored, "is not production", ""},
 		{"revert", []adapters.Change{revert}, work.InboundApplied, "", ""},
 		{"the same revert again", []adapters.Change{revert}, work.InboundIgnored, "already recorded", ""},
+		{"ignored with reason", []adapters.Change{{Kind: adapters.Ignore, ExternalID: "o/r#1", Reason: `unknown status "QA"`}}, work.InboundIgnored, `unknown status "QA"`, ""},
+		{"ignored without reason", []adapters.Change{{Kind: adapters.Ignore, ExternalID: "o/r#1"}}, work.InboundIgnored, "ignored", ""},
 		{"unknown kind", []adapters.Change{{Kind: "explode", ExternalID: "o/r#1"}}, work.InboundIgnored, "unknown change kind", ""},
 	}
 	for _, tc := range tests {
@@ -235,5 +237,31 @@ func TestApplyAgreesWithThePoller(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestApplyIgnore(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name       string
+		change     adapters.Change
+		wantReason string
+	}{
+		{"with reason", adapters.Change{Kind: adapters.Ignore, ExternalID: "FAC-1", Reason: `unknown Jira status "QA"`}, `unknown Jira status "QA"`},
+		{"empty reason", adapters.Change{Kind: adapters.Ignore, ExternalID: "FAC-1"}, "ignored"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			result, reason, err := adapters.Apply(ctx, nil, "jira", []adapters.Change{tc.change})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result != work.InboundIgnored {
+				t.Errorf("result = %q, want %q (reason %q)", result, work.InboundIgnored, reason)
+			}
+			if !strings.Contains(reason, tc.wantReason) {
+				t.Errorf("reason = %q, want one containing %q", reason, tc.wantReason)
+			}
+		})
 	}
 }

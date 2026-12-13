@@ -1,0 +1,23 @@
+{
+  "timestamp": 1710000018000,
+  "webhookEvent": "jira:issue_deleted",
+  "issue": {
+    "id": "10001",
+    "self": "https://autobutler.atlassian.net/rest/api/3/issue/10001",
+    "key": "FAC-123",
+    "fields": {
+      "summary": "Add null check to importer",
+      "project": {
+        "key": "FAC",
+        "name": "Factory"
+      },
+      "status": {
+        "name": "Ready",
+        "statusCategory": {
+          "key": "new",
+          "name": "To Do"
+        }
+      }
+    }
+  }
+}

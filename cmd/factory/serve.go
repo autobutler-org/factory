@@ -54,7 +54,11 @@ in-cluster config.`,
   FACTORY_GITHUB_WEBHOOK_SECRET
                        the GitHub webhook's secret. When set, POST
                        /webhooks/github takes deliveries from the owners in
-                       --github-webhook-orgs.`,
+                       --github-webhook-orgs.
+  FACTORY_JIRA_WEBHOOK_SECRET
+                       the Jira webhook's secret. When set, POST
+                       /webhooks/jira takes deliveries for the projects in
+                       --jira-projects.`,
 		fromEnv: true,
 		setup:   serveSetup,
 	}
@@ -75,6 +79,7 @@ func serveSetup(fs *flag.FlagSet) runner {
 	webhookOrgs := fs.String("github-webhook-orgs", "", "comma-separated repository `owners` the factory takes work for: the only owners whose GitHub webhooks POST /webhooks/github takes (required with "+
 		webhookSecretEnv+"), and whose repositories enqueued work may name. Unset, enqueued work may name any repository")
 	labelPrefix := fs.String("github-label-prefix", "factory:", "`prefix` of the GitHub issue labels that name a state: design, ready and blocked")
+	jira := addJiraFlags(fs)
 	launch := addLauncherFlags(fs)
 	signIn := addSignInFlags(fs)
 	return func(ctx context.Context, _ []string, s streams) int {
@@ -109,8 +114,9 @@ func serveSetup(fs *flag.FlagSet) runner {
 			fmt.Fprintf(stderr, "factory serve: set both --github-app-id and --github-app-key-file to mint repository tokens, or neither.\n")
 			return 2
 		}
+		logger := slog.New(telemetry.LogHandler(slog.NewJSONHandler(stderr, nil)))
 		owners := splitList(*webhookOrgs)
-		inputs, err := inputAdapters(os.Getenv(webhookSecretEnv), owners, *labelPrefix)
+		inputs, err := inputAdapters(os.Getenv(webhookSecretEnv), owners, *labelPrefix, os.Getenv(jiraWebhookSecretEnv), jira, logger)
 		if err != nil {
 			fmt.Fprintf(stderr, "factory serve: %v\n", err)
 			return 2
@@ -144,7 +150,6 @@ func serveSetup(fs *flag.FlagSet) runner {
 			return 1
 		}
 
-		logger := slog.New(telemetry.LogHandler(slog.NewJSONHandler(stderr, nil)))
 		tracing, err := telemetry.NewTracing(ctx, "factory", version)
 		if err != nil {
 			fmt.Fprintf(stderr, "factory serve: %v. Fix the OTEL_EXPORTER_OTLP_* settings, or unset %s to trace nothing.\n", err, telemetry.EndpointEnv)

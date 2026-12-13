@@ -1,0 +1,29 @@
+{
+  "timestamp": 1710000004000,
+  "webhookEvent": "jira:issue_updated",
+  "issue_event_type_name": "issue_generic",
+  "issue": {
+    "id": "10001",
+    "self": "https://autobutler.atlassian.net/rest/api/3/issue/10001",
+    "key": "FAC-123",
+    "fields": {
+      "summary": "Add null check to importer",
+      "description": "The importer panics on nil input.",
+      "project": {
+        "key": "FAC",
+        "name": "Factory"
+      },
+      "status": {
+        "name": "In Development",
+        "statusCategory": {
+          "key": "indeterminate",
+          "name": "In Progress"
+        }
+      },
+      "resolution": null,
+      "components": [
+        { "name": "autobutler-org/quark" }
+      ]
+    }
+  }
+}

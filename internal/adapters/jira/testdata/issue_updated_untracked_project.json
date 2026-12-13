@@ -1,0 +1,26 @@
+{
+  "timestamp": 1710000016000,
+  "webhookEvent": "jira:issue_updated",
+  "issue_event_type_name": "issue_generic",
+  "issue": {
+    "id": "20001",
+    "self": "https://autobutler.atlassian.net/rest/api/3/issue/20001",
+    "key": "OTHER-42",
+    "fields": {
+      "summary": "Unrelated HR task",
+      "description": "Not for factory.",
+      "project": {
+        "key": "OTHER",
+        "name": "Other"
+      },
+      "status": {
+        "name": "Ready",
+        "statusCategory": {
+          "key": "new",
+          "name": "To Do"
+        }
+      },
+      "resolution": null
+    }
+  }
+}

@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -106,6 +107,8 @@ func apply(ctx context.Context, svc *work.Service, actor work.Actor, source stri
 			Repo: c.Pull.Repo, RevertedURL: c.Pull.URL, RevertURL: c.ExternalURL, At: c.At, Source: source,
 		})
 		return why, err
+	case Ignore:
+		return cmp.Or(c.Reason, "ignored"), nil
 	}
 	return "", fmt.Errorf("%w: unknown change kind %q", work.ErrInvalid, c.Kind)
 }

@@ -1,0 +1,29 @@
+{
+  "timestamp": 1710000002000,
+  "webhookEvent": "jira:issue_created",
+  "issue_event_type_name": "issue_created",
+  "issue": {
+    "id": "10003",
+    "self": "https://autobutler.atlassian.net/rest/api/3/issue/10003",
+    "key": "FAC-125",
+    "fields": {
+      "summary": "Waiting on vendor API",
+      "description": "Blocked until credentials arrive.",
+      "project": {
+        "key": "FAC",
+        "name": "Factory"
+      },
+      "status": {
+        "name": "Blocked",
+        "statusCategory": {
+          "key": "indeterminate",
+          "name": "In Progress"
+        }
+      },
+      "resolution": null,
+      "components": [
+        { "name": "autobutler-org/quark" }
+      ]
+    }
+  }
+}

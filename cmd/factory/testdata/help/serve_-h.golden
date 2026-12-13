@@ -33,6 +33,36 @@ Flags (each also read from FACTORY_<FLAG>, e.g. FACTORY_ADDR):
       owners whose GitHub webhooks POST /webhooks/github takes (required with
       FACTORY_GITHUB_WEBHOOK_SECRET), and whose repositories enqueued work may
       name. Unset, enqueued work may name any repository
+  --jira-base-url URL
+      Jira site base URL for issue browse links (<url>/browse/<KEY>); empty
+      derives it from issue.self
+  --jira-blocked-status NAME
+      Jira status name mapped to blocked (default Blocked)
+  --jira-flag-field ID
+      Jira custom field ID for the Flagged / Impediment field (default
+      customfield_10021)
+  --jira-projects KEYS
+      comma-separated Jira project keys the factory tracks, such as FAC,ENG
+      (required with FACTORY_JIRA_WEBHOOK_SECRET)
+  --jira-ready-status NAME
+      Jira status name mapped to ready (default Ready)
+  --jira-repo-field ID
+      Jira custom field ID for target repositories (required with
+      --jira-repo-source=custom_field)
+  --jira-repo-org OWNER
+      optional default repository owner prepended as <owner>/<name> to
+      repository values with no /
+  --jira-repo-prefix PREFIX
+      optional prefix stripped from Jira repository labels or components, such
+      as repo:; when set, only matching entries count
+  --jira-repo-source STRING
+      where Jira issues name target repositories: components, labels or
+      custom_field (default components)
+  --jira-review-status NAME
+      Jira status name mapped to in_review (default In Review)
+  --jira-status-map STATUS=STATE
+      comma-separated status=state overrides for Jira statuses, such as
+      Triage=design,QA=in_review
   --launcher
       run the launcher and the server-side steps
   --launcher-allowed-images STRING
@@ -122,4 +152,8 @@ Environment:
                        the GitHub webhook's secret. When set, POST
                        /webhooks/github takes deliveries from the owners in
                        --github-webhook-orgs.
+  FACTORY_JIRA_WEBHOOK_SECRET
+                       the Jira webhook's secret. When set, POST
+                       /webhooks/jira takes deliveries for the projects in
+                       --jira-projects.
 --- stderr

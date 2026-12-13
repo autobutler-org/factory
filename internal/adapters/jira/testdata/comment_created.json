@@ -1,0 +1,8 @@
+{
+  "timestamp": 1710000025000,
+  "webhookEvent": "comment_created",
+  "comment": {
+    "id": "10500",
+    "body": "Looks good to me."
+  }
+}

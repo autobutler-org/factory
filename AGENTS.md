@@ -24,6 +24,7 @@ internal/dora/      the pure delivery metrics (#23): DORA's four, lead time segm
 internal/api/       the HTTP API handlers and middleware (docs/api.md); no SQL, no state rules
 internal/adapters/  the input adapter framework (#7): the Adapter interface, the Change vocabulary, Apply (through internal/work) and the webhook rate limit; no SQL, no source's payloads
 internal/adapters/github/ the GitHub adapter: X-Hub-Signature-256, and issues, dependency, pull request and review events to Changes; recorded payloads in testdata/
+internal/adapters/jira/   the Jira Cloud adapter (#8): X-Hub-Signature, and issue and issue-link events to Changes; recorded payloads in testdata/
 internal/codehost/  the code host (GitHub): pull requests, checks, merge, App tokens; codehost.Fake and fakegh/ for tests and cmd/fakegh (#10)
 internal/sandbox/   starts, tracks, and destroys worker sandboxes (Kubernetes Jobs), execs into them (#9), reads their logs (#50), verifies their pods' tokens (#15)
 internal/doctor/    the checks `factory doctor` reports (server side, worker image, version); pass, fail or skip with a fix

@@ -1,0 +1,21 @@
+{
+  "timestamp": 1710000021000,
+  "webhookEvent": "issuelink_created",
+  "issueLink": {
+    "id": 10201,
+    "issueLinkType": {
+      "id": 10000,
+      "name": "Blocks",
+      "outward": "blocks",
+      "inward": "is blocked by"
+    },
+    "inwardIssue": {
+      "id": "10010",
+      "key": "FAC-10"
+    },
+    "outwardIssue": {
+      "id": "10001",
+      "key": "FAC-123"
+    }
+  }
+}

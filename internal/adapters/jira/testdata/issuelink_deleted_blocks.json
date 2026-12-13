@@ -1,0 +1,18 @@
+{
+  "timestamp": 1710000020000,
+  "webhookEvent": "issuelink_deleted",
+  "issueLink": {
+    "id": 10200,
+    "sourceIssueId": 10010,
+    "destinationIssueId": 10001,
+    "sourceIssueKey": "FAC-10",
+    "destinationIssueKey": "FAC-123",
+    "issueLinkType": {
+      "id": 10000,
+      "name": "Blocks",
+      "outwardName": "blocks",
+      "inwardName": "is blocked by",
+      "style": "jira_block"
+    }
+  }
+}

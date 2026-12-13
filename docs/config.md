@@ -21,6 +21,18 @@ wins over the environment.
 | none | `FACTORY_GITHUB_WEBHOOK_SECRET` | unset | The GitHub webhook's secret. When set, `POST /webhooks/github` takes GitHub's deliveries ([api.md](api.md#github-events)), and `--github-webhook-orgs` is required. Environment only. |
 | `--github-webhook-orgs` | `FACTORY_GITHUB_WEBHOOK_ORGS` | unset | Comma-separated repository owners (organizations or users) the factory takes work for: the only owners whose GitHub webhook deliveries are taken, and whose repositories work enqueued through the API may name in `repos` ([api.md](api.md#enqueueing-work)). Unset, enqueued work may name any repository. |
 | `--github-label-prefix` | `FACTORY_GITHUB_LABEL_PREFIX` | `factory:` | Prefix of the issue labels that name a state: the prefix plus `design`, `ready` or `blocked`. |
+| none | `FACTORY_JIRA_WEBHOOK_SECRET` | unset | The Jira webhook's HMAC-SHA256 secret. When set, `POST /webhooks/jira` takes Jira's deliveries ([adapters.md](adapters.md#the-jira-adapter)), and `--jira-projects` is required. Environment only. |
+| `--jira-projects` | `FACTORY_JIRA_PROJECTS` | unset | Comma-separated Jira project keys the factory tracks (case-insensitive), such as `FAC,ENG`. Required with `FACTORY_JIRA_WEBHOOK_SECRET`. |
+| `--jira-base-url` | `FACTORY_JIRA_BASE_URL` | unset | Jira site base URL for issue browse links (`<url>/browse/<KEY>`). Unset, derived from each webhook's `issue.self`. |
+| `--jira-repo-source` | `FACTORY_JIRA_REPO_SOURCE` | `components` | Where target repositories are read from on Jira issues: `components`, `labels`, or `custom_field`. |
+| `--jira-repo-field` | `FACTORY_JIRA_REPO_FIELD` | unset | Jira custom field ID for target repositories. Required when `--jira-repo-source=custom_field`. |
+| `--jira-repo-prefix` | `FACTORY_JIRA_REPO_PREFIX` | unset | Optional prefix stripped from Jira repository labels or components, such as `repo:`. When set, only entries with the prefix count. |
+| `--jira-repo-org` | `FACTORY_JIRA_REPO_ORG` | unset | Optional default repository owner prepended as `<owner>/<name>` when a repository value has no `/`. |
+| `--jira-ready-status` | `FACTORY_JIRA_READY_STATUS` | `Ready` | Jira status name mapped to `ready`. |
+| `--jira-review-status` | `FACTORY_JIRA_REVIEW_STATUS` | `In Review` | Jira status name mapped to `in_review`. |
+| `--jira-blocked-status` | `FACTORY_JIRA_BLOCKED_STATUS` | `Blocked` | Jira status name mapped to `blocked`. |
+| `--jira-flag-field` | `FACTORY_JIRA_FLAG_FIELD` | `customfield_10021` | Jira custom field ID for the Flagged / Impediment field. |
+| `--jira-status-map` | `FACTORY_JIRA_STATUS_MAP` | unset | Comma-separated `status=state` overrides for Jira statuses, such as `Triage=design,QA=in_review`. |
 | none | `FACTORY_API_TOKEN` | unset | The shared token, the bootstrap admin: with it set, every `/api/v1` route needs it or an API token ([api.md](api.md#authentication-and-roles)). Environment only, so it does not show up in process listings. With `--launcher` it cannot act as a worker ([workload identity](architecture/workers.md#workload-identity)). |
 | none | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Where to export spans over OTLP/HTTP (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` also turns it on). The other `OTEL_EXPORTER_OTLP_*` settings, such as `_HEADERS`, apply. Unset, nothing is exported and nothing connects ([observability.md](observability.md#traces)). |
 | `--oidc-issuer` | `FACTORY_OIDC_ISSUER` | unset | OIDC issuer URL people sign in with ([Sign-in](#sign-in)). Unset leaves sign-in off. |
