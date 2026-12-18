@@ -73,7 +73,7 @@ jobs:
           kubelogin-version: v0.2.22
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v4.3.2
+          version: v4.3.3
       # Local accounts are off: the kubeconfig gets a token for the logged-in identity
       # from kubelogin, through the Azure CLI session.
       - name: Kubeconfig
