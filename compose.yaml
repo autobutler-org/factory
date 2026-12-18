@@ -6,7 +6,7 @@ name: factory
 
 services:
   postgres:
-    image: ${POSTGRES_IMAGE:-postgres:18}
+    image: ${POSTGRES_IMAGE:-postgres:19}
     environment:
       POSTGRES_USER: factory
       POSTGRES_PASSWORD: factory
