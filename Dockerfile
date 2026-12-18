@@ -4,7 +4,7 @@
 
 # The web UI, built on the build platform: its output is the same for every
 # architecture.
-FROM --platform=$BUILDPLATFORM node:26.13.1-trixie-slim AS web
+FROM --platform=$BUILDPLATFORM node:26.15.1-trixie-slim AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
