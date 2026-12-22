@@ -180,7 +180,7 @@ KIND_VERSION ?= 0.33.0
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
 KUBECTL_VERSION ?= 1.37.3
 # renovate: datasource=github-releases depName=helm/helm
-HELM_VERSION ?= 4.3.2
+HELM_VERSION ?= 4.3.3
 DEV_KIND := MODE=$(MODE) KIND_VERSION=$(KIND_VERSION) KUBECTL_VERSION=$(KUBECTL_VERSION) HELM_VERSION=$(HELM_VERSION) \
 	DEV_PORT=$(DEV_PORT) FAKEGH_PORT=$(FAKEGH_PORT) DEV_APP_KEY=$(DEV_APP_KEY) MAKE=$(MAKE) dev/kind.sh
 
