@@ -1,6 +1,6 @@
 module github.com/autobutler-org/factory
 
-go 1.27.4
+go 1.27.5
 
 // web/ holds no Go; its node_modules can (npm packages that ship Go ports).
 ignore ./web
